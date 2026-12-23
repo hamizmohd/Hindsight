@@ -1,14 +1,17 @@
 import { el, empty, pageHead, section, status, swap, when } from "./dom.js";
 import { count, percent } from "./format.js";
-import { advice, approvalCount, demoButtons, evaluationList, reportHref, rolloutHref, rolloutList, silent } from "./shared.js";
+import { advice, approvalCount, demoButtons, evaluationList, reportHref, rolloutHref, rolloutList, silent, unconfirmed } from "./shared.js";
 
 /** Rollouts that wait for a person, most urgent first. */
 function urgent(rollouts, waiting) {
   const found = waiting.map((e) => [4, { id: e.id, name: e.name, updated_at: e.created_at }, "warn", "Waiting for approval",
     `${approvalCount(e)}. ${e.refusal ?? "You can approve it."}`, "Review", reportHref(e.id)]);
   for (const r of rollouts) {
+    const open = r.state !== "running" && !r.router_checked ? unconfirmed(r) : null;
     if (r.state === "rolled_back" && !r.router_checked) {
-      found.push([0, r, "bad", "Rolled back", `Stopped at ${percent(r.plan.stages[r.stage])}. Check that your router sends the new model no traffic.`, "Open and confirm"]);
+      found.push([0, r, "bad", "Rolled back", `Stopped at ${percent(r.plan.stages[r.stage])}. ${open?.[1] ?? "Check that your router sends the new model no traffic."}`, "Open and confirm"]);
+    } else if (r.state === "aborted" && open) {
+      found.push([0, r, open[0], "Stop not confirmed", open[1], "Open"]);
     } else if (r.state === "running" && r.decision?.split_mismatch) {
       found.push([1, r, "bad", "Traffic split is wrong", "The comparison cannot be trusted until this is fixed.", "Look into it"]);
     } else if (silent(r)) {
@@ -35,19 +38,20 @@ export async function overviewView(ctx) {
 
 /** Draws the page unless nothing changed since `before`. Returns what it shows, or null on the first run. */
 async function draw(ctx, before) {
-  const [projects, recent, running, stopped, waiting] = await Promise.all([
+  const [projects, recent, running, stopped, aborted, waiting] = await Promise.all([
     ctx.api("/api/projects"), ctx.api("/api/evaluations?limit=6"),
     ctx.api("/api/rollouts?state=running&limit=200"), ctx.api("/api/rollouts?state=rolled_back&limit=200"),
+    ctx.api("/api/rollouts?state=aborted&limit=200"),
     ctx.api("/api/approvals"),
   ]);
   if (!recent.length) {
     if (!before) await firstRun(ctx);
     return null;
   }
-  const now = JSON.stringify([projects, recent, running, stopped, waiting, new Date().getHours()]);
+  const now = JSON.stringify([projects, recent, running, stopped, aborted, waiting, new Date().getHours()]);
   if (now === before) return now;
   const sum = (key) => projects.reduce((total, p) => total + (p[key] ?? 0), 0);
-  const needs = urgent([...stopped, ...running], waiting);
+  const needs = urgent([...stopped, ...aborted, ...running], waiting);
   const calm = running.filter((r) => !needs.some(([, n]) => n.id === r.id));
   const stat = (tone, word, key, verdict) => el("li", {},
     el("a", { href: `#/evaluations?verdict=${verdict}` }, el("b", {}, count(sum(key))), status(tone, word)));

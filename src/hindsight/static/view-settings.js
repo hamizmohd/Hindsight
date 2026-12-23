@@ -136,7 +136,7 @@ function keySection(ctx, initial) {
   };
 
   const nameBox = el("input", { type: "text", required: true, maxlength: 100, autocomplete: "off" });
-  const role = select([["viewer", "Viewer"], ["submitter", "Submitter"], ["admin", "Admin"]], "viewer");
+  const role = select([["viewer", "Viewer"], ["router", "Router"], ["submitter", "Submitter"], ["admin", "Admin"]], "viewer");
   const create = el("button", { class: "button" }, "Create key");
   const form = el("form", { class: "filters wrap rule" },
     field("key-name", "Key name", nameBox), field("key-role", "Role", role), create);

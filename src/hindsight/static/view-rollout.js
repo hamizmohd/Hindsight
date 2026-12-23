@@ -1,9 +1,9 @@
 import { id } from "./api.js";
 import { bandChart, miniScales } from "./charts.js";
 import { action, bigState, busy, confirmDialog, crumbs, el, errorBox, facts, outcome, outcomeWord, roleText, section,
-  stateTone, stateWord, status, swap, toast, when } from "./dom.js";
-import { ago, count, dateTime, isNum, percent, plural, reader, unitName, dated, listed } from "./format.js";
-import { EFFECT, advice, effect, failedNames, plain, results, reportHref, rolloutReason, silent, weakSpots } from "./shared.js";
+  stateTone, stateWord, status, swap, table, toast, when } from "./dom.js";
+import { ago, count, counted, dateTime, isNum, percent, plural, reader, unitName, dated, listed } from "./format.js";
+import { EFFECT, advice, effect, failedNames, plain, results, reportHref, rolloutReason, silent, unconfirmed, weakSpots } from "./shared.js";
 
 const POLL_MS = 5000;
 
@@ -45,7 +45,7 @@ export async function rolloutView(ctx) {
     ctx.poll(async () => {
       try {
         const r = await refresh();
-        polling = r.held || r.state === "running"; // an update held back by a dialog still has to be drawn
+        polling = r.held || open(r); // an update held back by a dialog still has to be drawn
         return polling;
       } catch (e) {
         if (!e.stale && !stale) {
@@ -73,8 +73,11 @@ export async function rolloutView(ctx) {
   const first = await ctx.api(path);
   ctx.main.replaceChildren(announce, problem, body);
   render(first);
-  if (first.state === "running") startPolling();
+  if (open(first)) startPolling();
 }
+
+/** Whether anything may still change: live results, or routers that have not confirmed a stop. */
+const open = (r) => r.state === "running" || (r.routers.length > 0 && r.state !== "completed" && !r.router_checked);
 
 const people = (r) => unitName(r.unit ?? "user_id");
 
@@ -108,6 +111,16 @@ function stageTrack(r) {
   }));
 }
 
+/** Whether the traffic really stopped, or null when only a person can tell. */
+function followed(r) {
+  const left = r.router_checked ? null : unconfirmed(r);
+  if (left) return el("p", {}, status(...left));
+  if (!r.router_checked) return null;
+  const sent = r.routers.reduce((n, x) => n + x.control, 0);
+  return el("p", {}, r.router_checked.automatic ? `${sent ? `Since the stop, 0 of ${counted(sent, "request")} went to the new model. ` : ""}Hindsight sees only routers that ` +
+    "report to it. This rollout cannot restart." : "This rollout cannot restart.");
+}
+
 /** What the page says first, in words that also make sense at 2 a.m. */
 function story(r) {
   const at = r.plan.stages[r.stage], one = people(r);
@@ -115,13 +128,13 @@ function story(r) {
     const failed = failedNames(r);
     const why = failed.length ? `Clearly worse than allowed: ${figures(r, failed)}.` : plain(r.decision?.reason ?? "");
     return [`Stopped ${ago(r.updated_at)}, at ${percent(at)} of traffic. ${why}`,
-      r.router_checked ? null : el("p", {}, el("strong", {}, "Check now: "), "Hindsight has told your router to send 0% to the new model. It cannot see " +
-        "whether the router did, so confirm it in your own traffic dashboard. This rollout cannot restart.")];
+      followed(r) ?? el("p", {}, el("strong", {}, "Check now: "), "Hindsight has told your router to send 0% to the new model. No router reports back, " +
+        "so confirm it in your own traffic dashboard. This rollout cannot restart.")];
   }
   if (r.state === "aborted") {
     const by = r.aborted;
     return [by ? `Stopped by ${by.by} ${ago(r.updated_at)}: ${by.reason}` : `Stopped by a person ${ago(r.updated_at)}.`,
-      el("p", {}, "Your router should send everyone to the current model. This rollout cannot restart.")];
+      followed(r) ?? el("p", {}, "Your router should send everyone to the current model. This rollout cannot restart.")];
   }
   if (r.state === "completed") {
     return [plain(r.decision?.reason ?? "Every requirement held on live traffic."),
@@ -164,10 +177,24 @@ function view(ctx, r, controls) {
       el("div", { class: "proof" }, el("p", { class: "muted" }, "Traffic your router should send to the new model"),
         el("p", { class: "value" }, percent(r.traffic_share)), stageTrack(r))),
     metrics(r),
+    routers(r),
     history(r),
     el("details", { class: "card", "data-key": "plan" }, el("summary", {}, "Rollout settings"), settings(r)),
     simulation(ctx, r, controls),
   ].filter(Boolean);
+}
+
+const DOING = { following: ["good", "Following"], changing: ["info", "Changing"], stopped: ["good", "Stopped"], waiting: ["warn", "Not confirmed yet"],
+  silent: ["bad", "Silent"], ignoring: ["bad", "Ignores the stop"] };
+
+function routers(r) {
+  if (!r.routers.length) return null;
+  const all = r.routers.reduce((n, x) => n + x.candidate + x.control, 0), nameless = r.routers.reduce((n, x) => n + x.without_id, 0);
+  return section("Routers", "What each router says it did since its last change of share. These are requests, not people.",
+    nameless ? el("p", {}, status(nameless === all ? "bad" : "warn", `${count(nameless)} of ${counted(all, "request")} had no usable user id. They get the current model and do not count.`)) : null,
+    table("Routers", [{ label: "Router", row: true }, { label: "Status" }, { label: "Share", num: true }, { label: "To the new model", num: true },
+      { label: "To the current model", num: true }, { label: "Last report" }], r.routers.map((x) => [x.name, status(...DOING[x.status]), percent(x.share),
+      count(x.candidate), count(x.control), when(x.at)]), { stack: true }));
 }
 
 function settings(r) {
@@ -199,6 +226,7 @@ function caution(r) {
 
 function buttons(ctx, r, controls) {
   if (r.state === "rolled_back" || r.state === "aborted") {
+    if (r.router_checked?.automatic) return status("good", `Confirmed by ${counted(r.routers.length, "router")}, ${ago(r.router_checked.at)}`);
     if (r.router_checked) return status("good", `Router confirmed by ${r.router_checked.by}, ${ago(r.router_checked.at)}`);
     return ctx.can("submitter") ? el("div", {}, control("checked", "I checked: it gets no traffic", "primary",
       (node) => controls.send(node, "router-checked", undefined, "Recorded in the audit log."))) : null;

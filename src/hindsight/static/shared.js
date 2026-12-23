@@ -47,6 +47,17 @@ export const HOURS = 3600e3;
 export const silent = (r, now = Date.now()) => r.state === "running" && r.decision != null &&
   now - new Date(r.updated_at).getTime() > 6 * HOURS;
 
+const routers = (n) => (n === 1 ? "1 router" : `${n} routers`);
+
+/** What the routers of a stopped rollout still leave open: a tone and a sentence, or null without routers. */
+export function unconfirmed(r) {
+  const many = (word) => (r.routers ?? []).filter((x) => x.status === word).length;
+  if (many("ignoring")) return ["bad", `${routers(many("ignoring"))} still sent traffic after being told to stop. Take the new model out of service by hand.`];
+  if (many("silent")) return ["bad", `${routers(many("silent"))} went silent before confirming the stop. Check that the new model gets no traffic.`];
+  if (many("waiting")) return ["warn", `Waiting for ${routers(many("waiting"))} to confirm that no more traffic goes to the new model.`];
+  return null;
+}
+
 /** Metrics that look poor although nothing is proven: a goal below today, or most of an allowed loss used up. */
 export const weakSpots = (r) => (r.metrics ?? []).filter((m) => {
   const now = r.decision?.metrics?.find((x) => x.name === m.name)?.estimate;

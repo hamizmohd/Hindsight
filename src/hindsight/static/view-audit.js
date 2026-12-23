@@ -8,6 +8,8 @@ const WORDS = {
   "evaluation.started": "Evaluation started", "evaluation.finished": "Evaluation finished",
   "evaluation.failed": "Evaluation failed", "rollout.started": "Rollout started",
   "rollout.router_checked": "Router confirmed: no traffic to the stopped model",
+  "rollout.router_followed": "Routers confirmed: no traffic to the stopped model",
+  "rollout.router_problem": "A router did not confirm the stop",
   "rollout.observed": "Live results added", "rollout.advanced": "Rollout moved to the next step",
   "rollout.rolled_back": "Rolled back", "rollout.completed": "Rollout completed", "rollout.aborted": "Rollout stopped",
   "rollout.split_mismatch": "Wrong traffic split found",

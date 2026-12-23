@@ -18,7 +18,7 @@ import { settingsView } from "./view-settings.js";
 import { tourView } from "./view-tour.js";
 
 const main = document.querySelector("#main");
-const RANK = { viewer: 0, submitter: 1, admin: 2 };
+const RANK = { viewer: 0, router: 1, submitter: 2, admin: 3 };
 let generation = 0;
 let cleanups = [];
 let me = null;
