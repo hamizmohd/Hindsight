@@ -115,3 +115,10 @@ def test_a_failure_leaves_the_old_file_and_no_half_file(tmp_path, monkeypatch):
         convert([raw], out, force=True)
     assert out.read_text() == "old"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["out.csv", "raw.jsonl"]
+
+
+def test_only_keeps_the_columns_that_one_hot_makes(tmp_path):
+    (tmp_path / "a.csv").write_text("id,device,x\n1,web,5\n2,app,6\n", encoding="utf-8")
+    out = tmp_path / "out.csv"
+    made = convert([tmp_path / "a.csv"], out, Recipe(only=["id"], one_hot=["device"]))
+    assert list(made.columns) == ["id", "device=app", "device=web"]
