@@ -25,7 +25,7 @@ read does not mention it, not that it is impossible. Please correct this page if
 | Web dashboard | Yes | Not stated, HTML reports | Not stated | Yes | Yes | Yes |
 | Ready-made kits for many languages | No, Python and a web API | Python | Python | Yes | Yes | Does not apply |
 | Company sign-in, support contracts | No | No | No | Yes | Yes | Not stated |
-| Price of the part compared here | Free | Free, MIT | Free, Apache 2.0 | Safe rollouts from $40 per person and month | "Select plans" | Free |
+| Price of the part compared here | Free, MIT | Free, MIT | Free, Apache 2.0 | Safe rollouts from $40 per person and month | "Select plans" | Free |
 
 Azure Personalizer, which could also evaluate from past data, was
 [retired on 25 August 2026](https://learn.microsoft.com/en-us/azure/ai-services/personalizer/).

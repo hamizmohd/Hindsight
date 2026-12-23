@@ -7,6 +7,8 @@ name = "hindsight-gate"
 version = "1.0.0"
 description = "A counterfactual release gate: judge a new decision model from logged decisions before customers see it."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
   "numpy>=1.26",

@@ -200,3 +200,7 @@ pytest -n auto && ruff check . && mypy
 | `store.py`, `audit.py`, `auth.py` | history, budget, audit trail, keys |
 | `alerts.py` | messages to a webhook, sent at least once |
 | `service.py`, `cli.py`, `api.py`, `static/`, `sdk.py` | ways to use it |
+
+## Licence
+
+[MIT](LICENSE)
