@@ -122,7 +122,10 @@ def _columns_of(path: Path) -> list[str]:
             with pacsv.open_csv(path) as reader:
                 names = list(reader.schema.names)
         else:
-            raise ContractError(f"{path.name}: use a .csv or .parquet file")
+            raise ContractError(
+                f"{path.name}: use a .csv or .parquet file. 'hindsight import' reads JSON lines, "
+                "SQLite and others"
+            )
     except (pa.ArrowException, OSError) as exc:
         raise ContractError(f"Cannot read {path.name}: {exc}") from exc
     duplicates = sorted({n for n in names if names.count(n) > 1})
@@ -405,7 +408,10 @@ class FileSource:
             if log is None and cand is None:
                 break
             if log is None or cand is None or log.num_rows != cand.num_rows:
-                raise ContractError("Decision log and candidate file have different row counts")
+                raise ContractError(
+                    "Decision log and candidate file have different row counts. If the candidate "
+                    "file has more, 'hindsight align' can pick the right ones"
+                )
             id_l, id_c = log.column(c.id), cand.column(c.id)
             if id_l.null_count or id_c.null_count:
                 raise ContractError(f"Column '{c.id}' has missing values")
@@ -415,7 +421,8 @@ class FileSource:
                 raise ContractError(
                     f"Decision ids differ at row {start + at + 1}: the log has "
                     f"'{str(id_l[at])[:60]}', the candidate file '{str(id_c[at])[:60]}'. "
-                    "Both files must list the same decisions in the same order"
+                    "Both files must list the same decisions in the same order; "
+                    "'hindsight align' puts them in order"
                 )
             if not self._validated:
                 if start + log.num_rows > MAX_ROWS:

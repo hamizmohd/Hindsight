@@ -19,6 +19,10 @@ from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
 from .preflight import check_log
+from .prepare.align import align
+from .prepare.convert import convert
+from .prepare.read import Reading
+from .prepare.shape import Recipe
 from .replay import replay
 from .service import execute, prepare
 from .store import DatabaseInUse, Store
@@ -117,6 +121,35 @@ def _parser() -> argparse.ArgumentParser:
     i.add_argument("--project", default="default")
     i.add_argument("--json", action="store_true")
     i.add_argument("--db", type=Path, default=default_db)
+
+    m = sub.add_parser(
+        "import", help="turn JSON lines, SQLite, folders and other logs into one clean file"
+    )
+    m.add_argument("sources", type=Path, nargs="+", metavar="FILE", help="files or folders")
+    m.add_argument("--out", type=Path, required=True, help="a .parquet or .csv file")
+    m.add_argument(
+        "--rename", action="append", default=[], metavar="OLD=NEW", help="repeat for each column"
+    )
+    m.add_argument("--probabilities", metavar="NAME", help="turn NAME.a, NAME.b into p_a, p_b")
+    for option, text in (
+        ("--yes-no", "a column of yes/no or true/false that becomes 1/0"),
+        ("--one-hot", "a text column that becomes one 0/1 column per value"),
+        ("--text", "keep as text even if it looks like a number"),
+        ("--only", "write only this column, and the probabilities"),
+    ):
+        m.add_argument(option, action="append", default=[], metavar="COLUMN", help=text)
+    m.add_argument("--sort", metavar="COLUMN", help="put rows in this order, such as a time")
+    m.add_argument("--table", help="the table to read from a SQLite file")
+    m.add_argument("--encoding", default="utf-8")
+    m.add_argument("--skip-bad", action="store_true", help="count unreadable lines, do not stop")
+    m.add_argument("--force", action="store_true", help="replace an existing file")
+
+    o = sub.add_parser("align", help="put a candidate file in the order of the log")
+    o.add_argument("--logs", type=Path, required=True)
+    o.add_argument("--candidate", type=Path, required=True)
+    o.add_argument("--out", type=Path, required=True, help="a .parquet or .csv file")
+    o.add_argument("--id", default="decision_id", help="the column with the decision's id")
+    o.add_argument("--force", action="store_true", help="replace an existing file")
 
     d = sub.add_parser("demo", help="write simulated input files")
     d.add_argument("scenario", choices=sorted(SCENARIOS))
@@ -262,6 +295,36 @@ def _check(args: argparse.Namespace) -> int:
     return READINESS[result["level"]][0]
 
 
+def _import(args: argparse.Namespace) -> int:
+    renames = {}
+    for pair in args.rename:
+        old, equals, new = pair.rpartition("=")
+        if not (old and equals and new):
+            raise ContractError(f"--rename needs OLD=NEW, not '{pair}'")
+        renames[old] = new
+    recipe = Recipe(renames, args.probabilities, args.yes_no, args.one_hot, args.only)
+    how = Reading(encoding=args.encoding, table=args.table, skip_bad=args.skip_bad)
+    made = convert(
+        args.sources, args.out, recipe, how=how, text=args.text, sort=args.sort, force=args.force
+    )
+    print(f"Wrote {made.rows:,} rows from {made.files} file(s) to {args.out}")
+    for name, kind in list(made.columns.items())[:40]:
+        print(f"  {kind:<7} {name}")
+    if len(made.columns) > 40:
+        print(f"  and {len(made.columns) - 40} more columns")
+    for why, lines in made.skipped.items():
+        print(f"Left out {lines:,}: {why}")
+    return 0
+
+
+def _align(args: argparse.Namespace) -> int:
+    made = align(args.logs, args.candidate, args.out, args.id, args.force)
+    print(f"Wrote {made.rows:,} rows to {args.out}. {made.moved:,} changed their place.")
+    if made.extra:
+        print(f"Left out {made.extra:,} that are not in the log.")
+    return 0
+
+
 def _replay(args: argparse.Namespace) -> int:
     try:
         record = json.loads(args.record.read_text(encoding="utf-8-sig"))
@@ -394,6 +457,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "check":
             return _check(args)
+        if args.command == "import":
+            return _import(args)
+        if args.command == "align":
+            return _align(args)
         if args.command == "replay":
             return _replay(args)
         if args.command == "compare":
