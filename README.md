@@ -40,6 +40,7 @@ approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instea
 
 | Question | Where |
 |---|---|
+| Can it read the logs I already have? | `hindsight import`: JSON lines, SQLite, folders, Vowpal Wabbit, Azure Personalizer |
 | Is my log good enough, before I build a model? | `hindsight check` |
 | Is the new model better, on every metric that matters? | `hindsight evaluate` |
 | Does it hurt one group while the average improves? | segments in the policy, also combined (`pairs = true`) |

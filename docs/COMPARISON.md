@@ -31,6 +31,7 @@ read does not mention it, not that it is impossible. "Not checked" means that we
 
 Azure Personalizer, which could also evaluate from past data, was
 [retired on 25 August 2026](https://learn.microsoft.com/en-us/azure/ai-services/personalizer/).
+`hindsight import` reads the logs it left behind.
 
 ## Where Hindsight is stronger
 

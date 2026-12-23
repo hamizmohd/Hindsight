@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `hindsight import`: turn JSON lines, SQLite, compressed files, folders and the logs of Vowpal Wabbit or Azure
+  Personalizer into one clean file, with new names and with text as numbers.
+- `hindsight align`: put a candidate file in the order of the log.
+
 ## 1.1.0 (23 December 2026)
 
 ### New
