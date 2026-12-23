@@ -300,11 +300,16 @@ function record(ctx, item) {
     table("Record", [{ label: "Field", row: true }, { label: "Value" }],
       [["Run", item.id], ["Started", dateTime(item.created_at)], ["Submitted by", item.actor || "–"], ["Submitted through", item.origin],
         ["Decision log SHA-256", item.logs_sha256], ["Candidate SHA-256", item.candidate_sha256],
+        ["Signed with", item.signature?.fingerprint ?? "Not signed"],
         ["Engine version", item.report.version], ["Technical summary", item.report.summary]]
         .map(([k, v]) => [k, el("span", { class: k === "Technical summary" ? false : "hash" }, String(v ?? "–"))])),
     item.report.inputs ? el("details", {}, el("summary", {}, "Reproduce this verdict"), el("div", { class: "stack tight" },
       el("p", {}, "Download the JSON report above. With it and the original files, anyone can recompute every number, without this server:"),
       el("pre", {}, `hindsight replay hindsight-${item.id.slice(0, 8)}.json --logs LOG --candidate CANDIDATE${item.report.inputs.recent_sha256 ? " --recent RECENT" : ""}`))) : null,
+    item.signature ? el("details", {}, el("summary", {}, "Prove who issued this verdict"), el("div", { class: "stack tight" },
+      el("p", {}, "Download the JSON report above. Anyone with your team's public key can check that it came from you and was not changed:"),
+      el("pre", {}, `hindsight verify hindsight-${item.id.slice(0, 8)}.json --public-key KEY.pub`),
+      el("p", {}, "Get the public key from someone you trust, not from the person who sent the report."))) : null,
     item.policy_toml ? el("details", {}, el("summary", {}, "Release policy used"), el("pre", {}, item.policy_toml)) : null,
     ctx.can("submitter") ? el("div", {}, el("a", { class: "button small", href: `#/new?from=${id(item.id)}` },
       "Judge another model with these rules")) : null));

@@ -183,7 +183,12 @@ def sign(item: dict[str, Any], report: dict[str, Any], key: Path) -> dict[str, s
     signature = made.stdout.decode(errors="replace").replace("\r\n", "\n")
     if made.returncode or _signed_by(statement, signature, [public]) != public:
         raise ContractError(f"The verdict could not be signed: {_reason(made)}")
-    return {"statement": statement, "signature": signature, "public_key": public}
+    return {
+        "statement": statement,
+        "signature": signature,
+        "public_key": public,
+        "fingerprint": fingerprint(public),
+    }
 
 
 def configured_key() -> Path | None:

@@ -9,12 +9,14 @@ import json
 import os
 import socket
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__, service
+from . import __version__, service, signing
 from .auth import LOOPBACK, ROLES, create_key
 from .config import parse_policy
+from .data import file_sha256
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
@@ -37,7 +39,11 @@ READINESS = {
     "bad": (1, "NOT READY  This log cannot judge a new model yet."),
 }
 MARKS = {"good": "ok  ", "weak": "note", "bad": "FAIL"}
-REPORTS = {".html": report_html, ".md": report_markdown}
+REPORTS: dict[str, Callable[[dict[str, Any]], str]] = {
+    ".html": report_html,
+    ".md": report_markdown,
+    ".json": lambda item: json.dumps(item, indent=2),
+}
 
 
 class _Parser(argparse.ArgumentParser):
@@ -83,7 +89,16 @@ def _parser() -> argparse.ArgumentParser:
     e.add_argument("--json", action="store_true", help="print the full report as JSON")
     e.add_argument("--db", type=Path, default=default_db)
     e.add_argument("--project", default="default")
-    e.add_argument("--report", type=Path, help="also write a .html or .md report")
+    e.add_argument("--report", type=Path, help="also write a .html, .md or .json report")
+
+    proof = sub.add_parser(
+        "verify", help="who issued this verdict? exit 0 genuine, 1 not genuine, 3 error"
+    )
+    proof.add_argument("record", type=Path, help="the JSON download of a finished evaluation")
+    proof.add_argument("--public-key", type=Path, required=True, help="from the people you trust")
+    proof.add_argument("--logs", type=Path, help="also check that this is the log it judged")
+    proof.add_argument("--candidate", type=Path, help="also check the candidate file")
+    proof.add_argument("--json", action="store_true")
 
     log = sub.add_parser(
         "check", help="is a log good enough? exit 0 yes, 1 no, 2 only for large effects, 3 error"
@@ -181,6 +196,9 @@ def _parser() -> argparse.ArgumentParser:
     k.add_argument("--role", choices=ROLES, required=True)
     leaf(keys, "list")
     leaf(keys, "revoke").add_argument("id")
+
+    signs = group("signing", "sign verdicts, to prove who issued them")
+    signs.add_parser("new", help="make a key pair").add_argument("path", type=Path)
 
     leaf(group("audit", "check the audit trail"), "verify", "exit 0 intact, 1 broken")
 
@@ -331,11 +349,53 @@ def _align(args: argparse.Namespace) -> int:
     return 0
 
 
-def _replay(args: argparse.Namespace) -> int:
+def _record(path: Path) -> Any:
+    def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        # Programs disagree on which of two equal names counts, so one could hide the other.
+        if len({name for name, _ in pairs}) != len(pairs):
+            raise ContractError(f"{path.name} names something twice")
+        return dict(pairs)
+
     try:
-        record = json.loads(args.record.read_text(encoding="utf-8-sig"))
-    except ValueError as exc:
-        raise ContractError(f"{args.record.name} is not JSON") from exc
+        return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=once)
+    except ContractError:
+        raise
+    except (ValueError, RecursionError) as exc:
+        raise ContractError(f"{path.name} is not JSON") from exc
+
+
+def _new_signing_key(path: Path) -> int:
+    public = signing.new_key(path)
+    print(f"Secret key: {path}. Keep it private, and out of version control.")
+    print(f"Public key: {path}.pub. Give it to everyone who checks your verdicts.")
+    print(f"Fingerprint: {signing.fingerprint(public)}")
+    print(f"To sign every verdict, set {signing.KEY_VARIABLE} to the secret key's path.")
+    return 0
+
+
+def _verify(args: argparse.Namespace) -> int:
+    keys = signing.parse_public(args.public_key.read_text(encoding="utf-8-sig"))
+    result = signing.verify(_record(args.record), keys)
+    if result["genuine"]:
+        signed = result["statement"]
+        for kind, path in (("logs", args.logs), ("candidate", args.candidate)):
+            if path and file_sha256(path) != signed[f"{kind}_sha256"]:
+                result = {"genuine": False, "problem": f"{path.name} is not the file it judged"}
+    if args.json:
+        print(json.dumps(result, indent=2))
+    elif not result["genuine"]:
+        print(f"NOT GENUINE  {result['problem']}.")
+    else:
+        print(f"GENUINE  {signed['verdict'].replace('_', ' ')}  {signed['name']}")
+        print(f"Issued by {signed['actor']} in project {signed['project']}, {signed['signed_at']}")
+        print(f"Signed with {result['key']}")
+        if signed["origin"] == "demo":
+            print("This is a demo on simulated data, not a verdict about a real model.")
+    return 0 if result["genuine"] else 1
+
+
+def _replay(args: argparse.Namespace) -> int:
+    record = _record(args.record)
     result = replay(record, args.logs, args.candidate, args.recent)
     if args.json:
         print(json.dumps(result, indent=2))
@@ -407,6 +467,8 @@ def _serve(host: str, port: int, db: Path) -> int:
     except DatabaseInUse as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    if key := signing.configured_key():
+        print(f"Signing with {signing.fingerprint(signing.public_key(key))}", file=sys.stderr)
     app = create_app(
         db,
         token=token,
@@ -467,6 +529,10 @@ def main(argv: list[str] | None = None) -> int:
             return _import(args)
         if args.command == "align":
             return _align(args)
+        if args.command == "verify":
+            return _verify(args)
+        if args.command == "signing":
+            return _new_signing_key(args.path)
         if args.command == "replay":
             return _replay(args)
         if args.command == "compare":
@@ -476,7 +542,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command != "evaluate":
             return _admin(args)
         if args.report and args.report.suffix.lower() not in REPORTS:
-            raise ContractError("--report must end in .html or .md")
+            raise ContractError("--report must end in .html, .md or .json")
         if args.report:  # if this run fails, an earlier verdict must not stay in its place
             args.report.unlink(missing_ok=True)
         policy = args.policy.read_text(encoding="utf-8-sig")
@@ -491,9 +557,9 @@ def main(argv: list[str] | None = None) -> int:
             recent=args.recent,
         )
         report = execute(store, job)
+        item = store.get(job.run)
+        assert item is not None  # noqa: S101 - it was just written
         if args.report:
-            item = store.get(job.run)
-            assert item is not None  # noqa: S101 - it was just written
             args.report.parent.mkdir(parents=True, exist_ok=True)
             render = REPORTS[args.report.suffix.lower()]
             args.report.write_text(render(item), encoding="utf-8")
@@ -501,6 +567,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(report, indent=2))
         else:
             _print(report)
+            if item["signature"]:
+                print(f"\nSigned with {item['signature']['fingerprint']}")
         return EXIT[report["verdict"]]
     except (ContractError, OSError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

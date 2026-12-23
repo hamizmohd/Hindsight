@@ -71,7 +71,12 @@ def _sections(item: dict[str, Any]) -> list[tuple[str, str | Table]]:
                         ("Candidate SHA-256", "candidate_sha256"),
                         ("Rules id", "rules_id"),
                     )
-                ],
+                ]
+                + (
+                    [["Signed with", f"{seal.get('fingerprint')} (check the JSON report)"]]
+                    if (seal := item.get("signature"))
+                    else []
+                ),
             ),
         )
     )
