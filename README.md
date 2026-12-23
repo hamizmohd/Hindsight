@@ -206,6 +206,18 @@ server or its database. Exit code 0 means every number was reproduced, 1 means s
 hindsight replay hindsight-1a2b3c4d.json --logs demo/logs.csv --candidate demo/candidate.csv
 ```
 
+## Let someone else agree first
+
+An admin can require that one to five people besides the submitter approve a model before its rollout starts, in
+Settings or with:
+
+```
+hindsight project approvals default 1
+```
+
+Models that wait appear on the Overview. An approval needs a personal access key, nobody can approve a model they
+submitted, and every approval and change of the setting is in the audit trail.
+
 ## Prove who issued a verdict
 
 Make a key once, and give the `.pub` file to everyone who checks your verdicts:

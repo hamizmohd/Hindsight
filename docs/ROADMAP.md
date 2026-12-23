@@ -30,7 +30,8 @@ One estimator can be wrong in a way it cannot see.
 ## 3. Verdicts that prove who issued them
 
 - [x] Signed reports, and a check that needs only the public key
-- [ ] Two people must approve before a rollout starts, if the policy says so
+- [x] Other people must approve before a rollout starts. A setting of the project rather than of the policy, which
+  the submitter writes
 - [ ] Policies kept as numbered versions, with what changed between them
 
 ## 4. Moving the traffic

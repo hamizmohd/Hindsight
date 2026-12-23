@@ -163,6 +163,23 @@ insertions and deletions, and also compares saved verdicts, reports, keys and ro
 events recorded. Rollout totals are recalculated from the recorded observations. It cannot detect
 someone who rewrites the whole database consistently: for that, copy the latest hash somewhere else.
 
+## Approvals
+
+A verdict says that the numbers are good enough. Whether to act on them can need a second person.
+
+- The number is a setting of the project, which only admins change. It applies to every model that has not started
+  its rollout yet.
+- Only a personal access key counts. `local`, `cli` and the shared token are open to several people.
+- If a model was submitted under one of those names, one more approval is needed, since an approver may have been the
+  submitter.
+- Approvals of a revoked key do not count. The check, the start of the rollout and its audit event are one
+  transaction, and the event names the approvers.
+- The setting is refused if too few people have keys to ever meet it. Demos are exempt, as they move no traffic.
+
+What it cannot stop: one person who holds two keys, an admin who turns the setting off (the audit trail shows it), a
+model submitted to a project that asks for less, or someone who can write to the database file. On a computer
+without `HINDSIGHT_TOKEN`, every local user is an admin, so set a token first.
+
 ## Signatures
 
 | Question | Answered by |

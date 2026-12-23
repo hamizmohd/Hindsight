@@ -9,7 +9,10 @@
   says what a disagreement means.
 - Signed verdicts: `hindsight signing new` makes a key, `HINDSIGHT_SIGNING_KEY` signs every verdict, and
   `hindsight verify` checks one with the public key alone.
+- Approvals: a project can require that up to five other people approve a model before its rollout starts.
 - `evaluate --report x.json` saves the record that `replay` and `verify` read.
+
+- Fixed: in windows 1,280 to 1,350 or about 780 pixels wide, the list of evaluations was cut off at the right.
 
 ## 1.1.0 (23 December 2026)
 
