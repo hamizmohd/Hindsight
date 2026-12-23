@@ -420,13 +420,17 @@ dialog.command { width: min(580px, calc(100vw - 24px)); margin-top: 12vh; paddin
 .command li .sub { white-space: nowrap; }
 
 /* A smaller window: the drawing goes first, the numbers stay */
-@media (max-width: 1279px) {
+@media (max-width: 1359px) {
   .evaluations { --cols: minmax(150px, 1.5fr) 164px minmax(70px, .8fr) 92px 150px 84px; }
   .evaluations :is(.mini, .list-head span:nth-child(6)) { display: none; }
 }
 @media (max-width: 1179px) {
   .evaluations { --cols: minmax(150px, 1.5fr) 164px minmax(70px, .8fr) 92px 84px; }
   .evaluations :is(.span, .list-head span:nth-child(5)) { display: none; }
+}
+@media (min-width: 760px) and (max-width: 839px) {
+  .evaluations { --cols: minmax(130px, 1.5fr) 164px minmax(70px, .8fr) 92px 84px; }
+  .evaluations :is(.list-head, .item) { column-gap: 8px; }
 }
 @media (min-width: 760px) and (max-width: 1279px) {
   .item { padding-top: 6px; padding-bottom: 6px; }
