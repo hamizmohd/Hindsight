@@ -1,0 +1,202 @@
+# Hindsight
+
+**A release gate for decision models. It judges a new model from decisions you already logged,
+before any customer sees it, then watches its rollout.**
+
+You have a new pricing, ranking, offer or recommendation model. An A/B test is slow, and a bad model
+costs money while it runs. Hindsight replays your logs, estimates what the new model *would have*
+done, and answers with one of three verdicts:
+
+| Verdict | Meaning | Exit code |
+|---|---|---|
+| **Approve** | Every requirement is met with the confidence you asked for | 0 |
+| **Block** | A requirement would be missed, or a group of users would be harmed | 1 |
+| **Not enough evidence** | The log cannot support an answer, and the report says why | 2 |
+
+It runs on your own machine. There are no API keys, paid services or uploads to anyone.
+
+## Try it
+
+Needs Python 3.11 or newer. In PowerShell:
+
+```powershell
+git clone https://github.com/hamizmohd/Hindsight.git
+cd Hindsight
+python -m venv .venv
+.venv\Scripts\pip install .
+.venv\Scripts\hindsight serve
+```
+
+Open <http://localhost:8321> and take the guided tour: five short steps on simulated data, from an
+approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instead.
+
+## What it does
+
+| Question | Where |
+|---|---|
+| Is the new model better, on every metric that matters? | `hindsight evaluate` |
+| Does it hurt one group while the average improves? | segments in the policy |
+| Is the log still like today's traffic? | freshness check, `--recent` |
+| How wrong may the logged probabilities be before the answer flips? | every report |
+| Which of these five candidates should ship? | `hindsight compare` |
+| Is there a better policy hiding in the log? | `hindsight improve` |
+| Is it going well in production? May I look every hour? | `hindsight rollout`, Rollouts page |
+| Who approved what, and was it changed later? | `hindsight audit verify`, Audit page |
+
+It handles single choices, ranked lists and numbers such as prices.
+
+In a deployment pipeline the exit code is the decision (3 means an error, never a verdict):
+
+```
+hindsight demo better --out demo
+hindsight evaluate --logs demo/logs.csv --candidate demo/candidate.csv --policy demo/policy.toml
+```
+
+[action.yml](action.yml) wraps this as a GitHub Action.
+
+[How it compares](docs/COMPARISON.md) with GrowthBook, LaunchDarkly, Argo Rollouts and open-source
+libraries, including where they are better.
+
+## Does it work?
+
+**On a real shop.** ZOZOTOWN, a fashion site, ran two recommendation policies side by side
+and published the logs. Hindsight saw only the random policy's log and predicted the click rate of the
+other one:
+
+| Campaign | Random policy | Predicted | What really happened | Verdict |
+|---|---|---|---|---|
+| Men | 0.51% | 0.64% | 0.68% | Approve |
+| Women | 0.48% | 0.67% | 0.64% | Approve |
+| All | 0.35% | 0.50% | 0.50% | Approve |
+
+In all three, the real improvement fell inside the predicted interval. In the opposite direction, with
+up to 12.4 million decisions, the estimates were also within 1.6 standard errors of the truth, but the
+gate gave no verdict: some items were shown 5% to 36% less often than the logged probabilities said.
+
+**On a real email experiment.** 64,000 customers were randomly sent one of two emails or none. For
+six different targeting rules, Hindsight saw half of the customers and predicted the visit rate of
+the other half, 25 times each. 88% of the results fell inside the 90% range. Emailing nobody: 10.6%
+predicted, 10.6% happened. Emailing by past purchases: 18.4% predicted, 18.5% happened.
+
+**On simulations with known answers** (2,000 trials each, 10,000 decisions, 5% error rate requested):
+
+| Situation | Approve | Block | Refuse |
+|---|---|---|---|
+| Exactly on the limit (should approve at most 5%) | 4.8% | 5.2% | 90.0% |
+| Same, 10 decisions per user | 4.2% | 5.2% | 90.6% |
+| Same, policies overlap weakly | 4.2% | 5.3% | 90.5% |
+| Clearly better | 99.7% | 0% | 0.3% |
+| Clearly worse | 0% | 99.5% | 0.5% |
+| Policies barely overlap | 0% | 0% | 100% |
+| Log recorded wrong probabilities | 0% | 0% | 100% |
+
+**Against textbook methods** (400 trials; a 90% interval should hold the truth 90% of the time):
+
+| Decisions per user | Hindsight | IPS | SNIPS | Doubly robust |
+|---|---|---|---|---|
+| 1 | 89.5% | 89.0% | 88.0% | 88.5% |
+| 10 | 91.5% | 86.8% | 88.5% | 88.2% |
+| 30 | 90.8% | 81.5% | 82.8% | 83.0% |
+
+The textbook versions were written for this comparison and treat every row as independent. That is
+the usual shortcut, and it becomes overconfident when users return.
+
+**Under load**, on one laptop: 3 million decisions judged in 15 seconds with 540 MB of memory; 40
+clients at once with no failed request; about 8 minutes of steady traffic with flat memory; the
+server killed 20 times mid-work with no acknowledged result lost and none counted twice.
+
+The [case study](docs/CASE-STUDY.md) has the details, including what went wrong on the way. Every
+number comes from a script in [benchmarks/](benchmarks).
+
+## Use your own data
+
+[docs/INTEGRATION.md](docs/INTEGRATION.md) shows how to add logging to a live service with
+`hindsight.sdk`, and [examples/offers.py](examples/offers.py) runs the whole journey offline.
+
+In the dashboard, **New evaluation** asks for two CSV files, recognises their columns, and turns your
+answers into the rules. It names every problem before you send anything. For the command line, or for
+Parquet files, you need three files; the first two hold the same decisions in the same order.
+
+**Decision log:** what happened.
+
+| decision_id | user_id | action | propensity | x0 | converted | complained |
+|---|---|---|---|---|---|---|
+| d1 | u1 | bundle | 0.22 | 0.4 | 1 | 0 |
+
+`propensity` is the probability the live system gave the action it took. **You must log this, and the
+live system must sometimes explore.** Without it, no method can answer the question reliably.
+
+**Candidate:** the probability the new model gives every action, in `p_<action>` columns summing to 1.
+
+| decision_id | p_no_offer | p_bundle | ... |
+|---|---|---|---|
+| d1 | 0.10 | 0.65 | ... |
+
+**Policy:** what the model must prove. `hindsight demo better` writes a commented example.
+
+```toml
+name = "Offer model v2"
+
+[columns]
+cluster = "user_id"          # decisions by one user are not independent
+features = ["x0"]
+
+[[metrics]]
+name = "converted"
+role = "primary"
+min_improvement = 0.0        # must be better than today
+
+[[metrics]]
+name = "complained"
+role = "guardrail"
+direction = "decrease"
+min_improvement = -0.01      # tolerate at most 1 extra complaint per 100 decisions
+```
+
+The rules are fixed the first time a log is used, and each log may judge three candidates by default.
+Both limits stop people from trying again until something passes.
+
+## Run it for a team
+
+```
+docker build -t hindsight .
+docker run -p 8321:8321 -v hindsight:/data -e HINDSIGHT_TOKEN=<long random value> hindsight
+```
+
+Hindsight will not listen on a network without a token. Put HTTPS in front of it, and set
+`HINDSIGHT_ALLOWED_HOSTS` to the host name people will use. Then give each person or service its own
+key with `hindsight keys create --name ci --role submitter`. Viewers read, submitters evaluate and
+run rollouts, admins manage projects and keys.
+
+**Alerts.** Set `HINDSIGHT_WEBHOOK_URL` and restart the server. It then sends a message when a model is
+rolled back, blocked or approved, or when the traffic split is wrong. With `HINDSIGHT_WEBHOOK_SECRET`
+every message is signed, so the receiver can tell that it is genuine. Settings has a test button.
+
+## Limits
+
+An approval means "safe enough to start a gradual rollout", not "skip the A/B test". Harm to a tiny
+group the old system never explored can go unnoticed, and effects that build up over time are not
+measured. [docs/DESIGN.md](docs/DESIGN.md) covers the methods and every known limit.
+
+The Docker image and the GitHub workflow have not been run yet; everything else here was tested on
+Windows 11 with Python 3.12.
+
+## Development
+
+```
+pip install -e ".[dev]"
+pytest -n auto && ruff check . && mypy
+```
+
+| File | Role |
+|---|---|
+| `config.py` | the release policy and its validation |
+| `data.py` | streaming readers and the file contract |
+| `engine.py`, `segments.py`, `sensitivity.py`, `drift.py` | the estimates behind a verdict |
+| `slates.py`, `continuous.py`, `weighted.py` | ranked lists and numbers |
+| `gate.py` | evidence checks and the verdict |
+| `compare.py`, `improve.py` | several candidates; learning a better one |
+| `rollout.py` | live decisions that stay valid however often you look |
+| `store.py`, `audit.py`, `auth.py` | history, budget, audit trail, keys |
+| `alerts.py` | messages to a webhook, sent at least once |
+| `service.py`, `cli.py`, `api.py`, `static/`, `sdk.py` | ways to use it |

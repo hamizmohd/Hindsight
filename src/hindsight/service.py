@@ -1,0 +1,638 @@
+"""Audited evaluations and rollouts, shared by the CLI and the API."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import math
+import sqlite3
+import uuid
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, fields, replace
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from . import slates
+from .audit import decision_digest, finished_event, migrated_rows, scales_of, verdict_problem
+from .compare import MAX_CANDIDATES, Comparison, compare
+from .config import ReleasePolicy, parse_policy, rules_id
+from .continuous import evaluate_continuous
+from .data import FileSource, file_sha256, log_fingerprint
+from .drift import check_recent, compare_contexts
+from .errors import ContractError
+from .gate import Report, evaluate
+from .improve import improve
+from .rollout import Action, ArmTotals, LiveMetric, RolloutPlan, StageTotals, decide
+from .store import Conflict, NotFound, Store, add_event, canonical, now
+
+log = logging.getLogger("hindsight")
+MAX_HISTORY = 200  # decisions returned with a rollout, newest kept
+MAX_STAGES = 20
+ARMS = ("candidate", "control")
+
+
+@dataclass(frozen=True)
+class Job:
+    run: str
+    logs: Path
+    candidate: Path
+    policy: ReleasePolicy
+    previous_candidates: int
+    same_rules: bool
+    recent: Path | None = None  # contexts the live system meets now
+
+
+def prepare(
+    store: Store,
+    logs: Path,
+    candidate: Path,
+    policy_toml: str,
+    origin: str,
+    *,
+    project: str = "default",
+    actor: str = "cli",
+    recent: Path | None = None,
+    parent: Path | None = None,
+) -> Job:
+    """`parent` is the log that `logs` was taken from: its budget and rules apply."""
+    policy = parse_policy(policy_toml)
+    kind = policy.choice.kind if policy.choice else "action"
+    if recent is not None and kind != "action":
+        raise ContractError("A recent traffic file needs a policy with features")
+    if kind == "action":
+        FileSource(logs, candidate, policy)  # reject unusable files before recording a run
+    if recent is not None:
+        check_recent(logs, recent, policy)
+    identify = slates.log_fingerprint if kind == "list" else log_fingerprint
+    fingerprint = identify(logs, policy)
+    if parent is not None:
+        store.derive(fingerprint, identify(parent, policy), actor)
+    run, previous, same_rules = store.begin(
+        origin=origin,
+        name=policy.name,
+        logs_sha=file_sha256(logs),
+        fingerprint=fingerprint,
+        candidate_sha=file_sha256(candidate),
+        policy_toml=policy_toml,
+        rules=rules_id(policy),
+        project=project,
+        actor=actor,
+    )
+    return Job(run, logs, candidate, policy, previous, same_rules, recent)
+
+
+def _verdict(job: Job) -> Report:
+    shift = compare_contexts(job.logs, job.recent, job.policy) if job.recent else None
+    source = FileSource(job.logs, job.candidate, job.policy)
+    return evaluate(source, job.policy, job.previous_candidates, job.same_rules, recent=shift)
+
+
+def _report(job: Job) -> dict[str, Any]:
+    choice = job.policy.choice
+    if choice is None:
+        return _verdict(job).to_dict()
+    given = (job.logs, job.candidate, job.policy, job.previous_candidates, job.same_rules)
+    if choice.kind == "list":
+        return slates.evaluate_slates(*given, outcomes=choice.outcomes)
+    return evaluate_continuous(*given, bounds=choice.bounds)
+
+
+@contextmanager
+def _recorded(store: Store, job: Job) -> Iterator[None]:
+    """However judging fails, the run must not stay open."""
+    try:
+        yield
+    except ContractError as exc:
+        store.fail(job.run, str(exc))
+        raise
+    except BaseException:
+        try:
+            store.fail(job.run, "Internal error. See the server log.")
+        except Exception:  # keep the first error; the run is failed later as abandoned
+            log.exception("Could not mark run %s as failed", job.run)
+        raise
+
+
+def execute(store: Store, job: Job) -> dict[str, Any]:
+    with _recorded(store, job):
+        report = _report(job)
+        store.finish(job.run, report)
+    return report
+
+
+def suggest(
+    store: Store,
+    logs: Path,
+    live: Path,
+    policy_toml: str,
+    out_dir: Path,
+    *,
+    project: str = "default",
+    actor: str = "cli",
+) -> dict[str, Any]:
+    """Learn a policy on part of the log; judge and record it on the part it never saw."""
+    policy = parse_policy(policy_toml)
+    if policy.choice is not None:
+        raise ContractError("Suggestions work for single actions only")
+
+    def judge(heldout: Path, candidate: Path) -> dict[str, Any]:
+        job = prepare(
+            store,
+            heldout,
+            candidate,
+            policy_toml,
+            "improve",
+            project=project,
+            actor=actor,
+            parent=logs,
+        )
+        return execute(store, job) | {"run": job.run}
+
+    return improve(logs, live, policy, out_dir, judge=judge)
+
+
+def compare_candidates(
+    store: Store,
+    logs: Path,
+    candidates: Mapping[str, Path],
+    policy_toml: str,
+    *,
+    project: str = "default",
+    actor: str = "cli",
+) -> Comparison:
+    """Judge and record each candidate, then compare them pair by pair."""
+    if not 2 <= len(candidates) <= MAX_CANDIDATES:
+        raise ContractError(f"Compare 2 to {MAX_CANDIDATES} candidates at a time")
+    policy = parse_policy(policy_toml)
+    if policy.choice is not None:
+        raise ContractError("Comparing candidates works for single actions only")
+    budget = policy.statistics.candidate_budget
+    if len(candidates) > budget:
+        raise ContractError(
+            f"This compares {len(candidates)} candidates but candidate_budget is {budget}. "
+            "Raise it before the log is first used, so the error rate covers all of them."
+        )
+    # Check every file first, so a bad one cannot leave a half-finished comparison behind.
+    for path in candidates.values():
+        FileSource(logs, path, policy)
+    judged = []
+    for name, path in candidates.items():
+        job = prepare(store, logs, path, policy_toml, "cli", project=project, actor=actor)
+        with _recorded(store, job):
+            report = _verdict(job)
+            store.finish(job.run, report.to_dict())
+        judged.append((name, report))
+    return compare(judged)
+
+
+# Rollouts. Each change reads, decides and writes inside one transaction, so an observation can
+# never be judged against a stage that another process is changing.
+
+
+def _parse_plan(given: Mapping[str, Any] | None) -> RolloutPlan:
+    values = dict(given or {})
+    values.pop("decisions_per_unit", None)  # converts the limits; decide() never sees it
+    unknown = sorted(set(values) - {f.name for f in fields(RolloutPlan)})
+    if unknown:
+        raise ContractError(f"Unknown plan settings: {', '.join(unknown)}")
+    if "stages" in values:
+        if not isinstance(values["stages"], list | tuple) or len(values["stages"]) > MAX_STAGES:
+            raise ContractError(f"Plan stages must be a list of at most {MAX_STAGES} shares")
+        values["stages"] = tuple(values["stages"])
+    return RolloutPlan(**values)
+
+
+def _row(db: sqlite3.Connection, rollout_id: str) -> sqlite3.Row:
+    row: sqlite3.Row | None = db.execute(
+        "SELECT r.*, e.origin FROM rollouts r JOIN evaluations e ON e.id = r.evaluation_id "
+        "WHERE r.id = ?",
+        (rollout_id,),
+    ).fetchone()
+    if row is None:
+        raise NotFound("No such rollout")
+    return row
+
+
+def _view(db: sqlite3.Connection, row: sqlite3.Row, history: bool = True) -> dict[str, Any]:
+    plan = json.loads(row["plan"])
+    state = row["state"]
+    share = {"running": plan["stages"][row["stage"]], "completed": 1.0}.get(state, 0.0)
+    view = {
+        **{k: row[k] for k in ("id", "evaluation_id", "project", "name", "state", "stage")},
+        "plan": plan,
+        "metrics": json.loads(row["metrics"]),
+        "decision": json.loads(row["decision"]) if row["decision"] else None,
+        "traffic_share": share,
+        "updated_at": row["updated_at"],
+        "simulatable": row["origin"] == "demo" and state == "running",
+    }
+    if state in ("rolled_back", "aborted"):
+        checked = db.execute(
+            "SELECT actor, at FROM events WHERE subject = ? AND action = 'rollout.router_checked'",
+            (row["id"],),
+        ).fetchone()
+        view["router_checked"] = {"by": checked["actor"], "at": checked["at"]} if checked else None
+    if history:
+        rows = db.execute(
+            "SELECT at, stage, share, decision FROM rollout_history WHERE rollout_id = ? "
+            "ORDER BY seq DESC LIMIT ?",
+            (row["id"], MAX_HISTORY),
+        ).fetchall()
+        view["history"] = [
+            {**dict(h), "decision": json.loads(h["decision"])} for h in reversed(rows)
+        ]
+        # Totals run on from stage to stage, but each stage needs its own units.
+        now, *before = reversed(json.loads(row["totals"]))
+        view["units"] = {
+            name: now[name]["count"] - (before[0][name]["count"] if before else 0) for name in ARMS
+        }
+        saved = db.execute(
+            "SELECT report FROM evaluations WHERE id = ?", (row["evaluation_id"],)
+        ).fetchone()
+        report = json.loads(saved["report"] or "{}")
+        view["scales"] = scales_of(report)
+        roles = {m["name"]: m["role"] for m in report.get("metrics", [])}
+        view["metrics"] = [{**m, "role": roles.get(m["name"])} for m in view["metrics"]]
+        view["unit"] = report.get("policy", {}).get("columns", {}).get("cluster")
+        if state == "aborted":
+            event = db.execute(
+                "SELECT actor, detail FROM events WHERE subject = ? AND action = 'rollout.aborted'",
+                (row["id"],),
+            ).fetchone()
+            if event:
+                reason = json.loads(event["detail"]).get("reason")
+                view["aborted"] = {"by": event["actor"], "reason": reason}
+    return view
+
+
+def rollout_view(store: Store, rollout_id: str) -> dict[str, Any]:
+    with store.read() as db:
+        return _view(db, _row(db, rollout_id))
+
+
+def list_rollouts(
+    store: Store,
+    project: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    state: str | None = None,
+) -> list[dict[str, Any]]:
+    with store.read() as db:
+        ids = db.execute(
+            "SELECT id FROM rollouts WHERE (? IS NULL OR project = ?) AND (? IS NULL OR state = ?) "
+            "ORDER BY seq DESC LIMIT ? OFFSET ?",
+            (project, project, state, state, limit, offset),
+        ).fetchall()
+        return [_view(db, _row(db, r["id"]), history=False) for r in ids]
+
+
+def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any]) -> float:
+    """Release limits are per decision, but live results are totals per unit, such as a user.
+
+    A user who meets 5 decisions gains 5 times as much, so comparing one with the other would
+    pass a model that misses its target.
+    """
+    given = (plan or {}).get("decisions_per_unit")
+    logged = 1.0
+    if report["policy"]["columns"].get("cluster"):
+        seen = report["diagnostics"]
+        logged = max(1.0, seen["decisions"] / max(seen["independent_units"], 1))
+    if given is None:
+        if not any(m["min_improvement"] for m in report["metrics"]):
+            return 1.0  # 0 is 0 in any unit
+        raise ContractError(
+            "This policy has limits per decision, so the plan needs decisions_per_unit: how many "
+            f"decisions one unit, such as a user, will meet. In the log it was {logged:.3g}."
+        )
+    # Every reported unit made at least one decision. Far above the log, a limit means nothing.
+    most = 4 * logged
+    if isinstance(given, bool) or not isinstance(given, int | float) or not 1 <= given <= most:
+        raise ContractError(
+            f"decisions_per_unit must be from 1 to {most:.3g}, four times what the log shows. If "
+            "users really decide more often, set columns.cluster and evaluate a newer log."
+        )
+    return float(given)
+
+
+def start_rollout(
+    store: Store, evaluation_id: str, plan: Mapping[str, Any] | None, actor: str
+) -> dict[str, Any]:
+    parsed = _parse_plan(plan)
+    rollout_id = uuid.uuid4().hex
+    with store.write() as db:
+        evaluation = db.execute(
+            "SELECT * FROM evaluations WHERE id = ?", (evaluation_id,)
+        ).fetchone()
+        if evaluation is None:
+            raise NotFound("No such evaluation")
+        if evaluation["status"] != "done" or evaluation["verdict"] != "approve":
+            raise Conflict("Only an approved evaluation can be rolled out")
+        recorded = finished_event(db, evaluation_id)
+        problem = verdict_problem(evaluation, recorded)
+        if problem and (recorded or evaluation["seq"] > migrated_rows(db)):
+            raise Conflict(f"This evaluation {problem}. Evaluate the candidate again.")
+        if db.execute(
+            "SELECT 1 FROM rollouts WHERE evaluation_id = ?", (evaluation_id,)
+        ).fetchone():
+            raise Conflict("This evaluation already has a rollout. Each approval is used once.")
+        report = json.loads(evaluation["report"])
+        factor = _decisions_per_unit(plan, report)
+        # From the saved report only, so a client can say what a unit is but not set the limits.
+        metrics = [
+            {
+                "name": m["name"],
+                "direction": m["direction"],
+                "min_improvement": m["min_improvement"] * factor,
+                "min_improvement_per_decision": m["min_improvement"],
+            }
+            for m in report["metrics"]
+        ]
+        settings = {**asdict(parsed), "decisions_per_unit": factor}
+        zero = {
+            "count": 0,
+            "total": [0.0] * len(metrics),
+            "total_squares": [0.0] * len(metrics),
+        }
+        stages = [{"share": parsed.stages[0], "candidate": zero, "control": zero}]
+        db.execute(
+            "INSERT INTO rollouts (id, evaluation_id, project, name, state, stage, plan, metrics, "
+            "totals, updated_at) VALUES (?, ?, ?, ?, 'running', 0, ?, ?, ?, ?)",
+            (
+                rollout_id,
+                evaluation_id,
+                evaluation["project"],
+                evaluation["name"],
+                canonical(settings),
+                canonical(metrics),
+                canonical(stages),
+                now(),
+            ),
+        )
+        add_event(
+            db,
+            actor,
+            "rollout.started",
+            rollout_id,
+            {"evaluation_id": evaluation_id, "plan": settings, "metrics": metrics},
+        )
+        return _view(db, _row(db, rollout_id))
+
+
+def _arm(value: Mapping[str, Any], metrics: int, name: str) -> dict[str, Any]:
+    try:
+        count, total, squares = value["count"], value["total"], value["total_squares"]
+        if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count <= 10**12:
+            raise ContractError(f"{name}: count must be a whole number from 0 to 10^12")
+        sums = {
+            "total": [float(v) for v in total],
+            "total_squares": [float(v) for v in squares],
+        }
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ContractError(f"{name}: needs count, total and total_squares") from exc
+    for field in ("total", "total_squares"):
+        values = sums[field]
+        if len(values) != metrics or not all(math.isfinite(v) for v in values):
+            raise ContractError(f"{name}: {field} needs one finite number per metric ({metrics})")
+    # decide() sees only running totals, where an impossible increment can hide.
+    for total, squares in zip(sums["total"], sums["total_squares"], strict=True):
+        if squares < 0 or (
+            (total != 0 or squares != 0)
+            if count == 0
+            else total * total > count * squares * (1 + 1e-9)
+        ):
+            raise ContractError(
+                f"{name}: impossible sums. total_squares is the sum of each unit's outcome "
+                "squared, so total squared cannot exceed count times total_squares"
+            )
+    return {"count": count, **sums}
+
+
+def _totals(stage: Mapping[str, Any]) -> StageTotals:
+    candidate, control = (
+        ArmTotals(a["count"], tuple(a["total"]), tuple(a["total_squares"]))
+        for a in (stage[name] for name in ARMS)
+    )
+    return StageTotals(stage["share"], candidate, control)
+
+
+def _last_decision(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    """The saved decision, refused if it is not the one the audit trail recorded."""
+    if not row["decision"]:
+        return {}
+    last = db.execute(
+        "SELECT detail FROM events WHERE subject = ? "
+        "AND action IN ('rollout.observed', 'rollout.advanced') ORDER BY seq DESC LIMIT 1",
+        (row["id"],),
+    ).fetchone()
+    recorded = json.loads(last["detail"]).get("decision_sha256") if last else None
+    share = json.loads(row["plan"])["stages"][row["stage"]]
+    if recorded and recorded != decision_digest(row["stage"], share, row["decision"]):
+        raise Conflict("The saved decision differs from the audit trail. Run the audit check.")
+    decision: dict[str, Any] = json.loads(row["decision"])
+    return decision
+
+
+def _judge(
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    stages: list[dict[str, Any]],
+    actor: str,
+    action: str,
+    detail: dict[str, Any],
+) -> None:
+    """Decide on the new totals and save everything, inside the caller's transaction.
+
+    `action` and `detail` describe what changed; the event also seals the resulting decision.
+    """
+    live = [
+        LiveMetric(m["name"], 1.0 if m["direction"] == "increase" else -1.0, m["min_improvement"])
+        for m in json.loads(row["metrics"])
+    ]
+    decision = decide(_parse_plan(json.loads(row["plan"])), live, [_totals(s) for s in stages])
+    earlier = _last_decision(db, row)
+    if earlier.get("split_mismatch") and decision.action is not Action.ROLLBACK:
+        # Clean data added later would hide the alarm, but the bad units stay in the totals.
+        decision = replace(
+            decision,
+            action=Action.HOLD,
+            reason="Hold: the traffic split was wrong earlier in this rollout, and those units are "
+            "still in the totals. Abort it, fix the router or logging, and start again.",
+        )
+    if earlier.get("split_mismatch"):
+        decision = replace(decision, split_mismatch=True)
+    state = {Action.ROLLBACK: "rolled_back", Action.COMPLETE: "completed"}.get(
+        decision.action, "running"
+    )
+    text, at, stage = canonical(decision.to_dict()), now(), len(stages) - 1
+    seal = decision_digest(stage, stages[-1]["share"], text)
+    add_event(db, actor, action, row["id"], {**detail, "decision_sha256": seal})
+    db.execute(
+        "UPDATE rollouts SET state = ?, stage = ?, decision = ?, totals = ?, updated_at = ? "
+        "WHERE id = ?",
+        (state, stage, text, canonical(stages), at, row["id"]),
+    )
+    db.execute(
+        "INSERT INTO rollout_history (rollout_id, at, stage, share, decision) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (row["id"], at, stage, stages[-1]["share"], text),
+    )
+    if decision.split_mismatch and not earlier.get("split_mismatch"):
+        add_event(db, actor, "rollout.split_mismatch", row["id"], {"reason": decision.reason})
+    if state != "running":
+        add_event(db, actor, f"rollout.{state}", row["id"], {"reason": decision.reason})
+
+
+def _running(row: sqlite3.Row) -> None:
+    if row["state"] != "running":
+        raise Conflict(f"This rollout is {row['state'].replace('_', ' ')}; that is final")
+
+
+def _add_increment(
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    increment: Mapping[str, Mapping[str, Any]],
+    key: str,
+    actor: str,
+    source: str,
+) -> None:
+    stages = json.loads(row["totals"])
+    current = stages[-1]
+    for name in ARMS:
+        old, new = current[name], increment[name]
+        current[name] = {
+            "count": old["count"] + new["count"],
+            **{
+                f: [a + b for a, b in zip(old[f], new[f], strict=True)]
+                for f in ("total", "total_squares")
+            },
+        }
+    detail = {"key": key, "stage": len(stages) - 1, "source": source, **increment}
+    _judge(db, row, stages, actor, "rollout.observed", detail)
+
+
+def observe(
+    store: Store,
+    rollout_id: str,
+    key: str,
+    candidate: Mapping[str, Any],
+    control: Mapping[str, Any],
+    actor: str,
+    stage: int | None = None,
+) -> dict[str, Any]:
+    """Add one increment to the current stage. Repeating a key with the same body is harmless."""
+    if not isinstance(key, str) or not 1 <= len(key) <= 200:
+        raise ContractError("An observation needs a key of 1 to 200 characters")
+    with store.write() as db:
+        row = _row(db, rollout_id)
+        metrics = len(json.loads(row["metrics"]))
+        increment = {
+            "candidate": _arm(candidate, metrics, "candidate"),
+            "control": _arm(control, metrics, "control"),
+        }
+        body = canonical({**increment, "stage": stage})
+        digest = hashlib.sha256(body.encode()).hexdigest()
+        seen = db.execute(
+            "SELECT body_sha256 FROM observations WHERE rollout_id = ? AND key = ?",
+            (rollout_id, key),
+        ).fetchone()
+        if seen:  # checked before the state: a retry must succeed even after the rollout ended
+            if seen["body_sha256"] != digest:
+                raise Conflict(
+                    "This key was already used with different numbers. Use a new key for new data."
+                )
+            return _view(db, row)
+        _running(row)
+        if stage is not None and stage != row["stage"]:
+            raise Conflict(f"The rollout is at stage {row['stage']}, not {stage}")
+        db.execute("INSERT INTO observations VALUES (?, ?, ?, ?)", (rollout_id, key, digest, now()))
+        _add_increment(db, row, increment, key, actor, "reported")
+        return _view(db, _row(db, rollout_id))
+
+
+def advance(store: Store, rollout_id: str, actor: str) -> dict[str, Any]:
+    with store.write() as db:
+        row = _row(db, rollout_id)
+        _running(row)
+        decision = _last_decision(db, row)
+        shares = json.loads(row["plan"])["stages"]
+        if not decision or decision["action"] != "advance" or row["stage"] + 1 >= len(shares):
+            raise Conflict("The latest decision is not 'advance'. Send more observations first.")
+        stages = json.loads(row["totals"])
+        # Snapshots are cumulative, so the new stage starts as a copy of the last one.
+        stages.append({**stages[-1], "share": shares[len(stages)]})
+        _judge(db, row, stages, actor, "rollout.advanced", {"share": stages[-1]["share"]})
+        return _view(db, _row(db, rollout_id))
+
+
+def abort(store: Store, rollout_id: str, reason: str, actor: str) -> dict[str, Any]:
+    reason = reason.strip()
+    if not 1 <= len(reason) <= 500:
+        raise ContractError("Give a reason of 1 to 500 characters")
+    with store.write() as db:
+        _running(_row(db, rollout_id))
+        db.execute(
+            "UPDATE rollouts SET state = 'aborted', updated_at = ? WHERE id = ?",
+            (now(), rollout_id),
+        )
+        add_event(db, actor, "rollout.aborted", rollout_id, {"reason": reason})
+        return _view(db, _row(db, rollout_id))
+
+
+def router_checked(store: Store, rollout_id: str, actor: str) -> dict[str, Any]:
+    """Record that a person confirmed a stopped model gets no traffic, which we cannot see."""
+    with store.write() as db:
+        row = _row(db, rollout_id)
+        if row["state"] not in ("rolled_back", "aborted"):
+            raise Conflict("Only a stopped rollout needs its router checked")
+        if not _view(db, row, history=False)["router_checked"]:
+            add_event(db, actor, "rollout.router_checked", rollout_id, {})
+        return _view(db, row)
+
+
+def simulate_traffic(store: Store, rollout_id: str, effect: str, actor: str) -> dict[str, Any]:
+    """Invent one increment so a demo rollout can be watched. Never touches real evaluations."""
+    if effect not in ("good", "harmful"):
+        raise ContractError("effect must be 'good' or 'harmful'")
+    rng = np.random.default_rng()
+    with store.write() as db:
+        row = _row(db, rollout_id)
+        if row["origin"] != "demo":
+            raise Conflict("Only rollouts of demo evaluations can be simulated")
+        _running(row)
+        plan = json.loads(row["plan"])
+        share = plan["stages"][row["stage"]]
+        report = json.loads(
+            db.execute(
+                "SELECT report FROM evaluations WHERE id = ?", (row["evaluation_id"],)
+            ).fetchone()["report"]
+        )
+        limits = {m["name"]: m["min_improvement"] for m in json.loads(row["metrics"])}
+        # Enough candidate units to clear a stage in one step, split the way a router would.
+        wanted = min(max(2 * plan["min_units_per_stage"], 1000), 1_000_000)
+        units = round(wanted / share)
+        treated = int(rng.binomial(units, share))
+        counts = {"candidate": treated, "control": units - treated}
+        increment: dict[str, dict[str, Any]] = {
+            name: {"count": n, "total": [], "total_squares": []} for name, n in counts.items()
+        }
+        for m in report["metrics"]:
+            base = min(max(float(m["logged_mean"]), 0.02), 0.98)
+            spread = math.sqrt(base * (1 - base))
+            limit = float(limits[m["name"]])
+            gain = (
+                max(limit, 0.0) + 0.15 * spread
+                if effect == "good"
+                else min(limit, 0.0) - 0.25 * spread
+            )
+            sign = 1.0 if m["direction"] == "increase" else -1.0
+            for name, n in counts.items():
+                rate = base + (sign * gain if name == "candidate" else 0.0)
+                hits = float(rng.binomial(n, min(max(rate, 0.001), 0.999)))
+                increment[name]["total"].append(hits)
+                increment[name]["total_squares"].append(hits)  # outcomes are 0 or 1
+        _add_increment(db, row, increment, f"simulated-{uuid.uuid4().hex}", actor, effect)
+        return _view(db, _row(db, rollout_id))

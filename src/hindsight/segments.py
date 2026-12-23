@@ -1,0 +1,179 @@
+"""Effects inside groups of decisions, so an average cannot hide harm to some of them.
+
+Pass 1 discovers the values of every segment column. Pass 2 reduces the doubly robust improvement
+to bucket x group sums, from which each group gets the same delete-one-bucket jackknife as the
+overall effect. All judged group x metric tests share the error rate (Bonferroni), so looking at
+many groups does not by itself produce a block.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy import stats
+
+from .config import ReleasePolicy
+from .data import Batch, Float, Int
+from .errors import ContractError
+
+MAX_VALUES = 50  # per column; the rest are pooled
+OTHER = "(other)"
+MIN_BUCKETS = 30  # a jackknife over fewer occupied buckets is not trustworthy
+MIN_EFFECTIVE_SAMPLE = 100.0
+BALANCE_Z = 4.0
+MAX_CELLS = 8_000_000  # buckets x groups x (metrics + 2) float64 values (64 MB)
+
+
+@dataclass(frozen=True)
+class GroupMetric:
+    name: str
+    estimate: float  # positive is better
+    low: float | None  # None when the group occupies too few buckets for any interval
+    high: float | None
+    limit: float | None
+    outcome: str  # pass | fail | uncertain | not_judged
+
+
+@dataclass(frozen=True)
+class Group:
+    column: str
+    value: str
+    decisions: int
+    effective_sample: float
+    metrics: tuple[GroupMetric, ...]
+
+
+class SegmentStats:
+    """Streaming accumulator: `discover` in pass 1, `seal` once, then `add` in pass 2."""
+
+    def __init__(self, policy: ReleasePolicy):
+        self.policy = policy
+        self.columns = policy.segments.columns
+        self._seen: list[Int] = [np.zeros(0, np.int64) for _ in self.columns]
+        self._labels: list[list[str]] = [[] for _ in self.columns]
+        self._lookup: list[Int] = []
+        self.groups: list[tuple[str, str]] = []  # column, value
+
+    def _codes(self, batch: Batch) -> Int:
+        codes = batch.segments
+        if codes is None or codes.shape != (len(batch.action), len(self.columns)):
+            raise ContractError(
+                "The policy has segment columns, but this data source provides no matching groups"
+            )
+        return codes
+
+    def discover(self, batch: Batch) -> None:
+        if not self.columns:
+            return
+        codes = self._codes(batch)
+        for j in range(len(self.columns)):
+            counts = np.bincount(codes[:, j], minlength=len(self._seen[j]))
+            counts[: len(self._seen[j])] += self._seen[j]
+            self._seen[j] = counts
+            self._labels[j] = list(batch.segment_values[j][: len(counts)])
+
+    def seal(self, buckets: int, metrics: int) -> None:
+        """Keep the most frequent values of each column and allocate the sums."""
+        for j, column in enumerate(self.columns):
+            seen, labels = self._seen[j], self._labels[j]
+            present = sorted(np.flatnonzero(seen), key=lambda c: (-seen[c], labels[c]))
+            index: dict[str, int] = {}
+            lookup = np.full(len(seen), -1, np.int64)
+            for rank, code in enumerate(present):
+                value = labels[code] if rank < MAX_VALUES else OTHER
+                if value not in index:
+                    index[value] = len(self.groups)
+                    self.groups.append((column, value))
+                lookup[code] = index[value]
+            self._lookup.append(lookup)
+        size = len(self.groups)
+        if buckets * size * (metrics + 2) > MAX_CELLS:
+            raise ContractError(
+                "Too many groups to hold in memory; use fewer segment columns, metrics or buckets"
+            )
+        self._count = np.zeros((buckets, size))
+        self._weight = np.zeros((buckets, size))
+        self._gain = np.zeros((buckets, size, metrics))  # doubly robust minus observed
+        self._weight_sq = np.zeros(size)
+        self._differ = np.zeros((3, size, metrics))  # rows away from the low, high, usual value
+
+    def add(
+        self, batch: Batch, bucket: Int, w: Float, gain: Float, usual: tuple[Float, ...]
+    ) -> None:
+        """`usual` holds values per metric; a row equal to one of them may say nothing."""
+        if not self.columns:
+            return
+        codes = self._codes(batch)
+        buckets, size, metrics = self._gain.shape
+        for j, lookup in enumerate(self._lookup):
+            column = codes[:, j]
+            if column.max() >= len(lookup) or (group := lookup[column]).min() < 0:
+                raise ContractError("The decision log changed while it was being read")
+            cell = bucket * size + group
+            shape = (buckets, size)
+            self._count += np.bincount(cell, minlength=buckets * size).reshape(shape)
+            self._weight += np.bincount(cell, w, buckets * size).reshape(shape)
+            self._weight_sq += np.bincount(group, w * w, size)
+            for m in range(metrics):
+                self._gain[:, :, m] += np.bincount(cell, gain[:, m], buckets * size).reshape(shape)
+                for u, values in enumerate(usual):
+                    self._differ[u, :, m] += np.bincount(
+                        group, batch.outcomes[:, m] != values[m], size
+                    )
+
+    def _judgeable(self, g: int) -> bool:
+        """Is there enough evidence in this group, before looking at any effect?"""
+        used = self._count[:, g] > 0
+        count, weight = self._count[used, g], self._weight[used, g]
+        buckets, n, total = len(count), float(count.sum()), float(weight.sum())
+        if n < self.policy.segments.min_decisions or buckets < MIN_BUCKETS:
+            return False
+        if self._weight_sq[g] <= 0 or total**2 / self._weight_sq[g] < MIN_EFFECTIVE_SAMPLE:
+            return False
+        # Weights that do not average 1 mean part of this group was never explored.
+        gap = total / n - 1
+        replicates = (total - weight) / (n - count)
+        se = float(np.sqrt((buckets - 1) / buckets * ((replicates - replicates.mean()) ** 2).sum()))
+        return bool(abs(gap) <= self.policy.evidence.max_balance_gap or abs(gap) <= BALANCE_Z * se)
+
+    def results(self) -> tuple[Group, ...]:
+        if not self.columns:
+            return ()
+        policy = self.policy
+        events = self._differ.min(axis=0)
+        judged = np.zeros((len(self.groups), len(policy.metrics)), bool)
+        for g in range(len(self.groups)):
+            if self._judgeable(g):
+                for m, metric in enumerate(policy.metrics):
+                    judged[g, m] = (
+                        metric.segment_min_improvement is not None
+                        and events[g, m] >= policy.evidence.min_events
+                    )
+        alpha = policy.statistics.effective_alpha / max(int(judged.sum()), 1)
+
+        out = []
+        for g, (column, value) in enumerate(self.groups):
+            used = self._count[:, g] > 0
+            count, gain = self._count[used, g], self._gain[used, g]
+            buckets, n, total = len(count), count.sum(), gain.sum(axis=0)
+            critical = float(stats.t.isf(alpha, buckets - 1)) if buckets > 1 else None
+            if critical is not None:
+                replicates = (total - gain) / (n - count)[:, None]
+                spread = ((replicates - replicates.mean(axis=0)) ** 2).sum(axis=0)
+                se = np.sqrt((buckets - 1) / buckets * spread)
+            results = []
+            for m, metric in enumerate(policy.metrics):
+                point = float(metric.sign * total[m] / n)
+                low = high = None
+                if critical is not None:
+                    low, high = point - critical * float(se[m]), point + critical * float(se[m])
+                limit = metric.segment_min_improvement
+                outcome = "not_judged"
+                if judged[g, m] and limit is not None and low is not None and high is not None:
+                    outcome = "pass" if low > limit else "fail" if high < limit else "uncertain"
+                results.append(GroupMetric(metric.name, point, low, high, limit, outcome))
+            weight_sq = self._weight_sq[g]
+            effective = float(self._weight[:, g].sum() ** 2 / weight_sq) if weight_sq > 0 else 0.0
+            out.append(Group(column, value, int(n), effective, tuple(results)))
+        return tuple(out)

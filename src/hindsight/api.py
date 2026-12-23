@@ -1,0 +1,612 @@
+"""HTTP API and web interface."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+import shutil
+import tempfile
+import threading
+import time
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from fastapi.security import HTTPBearer
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from . import __version__, service
+from .alerts import Alerts
+from .audit import scales_of
+from .auth import LOOPBACK, Principal, authenticate, create_key
+from .demo import SCENARIOS, write_demo
+from .errors import ContractError
+from .export import report_html, report_markdown
+from .service import Job, execute, prepare
+from .store import Conflict, NotFound, Store
+
+log = logging.getLogger("hindsight")
+STATIC = Path(__file__).parent / "static"
+MAX_UPLOAD = 2 * 1024**3
+MAX_POLICY = 64 * 1024
+MAX_JSON = 1024**2  # every body except an upload is small and read into memory
+STATIC_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
+# Fixed, because the operating system's table can map .js to something browsers refuse.
+MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
+}
+MAX_PENDING = 8
+MAX_UPLOADS = 4
+BODY_IDLE = 30.0  # seconds without a byte before a request is dropped
+BODY_GRACE, BODY_RATE = 60.0, 50_000  # then a body must have averaged this many bytes a second
+PROXY_HEADERS = frozenset({"forwarded", "x-real-ip", "via"})
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
+    "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+
+
+class _TooLarge(Exception):
+    pass
+
+
+class GuardMiddleware:
+    """Authenticates and bounds a request before its body is read or written to disk."""
+
+    def __init__(self, app: ASGIApp, store: Store, token: str | None, max_bytes: int):
+        self.app, self.store, self.token, self.max_bytes = app, store, token, max_bytes
+        self.uploading = 0  # bodies being received now, each of which can fill the disk
+
+    async def _refusal(self, scope: Scope, limit: int, upload: bool) -> JSONResponse | None:
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        # Without this, any website open in the user's browser could post to localhost.
+        origin = headers.get("origin")
+        if origin and origin.partition("://")[2] != headers.get("host"):
+            return JSONResponse({"detail": "Cross-origin requests are not allowed"}, 403)
+        if scope["path"].startswith("/api/"):
+            host = urlsplit("//" + headers.get("host", "")).hostname or ""
+            # A proxy on this machine makes remote visitors look local, so it needs a token.
+            local = host in LOOPBACK and not any(
+                name in PROXY_HEADERS or name.startswith("x-forwarded-") for name in headers
+            )
+            principal = await asyncio.to_thread(
+                authenticate,
+                self.store,
+                headers.get("authorization"),
+                self.token,
+                local,
+            )
+            if principal is None:
+                return JSONResponse({"detail": "A valid access token is required"}, 401)
+            scope.setdefault("state", {})["principal"] = principal
+            scope["state"]["auth_required"] = bool(self.token) or not local
+            if upload and not principal.may("submitter"):
+                return JSONResponse({"detail": "This needs the submitter role"}, 403)
+        length = headers.get("content-length", "0")
+        if not length.isdigit() or int(length) > limit:
+            return JSONResponse({"detail": "Upload is too large"}, 413)
+        return None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        started, exceeded, stalled, seen = False, False, False, 0
+        began = time.monotonic()
+        upload = scope["method"] == "POST" and scope["path"] == "/api/evaluations"
+        limit = self.max_bytes if upload else min(self.max_bytes, MAX_JSON)
+
+        async def bounded() -> Message:  # chunked uploads have no content-length
+            nonlocal seen, exceeded, stalled
+            try:
+                message = await asyncio.wait_for(receive(), BODY_IDLE)
+            except TimeoutError:
+                stalled = True
+                raise _TooLarge from None
+            seen += len(message.get("body", b""))
+            if time.monotonic() - began > BODY_GRACE + seen / BODY_RATE:
+                stalled = True
+                raise _TooLarge
+            if seen > limit:
+                exceeded = True
+                raise _TooLarge
+            return message
+
+        async def secured(message: Message) -> None:
+            nonlocal started
+            if (exceeded or stalled) and not started:
+                raise _TooLarge  # the form parser turned our refusal into a vague 400
+            if message["type"] == "http.response.start":
+                started = True
+                given = message.get("headers", [])
+                named = {
+                    k.lower() for k, _ in given
+                }  # files of the interface set their own caching
+                extra = [(k.lower().encode(), v.encode()) for k, v in SECURITY_HEADERS.items()]
+                message["headers"] = [*given, *(h for h in extra if h[0] not in named)]
+            await send(message)
+
+        refusal = await self._refusal(scope, limit, upload)
+        if refusal:
+            await refusal(scope, receive, secured)
+            return
+        if upload and self.uploading >= MAX_UPLOADS:
+            busy = JSONResponse({"detail": "Too many uploads at once. Try again shortly."}, 429)
+            await busy(scope, receive, secured)
+            return
+        self.uploading += upload  # one event loop, so no lock is needed
+        try:
+            await self.app(scope, bounded, secured)
+        except _TooLarge:
+            if started:
+                raise
+            status, text = (408, "The upload stalled") if stalled else (413, "Upload is too large")
+            exceeded = stalled = False
+            await JSONResponse({"detail": text}, status)(scope, receive, secured)
+        finally:
+            self.uploading -= upload
+
+
+# The middleware decides who may enter. This only tells the API description how to sign in.
+BEARER = HTTPBearer(auto_error=False, description="An API key, or the HINDSIGHT_TOKEN value")
+
+
+def require(role: str) -> Callable[..., Principal]:
+    def check(request: Request, _: Annotated[Any, Depends(BEARER)] = None) -> Principal:
+        principal: Principal = request.state.principal
+        if not principal.may(role):
+            raise HTTPException(403, f"This needs the {role} role")
+        return principal
+
+    return check
+
+
+# Log, candidate, policy text and, optionally, recent traffic.
+Files = tuple[Path, Path, str, Path | None]
+
+Viewer = Annotated[Principal, Depends(require("viewer"))]
+Submitter = Annotated[Principal, Depends(require("submitter"))]
+Admin = Annotated[Principal, Depends(require("admin"))]
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _encodable(cls, value: Any) -> Any:
+        try:
+            json.dumps(value, ensure_ascii=False, default=str).encode()
+        except UnicodeEncodeError as exc:
+            raise ValueError("text contains characters that cannot be stored") from exc
+        return value
+
+
+class Problem(BaseModel):
+    detail: str
+
+
+ERRORS: dict[int | str, dict[str, Any]] = {
+    401: {"model": Problem, "description": "No valid key or token"},
+    403: {"model": Problem, "description": "The role is too low, or a cross-origin request"},
+    404: {"model": Problem, "description": "Nothing has this id"},
+    409: {"model": Problem, "description": "Not possible in the current state"},
+    413: {"model": Problem, "description": "The body is too large"},
+    422: {"model": Problem, "description": "The input is not usable; `detail` says why"},
+}
+
+
+class NewProject(_Body):
+    slug: str
+    name: str
+
+
+class NewKey(_Body):
+    name: str
+    role: Literal["viewer", "submitter", "admin"]
+
+
+class NewRollout(_Body):
+    evaluation_id: str
+    plan: dict[str, Any] | None = None
+
+
+Number = Annotated[float, Field(strict=True)]  # JSON numbers only, not "1" or true
+
+
+class Arm(_Body):
+    count: int = Field(strict=True, ge=0)
+    total: list[Number] = Field(max_length=20)
+    total_squares: list[Number] = Field(max_length=20)
+
+
+class Observation(_Body):
+    key: str
+    candidate: Arm
+    control: Arm
+    stage: int | None = None  # refuses data gathered for a stage that has since ended
+
+
+class Abort(_Body):
+    reason: str
+
+
+class Simulate(_Body):
+    effect: Literal["good", "harmful"]
+
+
+def create_app(
+    db: Path,
+    token: str | None = None,
+    allowed_hosts: list[str] | None = None,
+    max_upload: int = MAX_UPLOAD,
+    webhook: str | None = None,
+    webhook_secret: str | None = None,
+) -> FastAPI:
+    store = Store(db)
+    alerts = Alerts(store, webhook, webhook_secret) if webhook else None
+    # One worker: evaluations are CPU-bound and already use every core through BLAS.
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="evaluate")
+    slots = threading.BoundedSemaphore(MAX_PENDING)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        lock = store.claim_server()
+        try:
+            store.fail_interrupted()
+            if alerts:
+                await asyncio.to_thread(alerts.start)
+            yield
+            await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
+            if alerts:
+                await asyncio.to_thread(alerts.stop)
+        finally:
+            lock.close()
+
+    app = FastAPI(
+        title="Hindsight",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        responses=ERRORS,
+    )
+    app.add_middleware(GuardMiddleware, store=store, token=token, max_bytes=max_upload)
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["127.0.0.1", "localhost", "[::1]", *(allowed_hosts or [])],
+    )
+
+    @app.exception_handler(ContractError)
+    async def refused(_: Request, exc: ContractError) -> JSONResponse:
+        status = 404 if isinstance(exc, NotFound) else 409 if isinstance(exc, Conflict) else 422
+        return JSONResponse({"detail": str(exc)}, status)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # The default echoes the input back, which could repeat a secret and cannot encode NaN.
+        problems = "; ".join(
+            f"{'.'.join(map(str, e['loc'][1:])) or 'body'}: {e['msg']}" for e in exc.errors()[:5]
+        )
+        return JSONResponse({"detail": f"Invalid request: {problems}"}, 422)
+
+    def run(job: Job) -> None:
+        try:
+            execute(store, job)
+        except ContractError:
+            pass  # recorded in the audit log and shown to the user
+        except Exception:
+            log.exception("Evaluation %s crashed", job.run)
+
+    def submit(
+        fill: Callable[[Path], Files],
+        origin: str,
+        project: str,
+        actor: str,
+    ) -> dict[str, str]:
+        if not slots.acquire(blocking=False):
+            raise HTTPException(429, "Too many evaluations are waiting. Try again shortly.")
+        folder = Path(tempfile.mkdtemp(prefix="hindsight-"))
+
+        def release() -> None:
+            shutil.rmtree(folder, ignore_errors=True)
+            slots.release()
+
+        job: Job | None = None
+        try:
+            logs, candidate, policy, recent = fill(folder)
+            job = prepare(
+                store,
+                logs,
+                candidate,
+                policy,
+                origin,
+                project=project,
+                actor=actor,
+                recent=recent,
+            )
+            future = pool.submit(run, job)
+        except ContractError:
+            release()
+            raise
+        except BaseException:
+            try:
+                if job:
+                    store.fail(job.run, "The server is shutting down. Submit this again.")
+            finally:
+                release()
+            raise
+
+        def done(finished: Future[None]) -> None:
+            try:
+                if finished.cancelled():
+                    store.fail(job.run, "The server stopped before this evaluation began.")
+            finally:
+                release()
+
+        future.add_done_callback(done)
+        return {"id": job.run}
+
+    @app.get("/healthz")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    # Plain functions run in a worker thread, so the database and file hashing never block
+    # the event loop.
+    @app.get("/api/me")
+    def me(request: Request, who: Viewer) -> dict[str, Any]:
+        return {
+            "name": who.name,
+            "role": who.role,
+            "version": __version__,
+            "auth_required": request.state.auth_required,
+        }
+
+    @app.get("/api/scenarios")
+    def scenarios(_: Viewer) -> list[dict[str, str]]:
+        return [
+            {"id": k, "title": s.title, "description": s.description} for k, s in SCENARIOS.items()
+        ]
+
+    @app.get("/api/projects")
+    def projects(_: Viewer) -> list[dict[str, Any]]:
+        return store.projects()
+
+    @app.post("/api/projects", status_code=201)
+    def new_project(body: NewProject, who: Admin) -> dict[str, Any]:
+        return store.add_project(body.slug, body.name, who.name)
+
+    @app.get("/api/evaluations")
+    def recent(
+        _: Viewer,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        project: Annotated[str | None, Query(max_length=63)] = None,
+        verdict: Literal["approve", "block", "insufficient_evidence"] | None = None,
+        q: Annotated[str | None, Query(max_length=200)] = None,
+        before: Annotated[int | None, Query(ge=0, le=2**62)] = None,
+    ) -> list[dict[str, Any]]:
+        return store.recent(limit, project=project, verdict=verdict, q=q, before=before)
+
+    def found(run_id: str) -> dict[str, Any]:
+        item = store.get(run_id)
+        if item is None:
+            raise HTTPException(404, "No such evaluation")
+        return item
+
+    @app.get("/api/evaluations/{run_id}")
+    def one(run_id: str, _: Viewer) -> dict[str, Any]:
+        item = found(run_id)
+        return {**item, "scales": scales_of(item["report"] or {})}
+
+    def download(run_id: str, kind: str, media: str, make: Callable[[dict[str, Any]], str]
+    ) -> Response:  # fmt: skip
+        item = found(run_id)
+        if item["status"] != "done":
+            raise HTTPException(409, "Only a finished evaluation has a report")
+        name = f"hindsight-{item['id']}.{kind}"  # the stored id, never the request path
+        return Response(
+            make(item),
+            media_type=media,
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
+
+    @app.get("/api/evaluations/{run_id}/report.md")
+    def markdown(run_id: str, _: Viewer) -> Response:
+        return download(run_id, "md", "text/markdown; charset=utf-8", report_markdown)
+
+    @app.get("/api/evaluations/{run_id}/report.html")
+    def html_report(run_id: str, _: Viewer) -> Response:
+        return download(run_id, "html", "text/html; charset=utf-8", report_html)
+
+    async def known_fields(request: Request) -> None:
+        # A misspelt optional field must not be dropped: it would file the run in the wrong
+        # project, or skip the comparison with recent traffic.
+        allowed = {"logs", "candidate", "policy", "project", "recent"}
+        unknown = sorted(set(await request.form()) - allowed)
+        if unknown:
+            raise HTTPException(422, f"Unknown form fields: {', '.join(unknown[:5])}")
+
+    @app.post("/api/evaluations", status_code=202, dependencies=[Depends(known_fields)])
+    def create(
+        logs: UploadFile,
+        candidate: UploadFile,
+        policy: UploadFile,
+        who: Submitter,
+        project: Annotated[str, Form(max_length=63)] = "default",
+        recent: UploadFile | None = None,
+    ) -> dict[str, str]:
+        text = policy.file.read(MAX_POLICY + 1)
+        if len(text) > MAX_POLICY:
+            raise HTTPException(413, "Policy file is too large")
+
+        def fill(folder: Path) -> Files:
+            paths = []
+            given = [("logs", logs), ("candidate", candidate)]
+            if recent is not None and recent.filename:  # browsers send an empty part when unused
+                given.append(("recent", recent))
+            for stem, upload in given:
+                suffix = Path(upload.filename or "").suffix.lower()
+                if suffix not in {".csv", ".parquet"}:
+                    raise ContractError(f"{stem}: use a .csv or .parquet file")
+                path = folder / f"{stem}{suffix}"  # never the client's file name
+                with path.open("wb") as out:
+                    shutil.copyfileobj(upload.file, out, 1 << 20)
+                paths.append(path)
+            try:
+                decoded = text.decode("utf-8-sig")
+            except UnicodeDecodeError as exc:
+                raise ContractError("Policy must be UTF-8 text") from exc
+            return paths[0], paths[1], decoded, paths[2] if len(paths) > 2 else None
+
+        return submit(fill, "api", project, who.name)
+
+    @app.post("/api/demo/{scenario}", status_code=202)
+    def demo(
+        scenario: str,
+        who: Submitter,
+        project: Annotated[str, Query(max_length=63)] = "default",
+    ) -> dict[str, str]:
+        if scenario not in SCENARIOS:
+            raise HTTPException(404, "No such demo")
+
+        def fill(folder: Path) -> Files:
+            logs, candidate, policy = write_demo(scenario, folder)
+            return logs, candidate, policy.read_text(encoding="utf-8"), None
+
+        # "demo" is set only here, and only demo rollouts accept simulated traffic.
+        return submit(fill, "demo", project, who.name)
+
+    @app.get("/api/rollouts")
+    def rollouts(
+        _: Viewer,
+        project: Annotated[str | None, Query(max_length=63)] = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 100,
+        offset: Annotated[int, Query(ge=0, le=10**9)] = 0,
+        state: Literal["running", "rolled_back", "completed", "aborted"] | None = None,
+    ) -> list[dict[str, Any]]:
+        return service.list_rollouts(store, project, limit, offset, state)
+
+    @app.post("/api/rollouts", status_code=201)
+    def start(body: NewRollout, who: Submitter) -> dict[str, Any]:
+        return service.start_rollout(store, body.evaluation_id, body.plan, who.name)
+
+    @app.get("/api/rollouts/{rollout_id}")
+    def rollout(rollout_id: str, _: Viewer) -> dict[str, Any]:
+        return service.rollout_view(store, rollout_id)
+
+    @app.post("/api/rollouts/{rollout_id}/observations")
+    def observe(rollout_id: str, body: Observation, who: Submitter) -> dict[str, Any]:
+        return service.observe(
+            store,
+            rollout_id,
+            body.key,
+            body.candidate.model_dump(),
+            body.control.model_dump(),
+            who.name,
+            body.stage,
+        )
+
+    @app.post("/api/rollouts/{rollout_id}/advance")
+    def advance(rollout_id: str, who: Submitter) -> dict[str, Any]:
+        return service.advance(store, rollout_id, who.name)
+
+    @app.post("/api/rollouts/{rollout_id}/abort")
+    def abort(rollout_id: str, body: Abort, who: Submitter) -> dict[str, Any]:
+        return service.abort(store, rollout_id, body.reason, who.name)
+
+    @app.post("/api/rollouts/{rollout_id}/router-checked")
+    def router_checked(rollout_id: str, who: Submitter) -> dict[str, Any]:
+        return service.router_checked(store, rollout_id, who.name)
+
+    @app.post("/api/rollouts/{rollout_id}/simulate")
+    def simulate(rollout_id: str, body: Simulate, who: Submitter) -> dict[str, Any]:
+        return service.simulate_traffic(store, rollout_id, body.effect, who.name)
+
+    @app.get("/api/keys")
+    def keys(_: Admin) -> list[dict[str, Any]]:
+        return store.list_keys()
+
+    @app.post("/api/keys", status_code=201)
+    def new_key(body: NewKey, who: Admin) -> dict[str, str | None]:
+        return create_key(store, body.name, body.role, who.name)
+
+    @app.delete("/api/keys/{key_id}")
+    def revoke(key_id: str, who: Admin) -> dict[str, str]:
+        store.revoke_key(key_id, who.name, bootstrap=bool(token))
+        return {"id": key_id, "status": "revoked"}
+
+    @app.get("/api/alerts")
+    def alert_status(_: Admin) -> dict[str, Any]:
+        return alerts.status() if alerts else {"configured": False}
+
+    @app.post("/api/alerts/test")
+    def alert_test(_: Admin) -> dict[str, Any]:
+        if not alerts:
+            raise Conflict("Alerts are off. Set HINDSIGHT_WEBHOOK_URL and restart the server.")
+        alerts.send_test()
+        return alerts.status()
+
+    @app.get("/api/audit")
+    def audit(
+        _: Viewer,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+        before: Annotated[int | None, Query(ge=0, le=2**62)] = None,
+    ) -> list[dict[str, Any]]:
+        return store.events(limit, before)
+
+    @app.get("/api/audit/verify")
+    def verify(_: Viewer, max_age: Annotated[float, Query(ge=0, le=3600)] = 0) -> dict[str, Any]:
+        return store.verify(max_age)
+
+    def asset(name: str, known: str | None) -> Response:
+        path = STATIC / name
+        media = MIME.get(path.suffix.lower())
+        # One plain file name from one directory: no separators, drive letters or links out.
+        if (
+            not STATIC_NAME.fullmatch(name)
+            or media is None
+            or not path.is_file()
+            or path.resolve().parent != STATIC.resolve()
+        ):
+            raise HTTPException(404, "No such file")
+        content = path.read_bytes()
+        # The browser keeps its copy but asks each time, so an upgrade shows at once.
+        tag = f'"{hashlib.sha256(content).hexdigest()[:32]}"'
+        headers = {"ETag": tag, "Cache-Control": "no-cache"}
+        if known and tag in (t.strip().removeprefix("W/") for t in known.split(",")):
+            return Response(status_code=304, headers=headers)
+        return Response(content, media_type=media, headers=headers)
+
+    @app.get("/static/{name}", include_in_schema=False, response_model=None)
+    def static(name: str, if_none_match: Annotated[str | None, Header()] = None) -> Response:
+        return asset(name, if_none_match)
+
+    @app.get("/", include_in_schema=False, response_model=None)
+    def index(if_none_match: Annotated[str | None, Header()] = None) -> Response:
+        return asset("index.html", if_none_match)
+
+    return app

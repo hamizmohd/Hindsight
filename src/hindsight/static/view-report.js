@@ -1,0 +1,301 @@
+import { download, id, saveBlob } from "./api.js";
+import { checkTitle, nextSteps } from "./advice.js";
+import { miniInterval, miniScales, weightChart } from "./charts.js";
+import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, loading, outcome, pageHead, roleText, section,
+  status, table, tabs, verdictTone, verdictWord } from "./dom.js";
+import { count, dateTime, fixed, isNum, parseStages, percent, reader, unitName } from "./format.js";
+import { driftSection, hurtGroups, segmentSection, sensitivitySection } from "./report-parts.js";
+import { rolloutHref } from "./shared.js";
+
+export async function reportView(ctx) {
+  const path = `/api/evaluations/${id(ctx.parts[1])}`;
+  const item = await ctx.api(path);
+  if (item.status !== "running") return draw(ctx, item);
+  const problem = el("div"), say = el("p", { class: "sr", role: "status" });
+  ctx.main.replaceChildren(pageHead(item.name),
+    el("div", { class: "card stack" }, loading("Replaying past decisions…"),
+      el("p", { class: "muted" }, "The answer appears here as soon as it is ready. You can leave and come back.")), problem, say);
+  ctx.poll(async () => {
+    let next;
+    try {
+      next = await ctx.api(path);
+      problem.replaceChildren();
+    } catch (e) {
+      if (!e.stale && !problem.firstChild) problem.replaceChildren(errorBox(`${e.message} Retrying.`));
+      throw e;
+    }
+    if (next.status === "running") return true;
+    draw(ctx, next);
+    document.title = `${next.name} · Hindsight`;
+    ctx.main.prepend(say);
+    setTimeout(() => { // screen readers only notice a change after the element is in place
+      say.textContent = next.report ? `Finished: ${verdictWord(next.report.verdict)} for ${next.name}` : `Finished: ${next.name}`;
+    }, 100);
+    if (document.activeElement === document.body) ctx.main.focus({ preventScroll: true });
+    return false;
+  }, 500);
+}
+
+function draw(ctx, item) {
+  if (item.status !== "done" || !item.report) {
+    ctx.main.replaceChildren(crumbs("#/evaluations", "Evaluations"), pageHead(item.name, `Run ${dateTime(item.created_at)}`),
+      errorBox(item.error ?? "The evaluation failed without a message."),
+      el("div", {}, ctx.can("submitter")
+        ? el("a", { class: "button", href: "#/new" }, "Go back to your files and settings")
+        : el("a", { href: "#/evaluations" }, "Back to evaluations")));
+    return;
+  }
+  const r = item.report, hurt = hurtGroups(r);
+  const failed = r.checks.filter((c) => !c.passed);
+  const read = (m, values) => reader({ ...m, scale: item.scales?.[m.name] }, values);
+  const summary = el("div", { class: "stack page" });
+  const parts = [
+    ["summary", "Summary", summary],
+    ...(r.kind ? [] : [
+      ["groups", "Groups", segmentSection(item), new Set(hurt.map(({ g }) => `${g.column}: ${g.value}`)).size],
+      ["trust", "Robustness", el("div", { class: "stack page" }, driftSection(item), sensitivitySection(item)), outdated(r) ? 1 : 0]]),
+    ["evidence", "Evidence", evidence(r), failed.length],
+    ["record", "Record", record(ctx, item)],
+  ];
+  const bar = tabs(ctx, "Report sections", parts, failed.length ? "evidence" : "summary");
+  summary.append(...[current(r, bar), measures(r, read, failed.length), r.kind ? section("Not checked for this kind of decision",
+    "Groups, changes over time and wrong probabilities are analysed only for single actions. Their absence here does not " +
+    "mean they are fine.") : worst(r, read, hurt, () => bar.open("groups")), trust(r, bar)].filter(Boolean));
+  ctx.main.replaceChildren(head(item), slip(ctx, item, hurt, read), ...next(item), bar, ...parts.map(([, , node]) => node));
+}
+
+function head(item) {
+  const short = item.id.slice(0, 8), problem = el("div");
+  const save = (label, kind) => {
+    const button = el("button", { type: "button", class: "button small" }, label);
+    button.addEventListener("click", () => busy(button, problem, () => (kind === "json"
+      ? saveBlob(new Blob([JSON.stringify(item, null, 2)], { type: "application/json" }), `hindsight-${short}.json`)
+      : download(`/api/evaluations/${id(item.id)}/report.${kind}`, `hindsight-${short}.${kind}`))));
+    return button;
+  };
+  return el("div", { class: "page-head" },
+    el("div", {}, crumbs("#/evaluations", "Evaluations"), el("h1", {}, item.name),
+      el("p", { class: "sub" }, `${dateTime(item.created_at)} · ${item.project ?? "default"} · `, el("span", { class: "mono" }, short))),
+    el("details", {}, el("summary", {}, "Download report"),
+      el("div", { class: "actions", role: "group", "aria-label": "Download as" },
+        save("HTML", "html"), save("Markdown", "md"), save("JSON", "json"))),
+    problem);
+}
+
+/** The number that decided the verdict, not simply the first one. */
+function deciding(r, hurt) {
+  const primary = r.metrics.find((m) => m.role === "primary") ?? r.metrics[0];
+  if (r.checks.some((c) => !c.passed)) return { m: primary };
+  if (r.verdict === "block") {
+    const missed = r.metrics.find((m) => m.outcome === "fail");
+    return missed ? { m: missed } : { m: r.metrics.find((x) => x.name === hurt[0]?.m.name) ?? primary, group: hurt[0] };
+  }
+  if (r.verdict === "insufficient_evidence") return { m: r.metrics.find((m) => m.outcome === "uncertain") ?? primary };
+  return { m: primary };
+}
+
+function slip(ctx, item, hurt, read) {
+  const r = item.report, failed = r.checks.some((c) => !c.passed);
+  const { m, group } = deciding(r, hurt);
+  const p = group ? { ...group.m, min_improvement: group.m.limit } : { ...m.dr, min_improvement: m.min_improvement };
+  const n = read({ ...m, min_improvement: p.min_improvement }, [p.estimate, p.low, p.high]);
+  const drifted = r.verdict === "insufficient_evidence" && !failed && m.outcome === "pass";
+  return el("div", { class: `slip ${verdictTone(r.verdict)}` },
+    el("div", {}, el("h2", { class: "verdict" }, bigVerdict(r.verdict)),
+      el("p", { class: "reason" }, plainReason(item, hurt, read)),
+      r.assumption ? el("p", {}, el("strong", {}, "This rests on an assumption the log cannot test: "), r.assumption) : null,
+      launch(ctx, item)),
+    el("div", { class: "proof" },
+      el("p", { class: "muted" }, group ? `Change in ${m.name} for ${group.g.column}: ${group.g.value}` : `Change in ${m.name}`),
+      el("p", { class: "value" }, n.effect(p.estimate)),
+      !group && isNum(m.logged_mean) && isNum(m.candidate_mean)
+        ? el("p", {}, `${n.level(m.logged_mean)} today, ${n.level(m.candidate_mean)} with the new model`) : null,
+      miniInterval(p, miniScales([{ primary: { ...p, name: m.name } }])({ primary: { name: m.name } }), failed || drifted, 320, 30),
+      el("p", { class: "sub" }, `Likely ${n.range(p.low, p.high)}. It ${n.need()}.`),
+      group ? el("p", { class: "sub" }, `Across everyone: ${read(m, [m.dr.estimate, m.dr.low, m.dr.high]).effect(m.dr.estimate)}.`) : null,
+      failed ? status("warn", "Do not rely on this number") : null,
+      drifted ? status("warn", "True for the whole log, but not for now") : null));
+}
+
+/** The verdict in everyday words. The engine's exact sentence stays in the record. */
+export function plainReason(item, hurt, read) {
+  const r = item.report, failed = r.checks.filter((c) => !c.passed);
+  if (failed.length) {
+    const why = [...new Set(failed.map(checkTitle))].map((t) => t[0].toLowerCase() + t.slice(1));
+    return `This log cannot answer the question: ${why.join("; ")}.`;
+  }
+  if (r.verdict === "approve") return `The new model meets every requirement, each with ${percent(r.confidence)} confidence.`;
+  if (r.verdict === "block") {
+    const missed = r.metrics.filter((m) => m.outcome === "fail").map((m) => m.name);
+    if (missed.length) return `The new model would miss its requirement for ${missed.join(" and ")}.`;
+    const names = [...new Set(hurt.map(({ g }) => `${g.column}: ${g.value}`))];
+    return names.length ? `The average looks acceptable, but it would hurt ${names.slice(0, 3).join(", ")}` +
+      `${names.length > 3 ? ` and ${names.length - 3} more groups` : ""}.` : r.summary;
+  }
+  const faded = r.drift?.over_time?.metrics?.find((m) => m.outcome === "gone");
+  if (faded) return `Over the whole log it looks better, but the gain in ${faded.metric} has gone from the newest data.`;
+  const open = r.metrics.filter((m) => m.outcome === "uncertain");
+  if (!open.length) return r.summary;
+  const claim = (m) => `${m.name} ${read(m).need().replace(/^(must|may) be/, "is").replace("must improve", "improves")}`;
+  return `We cannot tell yet whether ${open.map(claim).join(" and ")}.`;
+}
+
+function next(item) {
+  const steps = nextSteps(item);
+  return steps.length ? [el("section", { class: "next" }, el("h2", {}, "What to do next"),
+    el("ul", {}, steps.map((s) => el("li", {}, s))))] : [];
+}
+
+function measures(r, read, failed) {
+  const scales = miniScales(r.metrics.map((m) => ({ project: m.name,
+    primary: { name: m.name, ...m.dr, min_improvement: m.min_improvement } })));
+  const n = r.policy?.statistics?.candidate_budget;
+  return section("Every requirement", failed ? "The evidence checks failed, so do not rely on these numbers."
+    : `Likely ranges are at ${percent(r.confidence)} confidence${n > 1 ? `, stricter than usual because this log may judge ${n} models` : ""}.`,
+  el("ul", { class: "measures" }, r.metrics.map((m) => {
+    const say = read(m, [m.dr.estimate, m.dr.low, m.dr.high]);
+    return el("li", {},
+      el("div", {}, el("h3", {}, m.name), el("p", { class: "sub" }, roleText(m))),
+      miniInterval({ ...m.dr, min_improvement: m.min_improvement }, scales({ project: m.name, primary: m }), failed),
+      el("div", { class: "reads" }, el("p", {}, el("strong", {}, say.effect(m.dr.estimate)),
+        isNum(m.logged_mean) && isNum(m.candidate_mean)
+          ? el("span", { class: "muted" }, ` (${say.level(m.logged_mean)} → ${say.level(m.candidate_mean)})`) : null),
+      el("p", { class: "sub" }, `Likely ${say.range(m.dr.low, m.dr.high)}; ${say.need()}`)),
+      outcome(failed ? "not_judged" : m.outcome, m.min_improvement));
+  })));
+}
+
+/** The three groups furthest beyond, or closest to, their limit. */
+function worst(r, read, hurt, open) {
+  if (r.checks.some((c) => !c.passed)) return null;
+  const all = (r.segments ?? []).flatMap((g) => g.metrics
+    .filter((m) => m.outcome !== "not_judged" && isNum(m.limit)).map((m) => ({ g, m })));
+  if (!all.length) return null;
+  const room = ({ m }) => (m.low - m.limit) / (m.high - m.low || 1);
+  const rest = all.filter((x) => !hurt.some((h) => h.m === x.m)).sort((a, b) => room(a) - room(b));
+  const scales = miniScales(all.map(({ m }) => ({ primary: { ...m, min_improvement: m.limit } })));
+  const unsure = rest.some(({ m }) => m.outcome === "uncertain");
+  return section(hurt.length ? "Groups that would be hurt" : unsure ? "Groups to watch" : "No group is hurt",
+    hurt.length ? "Worst first, then those closest to their limit." : "These come closest to their limit.",
+    el("ul", { class: "measures" }, [...hurt, ...rest].slice(0, 3).map(({ g, m }) => {
+      const say = read({ ...r.metrics.find((x) => x.name === m.name), min_improvement: m.limit }, [m.estimate, m.low, m.high]);
+      return el("li", {}, el("div", {}, el("h3", {}, `${g.column}: ${g.value}`),
+        el("p", { class: "sub" }, `${m.name}, ${count(g.decisions)} decisions`)),
+      miniInterval({ ...m, min_improvement: m.limit }, scales({ primary: m })),
+      el("div", { class: "reads" }, el("p", {}, el("strong", {}, say.effect(m.estimate))),
+        el("p", { class: "sub" }, `Likely ${say.range(m.low, m.high)}; ${say.need()}`)), outcome(m.outcome, m.limit));
+    })), el("div", {}, el("button", { type: "button", class: "link", onclick: open }, "See every group")));
+}
+
+/** Why the log no longer speaks for today, in words, or null. */
+function outdated(r) {
+  if (r.checks.some((c) => !c.passed)) return null;
+  const gone = (r.drift?.over_time?.metrics ?? []).filter((m) => m.outcome === "gone").map((m) => m.metric);
+  if (gone.length) return `The gain in ${gone.join(" and ")} has gone from the newest data. The ranges below cover the whole log, so they look better than today is.`;
+  return r.drift?.recent?.level === "major" ? "Today's traffic no longer looks like this log, so the ranges below may not hold for today's users." : null;
+}
+
+function current(r, bar) {
+  const why = outdated(r);
+  return why ? section("Is the log still current?", null, el("div", { class: "row-between" }, el("div", {}, status("bad", "No"), el("p", {}, why)),
+    el("button", { type: "button", class: "link", onclick: () => bar.open("trust") }, "See how it changed"))) : null;
+}
+
+function trust(r, bar) {
+  const passed = r.checks.filter((c) => c.passed).length, all = passed === r.checks.length;
+  return el("div", { class: "row-between card" }, status(all ? "good" : "bad", all
+    ? `All ${passed} data checks passed${!r.kind && !r.drift?.over_time ? ". Not checked: whether the gain has faded" : ""}` : `${r.checks.length - passed} of ${r.checks.length} evidence checks failed`),
+  el("button", { type: "button", class: "link", onclick: () => bar.open("evidence") }, "See the evidence"));
+}
+
+function launch(ctx, item) {
+  if (item.rollout_id) {
+    return el("div", { class: "actions" }, el("a", { class: "button primary", href: rolloutHref(item.rollout_id) }, "Open its rollout"));
+  }
+  if (item.report.verdict !== "approve") return null;
+  if (!ctx.can("submitter")) return el("p", { class: "muted" }, "A submitter or admin can start the rollout.");
+  const r = item.report, d = r.diagnostics;
+  const cluster = r.policy.columns.cluster, unit = unitName(cluster ?? "user_id");
+  const needed = r.metrics.some((m) => m.min_improvement !== 0);
+  const loose = r.metrics.filter((m) => m.min_improvement < 0);
+  const logged = cluster ? Number(Math.max(1, d.decisions / Math.max(1, d.independent_units)).toPrecision(3)) : 1;
+  const stages = el("input", { type: "text", value: "1, 5, 25, 50" });
+  const units = el("input", { type: "number", value: "500", min: "2", step: "1", required: true });
+  const alpha = el("input", { type: "number", value: "0.05", min: "0.001", max: "0.25", step: "0.001", required: true });
+  // This multiplies every tolerated loss, so a guess taken from a long log could excuse real harm.
+  const each = el("input", { type: "number", value: loose.length && logged > 1.5 ? "" : String(logged), min: "1", step: "any", required: true });
+  const effect = el("p", { class: "sub", role: "status" });
+  const explain = () => {
+    const times = Number(each.value);
+    effect.textContent = times >= 1 ? loose.map((m) => {
+      const scale = item.scales?.[m.name], per = scale === "rate" ? ` per 100 ${unit}s` : ` per ${unit}`;
+      return `${m.name} ${reader({ ...m, scale, min_improvement: m.min_improvement * times }, [], per).need()}.`;
+    }).join(" ") : "";
+  };
+  each.addEventListener("input", explain);
+  explain();
+  const problem = el("div"), start = el("button", { class: "button primary" }, "Start rollout");
+  const form = el("form", { class: "form" },
+    needed ? el("div", { class: "stack tight" }, field("plan-each", `How many decisions will one ${unit} make while you watch them?`, each,
+      cluster ? `The whole log shows ${logged}. If you watch each ${unit} for a shorter time, enter less: a high number allows more harm.`
+        : "Usually 1 when each row is a different person."),
+    each.value ? null : el("div", {}, el("button", { type: "button", class: "button small", onclick: (e) => {
+      each.value = String(logged);
+      explain();
+      e.currentTarget.parentNode.remove();
+      each.focus();
+    } }, `Use ${logged}, as in the log`)), effect) : null,
+    el("details", {}, el("summary", {}, "Steps: 1% → 5% → 25% → 50% → 100%"),
+      el("div", { class: "form" }, field("plan-stages", "Traffic steps, in percent", stages, "Rising values below 100."),
+        field("plan-units", `Fewest ${unit}s in each group per step`, units),
+        field("plan-alpha", "Accepted chance of a false rollback", alpha, "0.05 means 5%."))),
+    start);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const parsed = parseStages(stages.value);
+    if (parsed.error) return busy(start, problem, () => { throw new Error(parsed.error); });
+    const first = percent(parsed.stages[0]);
+    const answer = await confirmDialog({ title: `Start the rollout at ${first}?`, confirm: "Start rollout", body: [
+      `Your router should then send ${first} of ${unit}s to the new model.`,
+      `Steps: ${[...parsed.stages, 1].map(percent).join(" → ")}, with at least ${count(Number(units.value))} ${unit}s in each group per step.`,
+      "An approval can be used for one rollout only, and these settings cannot change later."] });
+    if (answer == null) return undefined;
+    return busy(start, problem, async () => {
+      const made = await ctx.api("/api/rollouts", { method: "POST", json: { evaluation_id: item.id,
+        plan: { stages: parsed.stages, min_units_per_stage: Number(units.value), alpha: Number(alpha.value),
+          ...(needed ? { decisions_per_unit: Number(each.value) } : {}) } } });
+      location.hash = rolloutHref(made.id);
+    });
+  });
+  return el("div", { class: "stack" }, form, problem);
+}
+
+const checkRows = (list) => el("ul", { class: "rows checks" }, list.map((c) => el("li", {},
+  status(c.passed ? "good" : "bad", c.passed ? "Passed" : "Failed"),
+  el("div", {}, el("strong", {}, checkTitle(c)), el("p", { class: "sub" }, c.detail)))));
+
+function evidence(r) {
+  const d = r.diagnostics, cluster = r.policy?.columns?.cluster;
+  const failed = r.checks.filter((c) => !c.passed), passed = r.checks.filter((c) => c.passed);
+  return el("div", { class: "stack page" },
+    section("Can this log judge the new model?", "One failed check is enough to withhold an answer.",
+      facts([["Logged decisions", count(d.decisions)], ["Useful for this question", count(d.effective_sample)],
+        [cluster ? `Separate ${unitName(cluster)}s` : "Treated as separate", count(d.independent_units)]]),
+      failed.length ? checkRows(failed) : status("good", `All ${passed.length} evidence checks passed`),
+      passed.length ? el("details", {}, el("summary", {}, `Show the ${passed.length} passed checks`), checkRows(passed)) : null),
+    section("How similar are the two models?", "How much more often the new model would pick the logged action. Near 1 means it " +
+      `behaves like today's model. High values mean few decisions carry the answer; the highest here is ${fixed(d.max_weight, 1)}.`,
+    weightChart(d)));
+}
+
+function record(ctx, item) {
+  return el("div", {}, section("Record", "Enough to repeat this evaluation and to prove which files it used.",
+    table("Record", [{ label: "Field", row: true }, { label: "Value" }],
+      [["Run", item.id], ["Started", dateTime(item.created_at)], ["Submitted by", item.actor || "–"], ["Submitted through", item.origin],
+        ["Decision log SHA-256", item.logs_sha256], ["Candidate SHA-256", item.candidate_sha256],
+        ["Engine version", item.report.version], ["Engine's own words", item.report.summary]]
+        .map(([k, v]) => [k, el("span", { class: k === "Engine's own words" ? false : "hash" }, String(v ?? "–"))])),
+    item.policy_toml ? el("details", {}, el("summary", {}, "Release policy used"), el("pre", {}, item.policy_toml)) : null,
+    ctx.can("submitter") ? el("div", {}, el("a", { class: "button small", href: `#/new?from=${id(item.id)}` },
+      "Judge another model with these rules")) : null));
+}

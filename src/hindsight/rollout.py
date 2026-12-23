@@ -1,0 +1,411 @@
+"""Should a gradual rollout hold, advance, complete or roll back? Pure logic, no I/O.
+
+Input convention
+    ``history[i]`` is the snapshot for stage ``i``: totals *cumulative since the rollout began*, as
+    of the latest observation made while stage ``i`` was live. The last entry is current. The
+    traffic of stage ``i`` alone is therefore ``history[i] - history[i - 1]``.
+
+Estimator
+    Arms are only ever compared within a stage, so a shift in traffic share or in the baseline
+    between stages cannot create a Simpson's paradox. Stage differences of means ``d_k`` are
+    pooled with weights ``h_k = n_c n_t / (n_c + n_t)`` (Mantel-Haenszel weights)::
+
+        W = sum h_k        estimate = sum h_k d_k / W        V = sum h_k^2 var(d_k)
+
+    The estimand is the ``h``-weighted average of the stage effects (the effect itself if it does
+    not change over time).
+
+Confidence sequence
+    The asymptotic confidence sequence of Waudby-Smith, Arbour, Sinha, Kennedy and Ramdas
+    ("Time-uniform central limit theory and asymptotic confidence sequences", arXiv 2103.06476),
+    the normal-mixture boundary used with a plug-in variance (see also arXiv 2302.10108)::
+
+        estimate -+ sqrt(V (1 + r/W) log((1 + W/r) / (2a)^2)) / W
+
+    Each side is a one-sided bound at error ``a``. ``r`` only chooses where the sequence is
+    tightest. It is fixed by the plan before any data, so it cannot affect validity.
+
+    Why pooling stays valid when advancing depends on earlier results: ``sum h_k d_k`` is, to
+    first order, a martingale. Each new unit is randomised with the share of its stage, which is
+    fixed before the unit arrives (predictable), and the weights depend on assignment counts only,
+    never on outcomes.
+
+Assumptions
+    * Units are independent, and each is counted once, in one stage and one arm.
+    * Within a stage a unit reaches the candidate with probability ``share``, independently of its
+      outcome, and control traffic is concurrent.
+    * Outcomes have more than two finite moments, and are recorded equally fast in both arms.
+
+    This is an *asymptotic* guarantee: the error rate approaches its nominal value as the sample
+    at the first look grows. No rollback or completion is allowed until the smaller arm has
+    ``MIN_ARM_UNITS`` units and, for 0/1 metrics, ``MIN_EVENTS`` expected events and
+    non-events (at the rate of both arms together). From there it is reasonable for
+    conversion-like and mildly skewed outcomes. Very heavy tails (revenue dominated by a few
+    units) need far more, so cap or winsorise such metrics before adding them up.
+
+Error budget (``alpha`` is per kind of mistake)
+    * False rollback (every metric truly meets its limit): at most ``alpha`` over the whole
+      rollout. Each of the ``m`` metrics gets ``alpha / m`` (Bonferroni), one-sided.
+    * False completion (some metric truly misses its limit): at most ``alpha``. COMPLETE needs
+      every metric to pass at once (an intersection-union test), so no split over metrics.
+    A given truth allows only one of the two mistakes, so ``alpha`` is not halved between them.
+
+Sample ratio mismatch
+    Exact and valid at every sample size: a Beta mixture likelihood ratio against the known share
+    in each stage (Lindon and Malek, arXiv 2011.03567), multiplied over stages. By Ville's
+    inequality it ever exceeds ``1 / max_split_imbalance_p`` with at most that probability.
+
+Decisions are stateless: the caller must treat ROLLBACK and COMPLETE as final.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from enum import StrEnum
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy.special import betaln
+
+from .errors import ContractError
+
+Float = NDArray[np.float64]
+
+MIN_ARM_UNITS = 100  # below this the normal approximation is not trusted
+MIN_EVENTS = 10.0  # expected in the smaller arm
+_SPLIT_CONCENTRATION = 500.0  # how tightly the mismatch alternative sits around the share
+_LARGEST = 1e100  # keeps squares of totals finite
+
+
+MIN_SHARE = 1e-4
+
+
+@dataclass(frozen=True)
+class ArmTotals:
+    """Cumulative since the rollout began."""
+
+    count: int  # independent units, e.g. users
+    total: tuple[float, ...]  # per metric: sum of per-unit outcomes
+    total_squares: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class StageTotals:
+    share: float
+    candidate: ArmTotals
+    control: ArmTotals
+
+
+@dataclass(frozen=True)
+class LiveMetric:
+    name: str
+    sign: float  # +1 if higher is better, -1 if lower is better
+    min_improvement: float  # absolute difference of per-unit means, positive is better
+
+
+@dataclass(frozen=True)
+class RolloutPlan:
+    stages: tuple[float, ...] = (0.01, 0.05, 0.25, 0.5)
+    min_units_per_stage: int = 500  # in each arm
+    alpha: float = 0.05
+    max_split_imbalance_p: float = 0.0001  # sample ratio mismatch alarm
+
+    def __post_init__(self) -> None:
+        stages = self.stages
+        if not isinstance(stages, tuple) or not stages or not all(map(_is_number, stages)):
+            raise ContractError("Plan stages must be a non-empty tuple of traffic shares")
+        if not all(0 < s < 1 for s in stages):
+            raise ContractError("Every stage share must be above 0 and below 1")
+        if any(b <= a for a, b in itertools.pairwise(stages)):
+            raise ContractError("Stage shares must be strictly increasing")
+        if stages[0] < MIN_SHARE:
+            raise ContractError(f"The first stage needs at least {MIN_SHARE:.2%} of traffic")
+        if not _is_count(self.min_units_per_stage) or not 2 <= self.min_units_per_stage <= 10**9:
+            raise ContractError("min_units_per_stage must be a whole number from 2 to 10^9")
+        if not _is_number(self.alpha) or not 0 < self.alpha <= 0.25:
+            raise ContractError("alpha must be above 0 and at most 0.25")
+        p = self.max_split_imbalance_p
+        if not _is_number(p) or not 0 < p < 1:
+            raise ContractError("max_split_imbalance_p must be above 0 and below 1")
+
+
+class Action(StrEnum):
+    HOLD = "hold"
+    ADVANCE = "advance"
+    ROLLBACK = "rollback"
+    COMPLETE = "complete"
+
+
+@dataclass(frozen=True)
+class MetricStatus:
+    """Positive is better. ``low`` and ``high`` are separate one-sided anytime-valid bounds.
+
+    All three numbers are None while there is nothing to compare or no variation yet.
+    """
+
+    name: str
+    estimate: float | None
+    low: float | None
+    high: float | None
+    outcome: str  # "pass", "fail" or "uncertain"
+
+
+@dataclass(frozen=True)
+class Decision:
+    action: Action
+    reason: str
+    stage: int  # index into plan.stages, from 0
+    metrics: tuple[MetricStatus, ...]
+    split_mismatch: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "action": self.action.value,
+            "reason": self.reason,
+            "stage": self.stage,
+            "metrics": [asdict(m) for m in self.metrics],
+            "split_mismatch": self.split_mismatch,
+        }
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: object) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return abs(value) <= _LARGEST  # False for NaN and infinity too
+
+
+def _check_sums(count: float, total: float, squares: float, scale: float, where: str) -> None:
+    """``scale`` is the size of the cumulative sums, which bounds the rounding error."""
+    slack = 1e-9 * scale
+    if squares < -slack:
+        raise ContractError(f"{where}: total_squares cannot be negative or decrease")
+    if count == 0:
+        if abs(total) > 1e-9 * math.sqrt(scale) or squares > slack:
+            raise ContractError(f"{where}: totals changed although no units were added")
+    elif total * total > count * (squares + slack) * (1 + 1e-9):
+        raise ContractError(
+            f"{where}: impossible sums, total squared exceeds count times total_squares. "
+            "total_squares must be the sum of each unit's outcome squared"
+        )
+
+
+def _check_arm(arm: ArmTotals, metrics: int, where: str) -> None:
+    if not isinstance(arm, ArmTotals):
+        raise ContractError(f"{where}: expected arm totals")
+    if not _is_count(arm.count) or not 0 <= arm.count <= 10**15:
+        raise ContractError(f"{where}: count must be a whole number from 0 to 10^15")
+    for field, values in (("total", arm.total), ("total_squares", arm.total_squares)):
+        if not isinstance(values, tuple | list) or len(values) != metrics:
+            raise ContractError(f"{where}: {field} needs one value per metric ({metrics})")
+        if not all(map(_is_number, values)):
+            raise ContractError(f"{where}: {field} must hold finite numbers of at most 1e100")
+    for total, squares in zip(arm.total, arm.total_squares, strict=True):
+        _check_sums(arm.count, total, squares, abs(squares), where)
+
+
+def _per_stage(history: Sequence[StageTotals], metrics: int) -> tuple[Float, Float, Float]:
+    """Validate snapshots and difference them.
+
+    Returns counts (arm x stage) and totals and squares (arm x metric x stage); arm 0 is the
+    candidate.
+    """
+    stages = len(history)
+    counts = np.zeros((2, stages))
+    totals, squares = np.zeros((2, metrics, stages)), np.zeros((2, metrics, stages))
+    for a, name in enumerate(("candidate", "control")):
+        previous = ArmTotals(0, (0.0,) * metrics, (0.0,) * metrics)
+        for k, stage in enumerate(history):
+            arm: ArmTotals = getattr(stage, name)
+            where = f"Stage {k} {name}"
+            _check_arm(arm, metrics, where)
+            added = arm.count - previous.count
+            if added < 0:
+                raise ContractError(
+                    f"{where}: count went down. Each history entry must be cumulative since the "
+                    "rollout began, not the traffic of one stage"
+                )
+            counts[a, k] = added
+            for j in range(metrics):
+                t = arm.total[j] - previous.total[j]
+                q = arm.total_squares[j] - previous.total_squares[j]
+                _check_sums(added, t, q, abs(arm.total_squares[j]), where)
+                totals[a, j, k], squares[a, j, k] = t, q
+            previous = arm
+    return counts, totals, squares
+
+
+def _divide(a: Float, b: Float) -> Float:
+    out: Float = np.divide(a, b, out=np.zeros(np.broadcast(a, b).shape), where=b > 0)
+    return out
+
+
+def _spread(count: Float, total: Float, squares: Float) -> Float:
+    """Sum of squared deviations from the mean; rounding noise counts as zero."""
+    out: Float = squares - _divide(total * total, count)
+    return np.where(out > 1e-12 * np.abs(squares), out, 0.0)
+
+
+def _tuning(plan: RolloutPlan) -> float:
+    """The mixture parameter ``r``: tightest near four times the smallest stage."""
+    log = -2 * math.log(2 * plan.alpha)
+    return 4 * plan.min_units_per_stage / (log + math.log1p(log))
+
+
+def _sequence(
+    counts: Float, totals: Float, squares: Float, r: float, alphas: tuple[float, float]
+) -> tuple[Float, Float, Float, NDArray[np.bool_]]:
+    """One metric. Inputs are per stage, shape (arm, ..., stage), arm 0 the candidate.
+
+    ``alphas`` are the one-sided errors of the lower and upper bound. Returns estimate, low, high
+    (NaN while undefined) and whether there is enough data to act. Vectorised over the middle axes
+    so that the calibration benchmark runs exactly this code.
+    """
+    n_c, n_t = counts
+    used = (n_c > 0) & (n_t > 0)  # a stage with one empty arm offers no comparison
+    counts, totals, squares = counts * used, totals * used, squares * used
+    n_c, n_t = counts
+    n = n_c + n_t
+
+    # Variance within stages, both arms together: a stable target that ignores baseline drift.
+    both = _spread(n, totals.sum(axis=0), squares.sum(axis=0))
+    pooled = _divide(both.sum(axis=-1), (n - used).sum(axis=-1))[..., None]
+    # Floored at the pooled value: a small arm that happens to show few events would otherwise
+    # look precise exactly when it looks bad.
+    var = np.maximum(_divide(_spread(counts, totals, squares), counts - 1), pooled)
+    h = _divide(n_c * n_t, n)
+    mean = _divide(totals, counts)
+    w = h.sum(axis=-1)
+    estimate = _divide((h * (mean[0] - mean[1])).sum(axis=-1), w)
+    v = (h * h * (_divide(var[0], n_c) + _divide(var[1], n_t))).sum(axis=-1)
+
+    known = (w > 0) & (v > 0)
+    safe = np.where(known, w, 1.0)
+    halves = [
+        np.sqrt(v * (1 + r / safe) * np.log((1 + safe / r) / (2 * a) ** 2)) / safe for a in alphas
+    ]
+    estimate = np.where(known, estimate, np.nan)
+
+    total, square = totals.sum(axis=(0, -1)), squares.sum(axis=(0, -1))
+    units = n.sum(axis=-1)
+    smaller = np.minimum(n_c.sum(axis=-1), n_t.sum(axis=-1))
+    total = np.abs(total)  # a "lower is better" metric arrives with its sign turned
+    zero_one = np.isclose(total, square, rtol=1e-12, atol=0) & (total <= units)
+    # Only 0/1 data has countable events; other metrics rely on the unit floor.
+    events = np.where(zero_one, np.minimum(total, units - total) * _divide(smaller, units), np.inf)
+    ready = known & (smaller >= MIN_ARM_UNITS) & (events >= MIN_EVENTS)
+    return estimate, estimate - halves[0], estimate + halves[1], ready
+
+
+def _split_log_evidence(counts: Float, shares: Float) -> Float:
+    """Log e-value against the planned shares, from counts (arm, ..., stage)."""
+    n_c, n_t = counts
+    a, b = _SPLIT_CONCENTRATION * shares, _SPLIT_CONCENTRATION * (1 - shares)
+    out: Float = (
+        betaln(a + n_c, b + n_t) - betaln(a, b) - n_c * np.log(shares) - n_t * np.log1p(-shares)
+    ).sum(axis=-1)
+    return out
+
+
+def decide(
+    plan: RolloutPlan, metrics: Sequence[LiveMetric], history: Sequence[StageTotals]
+) -> Decision:
+    """Judge the rollout from everything seen so far. Safe to call after every observation."""
+    m = len(metrics)
+    if m == 0:
+        raise ContractError("A rollout needs at least one metric")
+    for metric in metrics:
+        if metric.sign not in (-1, 1):
+            raise ContractError(f"Metric {metric.name!r}: sign must be 1 or -1")
+        if not _is_number(metric.min_improvement):
+            raise ContractError(f"Metric {metric.name!r}: min_improvement must be a finite number")
+    if len({metric.name for metric in metrics}) != m:
+        raise ContractError("Metric names must be unique")
+    if not history:
+        raise ContractError("History is empty; add the current stage's totals")
+    if len(history) > len(plan.stages):
+        raise ContractError(
+            f"History has {len(history)} stages but the plan has only {len(plan.stages)}"
+        )
+    for k, (seen, planned) in enumerate(zip(history, plan.stages, strict=False)):
+        if not _is_number(seen.share) or not math.isclose(seen.share, planned, rel_tol=1e-9):
+            raise ContractError(f"Stage {k} share must be {planned:g}, as in the plan")
+
+    counts, totals, squares = _per_stage(history, m)
+    stage = len(history) - 1
+    r = _tuning(plan)
+    statuses, failed, unproven = [], [], []
+    for j, metric in enumerate(metrics):
+        estimate, low, high, ready = _sequence(
+            counts,
+            metric.sign * totals[:, j],
+            squares[:, j],
+            r,
+            (plan.alpha, plan.alpha / m),
+        )
+        outcome = "uncertain"
+        if ready and high < metric.min_improvement:
+            outcome = "fail"
+            failed.append(metric.name)
+        elif ready and low > metric.min_improvement:
+            outcome = "pass"
+        if outcome != "pass":
+            unproven.append(metric.name)
+        point, lower, upper = (None if math.isnan(v) else float(v) for v in (estimate, low, high))
+        statuses.append(MetricStatus(metric.name, point, lower, upper, outcome))
+
+    shares = np.array(plan.stages[: stage + 1])
+    mismatch = bool(_split_log_evidence(counts, shares) >= -math.log(plan.max_split_imbalance_p))
+    candidate, control = (int(c) for c in counts[:, stage])
+
+    def result(action: Action, reason: str) -> Decision:
+        return Decision(action, reason, stage, tuple(statuses), mismatch)
+
+    if failed:
+        reason = (
+            f"Roll back: {' and '.join(failed)} got clearly worse than allowed on live traffic."
+        )
+        if mismatch:
+            reason += " The traffic split is also off, so check the router."
+        return result(Action.ROLLBACK, reason)
+    if mismatch:
+        seen_split = ", ".join(
+            f"stage {k}: {int(c)} of {int(c + t)} units on the candidate, expected {s:.3g}"
+            for k, (c, t, s) in enumerate(zip(*counts, shares, strict=True))
+        )
+        return result(
+            Action.HOLD,
+            f"Hold: sample ratio mismatch ({seen_split}). Units are being lost or assigned "
+            "wrongly, so the comparison cannot be trusted. Fix the router or logging, then "
+            "start a new rollout.",
+        )
+    needed = plan.min_units_per_stage
+    if candidate < needed or control < needed:
+        return result(
+            Action.HOLD,
+            f"Hold: this step needs {needed} units in each group and has {candidate} with the new "
+            f"model and {control} with the current one.",
+        )
+    if stage < len(plan.stages) - 1:
+        return result(
+            Action.ADVANCE,
+            f"Advance to {plan.stages[stage + 1] * 100:g}% of traffic: enough units, and no metric "
+            "is confidently worse than its limit.",
+        )
+    if not unproven:
+        return result(
+            Action.COMPLETE, "Complete: every metric is confidently better than its limit."
+        )
+    return result(
+        Action.HOLD,
+        f"Hold: not yet proven for {', '.join(unproven)}. Keep collecting data (a verdict also "
+        f"needs {MIN_ARM_UNITS} units in each arm, and yes/no metrics about {MIN_EVENTS:.0f} "
+        "events).",
+    )

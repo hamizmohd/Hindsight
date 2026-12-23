@@ -1,0 +1,154 @@
+import { id } from "./api.js";
+import { busy, confirmDialog, el, empty, facts, field, pageHead, section, select, status, table, toast, when } from "./dom.js";
+import { count, dateTime } from "./format.js";
+
+export async function settingsView(ctx) {
+  const { me } = ctx;
+  const admin = ctx.can("admin");
+  const [projects, keys, alerts] = await Promise.all([
+    ctx.api("/api/projects"), admin ? ctx.api("/api/keys") : [], admin ? ctx.api("/api/alerts") : null,
+  ]);
+  ctx.main.replaceChildren(
+    pageHead("Settings"),
+    section("Your access", me.auth_required
+      ? "Viewers read. Submitters also evaluate and run rollouts. Admins also manage projects, keys and alerts."
+      : "No access token is configured, so requests from this computer act as local admin.",
+    facts([["Name", me.name], ["Role", me.role]])),
+    ...(alerts ? [alertSection(ctx, alerts)] : []),
+    projectSection(ctx, projects, admin),
+    admin ? keySection(ctx, keys) : section("Access keys", null,
+      el("p", { class: "muted" }, "Only admins can see and manage access keys.")));
+}
+
+function alertSection(ctx, initial) {
+  const host = el("div", { class: "stack" }), problem = el("div");
+  const draw = (a) => {
+    if (!a.configured) {
+      host.replaceChildren(status("warn", "Alerts are off"), el("p", {}, "Set the address of a webhook, then restart the server. " +
+        "You are told when a model is rolled back, blocked or approved, or when a traffic split is wrong."),
+      el("pre", {}, "HINDSIGHT_WEBHOOK_URL=https://…\nHINDSIGHT_WEBHOOK_SECRET=…   (optional, signs every message)"));
+      return;
+    }
+    const test = el("button", { type: "button", class: "button" }, "Send a test alert");
+    test.addEventListener("click", () => busy(test, problem, async () => {
+      draw(await ctx.api("/api/alerts/test", { method: "POST" }));
+      host.querySelector("button")?.focus();
+      toast("Test alert sent.");
+    }));
+    host.replaceChildren(a.last_error ? status("bad", `The last alert did not arrive: ${a.last_error}`) : status("good", `Alerts go to ${a.host}`),
+      el("p", { class: "sub" }, a.last_sent ? "Last sent " : "Nothing sent since the server started.", a.last_sent ? when(a.last_sent) : null),
+      el("div", {}, test));
+  };
+  draw(initial);
+  return section("Alerts", null, host, problem);
+}
+
+function projectSection(ctx, initial, admin) {
+  const list = el("div");
+  const draw = (projects) => list.replaceChildren(table("Projects",
+    [{ label: "Project", row: true }, { label: "Short name" }, { label: "Evaluations", num: true },
+      { label: "Approved", num: true }, { label: "Blocked", num: true }, { label: "No clear answer", num: true },
+      { label: "Created" }],
+    projects.map((p) => [el("a", { href: `#/evaluations?project=${id(p.slug)}` }, p.name), p.slug,
+      count(p.evaluations), count(p.approved), count(p.blocked), count(p.refused), dateTime(p.created_at)]),
+    { stack: true }));
+  draw(initial);
+  if (!admin) return section("Projects", null, list);
+
+  const slug = el("input", { type: "text", required: true, maxlength: 63, pattern: "[a-z0-9][a-z0-9\\-]*",
+    autocomplete: "off" });
+  const name = el("input", { type: "text", required: true, maxlength: 100, autocomplete: "off" });
+  const add = el("button", { class: "button" }, "Add project");
+  const problem = el("div");
+  const form = el("form", { class: "filters wrap rule" },
+    field("project-name", "Name", name), field("project-slug", "Short name for addresses", slug), add);
+  let typed = false;
+  slug.addEventListener("input", () => { typed = slug.value !== ""; });
+  name.addEventListener("input", () => {
+    if (!typed) slug.value = name.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63);
+  });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    busy(add, problem, async () => {
+      await ctx.api("/api/projects", { method: "POST", json: { slug: slug.value, name: name.value.trim() } });
+      toast(`Project ${name.value.trim()} added.`);
+      form.reset();
+      typed = false;
+      draw(await ctx.api("/api/projects"));
+    });
+  });
+  return section("Projects", null, list, form, problem);
+}
+
+function keySection(ctx, initial) {
+  const list = el("div");
+  const problem = el("div");
+  const reveal = el("div");
+
+  const reload = async () => draw(await ctx.api("/api/keys"));
+  const draw = (keys) => {
+    list.replaceChildren(keys.length
+      ? table("Access keys", [{ label: "Name", row: true }, { label: "Key id" }, { label: "Role" },
+        { label: "Created" }, { label: "State" }],
+      keys.map((k) => {
+        if (k.revoked_at || k.revoked) return [k.name, k.id, k.role, dateTime(k.created_at), status("neutral", "Revoked")];
+        const revoke = el("button", { type: "button", class: "button small",
+          "aria-label": `Revoke key ${k.name}` }, "Revoke");
+        revoke.addEventListener("click", async () => {
+          const answer = await confirmDialog({ title: `Revoke ${k.name}?`,
+            body: "Anything using this key loses access at once. This cannot be undone.",
+            confirm: "Revoke key", danger: true });
+          if (answer == null) return;
+          await busy(revoke, problem, async () => {
+            await ctx.api(`/api/keys/${id(k.id)}`, { method: "DELETE" });
+            reveal.replaceChildren();
+            await reload();
+            nameBox.focus();
+          });
+        });
+        return [k.name, k.id, k.role, dateTime(k.created_at), revoke];
+      }), { stack: true })
+      : empty("No access keys", "Create one for each person or pipeline that needs access."));
+  };
+
+  const nameBox = el("input", { type: "text", required: true, maxlength: 100, autocomplete: "off" });
+  const role = select([["viewer", "Viewer"], ["submitter", "Submitter"], ["admin", "Admin"]], "viewer");
+  const create = el("button", { class: "button" }, "Create key");
+  const form = el("form", { class: "filters wrap rule" },
+    field("key-name", "Key name", nameBox), field("key-role", "Role", role), create);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    busy(create, problem, async () => {
+      const made = await ctx.api("/api/keys", { method: "POST",
+        json: { name: nameBox.value.trim(), role: role.value } });
+      form.reset();
+      showSecret(made.secret);
+      await reload();
+    });
+  });
+
+  function showSecret(secret) {
+    const box = el("input", { type: "text", readonly: true, spellcheck: "false" });
+    box.value = secret;
+    const copied = el("span", { role: "status" });
+    const copy = el("button", { type: "button", class: "button primary" }, "Copy");
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(secret);
+        copied.textContent = "Copied.";
+      } catch {
+        box.select(); // no clipboard outside a secure context
+        copied.textContent = "Press Ctrl+C to copy the selected key.";
+      }
+    });
+    const hide = el("button", { type: "button", class: "button",
+      onclick: () => { reveal.replaceChildren(); nameBox.focus(); } }, "Done, hide it");
+    reveal.replaceChildren(el("div", { class: "secret" },
+      field("key-secret", "New access key", box, "Copy it now. It is not shown again."),
+      el("div", { class: "actions" }, copy, hide, copied)));
+    box.focus();
+  }
+
+  draw(initial);
+  return section("Access keys", null, reveal, list, form, problem);
+}

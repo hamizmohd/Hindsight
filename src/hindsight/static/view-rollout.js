@@ -1,0 +1,277 @@
+import { id } from "./api.js";
+import { bandChart, miniInterval, miniScales } from "./charts.js";
+import { action, bigState, busy, confirmDialog, crumbs, el, errorBox, facts, outcome, outcomeWord, roleText, section,
+  stateTone, status, swap, toast, when } from "./dom.js";
+import { ago, count, dateTime, isNum, percent, reader, unitName } from "./format.js";
+import { advice, failedNames, plain, reportHref, rolloutReason, silent, weakSpots } from "./shared.js";
+
+const POLL_MS = 5000;
+
+export async function rolloutView(ctx) {
+  const path = `/api/rollouts/${id(ctx.parts[1])}`;
+  const body = el("div", { class: "stack rollout page" });
+  const problem = el("div");
+  const announce = el("p", { class: "sr", role: "status" });
+  let seen = "", summary = "", polling = false, sequence = 0, stale = null;
+
+  const render = (r) => {
+    const text = JSON.stringify(r) + ago(r.updated_at); // the age moves on even when nothing else does
+    if (text === seen) return;
+    seen = text;
+    const now = `${r.state}. ${r.decision?.action ?? ""}. ${r.decision?.reason ?? ""}`;
+    if (summary && now !== summary) {
+      announce.textContent = r.state === "rolled_back"
+        ? `Rolled back. Your router should now send the new model no traffic. ${r.decision?.reason ?? ""}`
+        : `Rollout update: ${now}`;
+    }
+    summary = now;
+    swap(body, view(ctx, r, controls));
+  };
+
+  async function refresh() {
+    const mine = ++sequence;
+    const r = await ctx.api(path);
+    // Never redraw under an open confirmation, and never let an older response win.
+    if (mine !== sequence || document.querySelector("dialog.confirm[open]")) return { ...r, held: true };
+    stale?.remove();
+    stale = null;
+    render(r);
+    return r;
+  }
+
+  function startPolling() {
+    if (polling) return;
+    polling = true;
+    ctx.poll(async () => {
+      try {
+        const r = await refresh();
+        polling = r.held || r.state === "running"; // an update held back by a dialog still has to be drawn
+        return polling;
+      } catch (e) {
+        if (!e.stale && !stale) {
+          stale = errorBox(`Live updates paused: ${e.message} Retrying.`);
+          body.before(stale);
+        }
+        throw e;
+      }
+    }, POLL_MS);
+  }
+
+  const controls = {
+    async send(button, what, json, done) {
+      await busy(button, problem, async () => {
+        try {
+          await ctx.api(`${path}/${what}`, { method: "POST", json });
+          if (done) toast(done);
+        } finally {
+          if (ctx.alive()) await refresh(); // a refusal usually means the page was out of date
+        }
+      });
+    },
+  };
+
+  const first = await ctx.api(path);
+  ctx.main.replaceChildren(announce, problem, body);
+  render(first);
+  if (first.state === "running") startPolling();
+}
+
+const people = (r) => unitName(r.unit ?? "user_id");
+
+/** Live results are totals per user, so rates read "per 100 users", never percentage points. */
+const reads = (r, m, values) => reader({ ...m, scale: r.scales?.[m.name] }, values,
+  r.scales?.[m.name] === "rate" ? ` per 100 ${people(r)}s` : ` per ${people(r)}`);
+
+const listed = (names) => new Intl.ListFormat("en").format(names);
+
+/** The change of some metrics in one phrase, such as "converted −1.0 and complained +2.9 per 100 users". */
+const figures = (r, names) => listed(names.map((n) => {
+  const m = r.metrics.find((x) => x.name === n), at = metricOf(r.decision, n);
+  return `${n} ${reads(r, m, [at.estimate, at.low, at.high]).effect(at.estimate)}`;
+}));
+
+const metricOf = (decision, name) => decision?.metrics?.find((m) => m.name === name);
+
+function stageTrack(r) {
+  const stages = [...r.plan.stages, 1];
+  const current = r.state === "completed" ? stages.length - 1 : Math.min(r.stage, stages.length - 1);
+  return el("ol", { class: "stages", "aria-label": "Rollout steps" }, stages.map((share, i) => {
+    let phase = i < current ? "done" : i === current ? "current" : "next";
+    let word = { done: "Passed", current: "Now", next: "Next" }[phase];
+    if (phase === "next" && i > current + 1) word = "Later";
+    if (r.state === "completed") { phase = "done"; word = "Passed"; }
+    if (i === current && (r.state === "rolled_back" || r.state === "aborted")) {
+      phase = "stopped";
+      word = "Stopped here";
+    }
+    if (phase === "next" && r.state !== "running") word = "Not reached";
+    return el("li", { "data-phase": phase, "aria-current": phase === "current" ? "step" : false },
+      percent(share), el("span", {}, word));
+  }));
+}
+
+/** What the page says first, in words that also make sense at 2 a.m. */
+function story(r) {
+  const at = r.plan.stages[r.stage], one = people(r);
+  if (r.state === "rolled_back") {
+    const failed = failedNames(r);
+    const why = failed.length ? `Clearly worse than allowed: ${figures(r, failed)}.` : plain(r.decision?.reason ?? "");
+    return [`Stopped ${ago(r.updated_at)}, at ${percent(at)} of traffic. ${why}`,
+      r.router_checked ? null : el("p", {}, el("strong", {}, "Check now: "), "Hindsight has told your router to send 0% to the new model. It cannot see " +
+        "whether the router did, so confirm it in your own traffic dashboard. This rollout cannot restart.")];
+  }
+  if (r.state === "aborted") {
+    const by = r.aborted;
+    return [by ? `Stopped by ${by.by} ${ago(r.updated_at)}: ${by.reason}` : `Stopped by a person ${ago(r.updated_at)}.`,
+      el("p", {}, "Your router should send everyone to the current model. This rollout cannot restart.")];
+  }
+  if (r.state === "completed") {
+    return [r.decision?.reason ?? "Every requirement held on live traffic.",
+      el("p", {}, "Your router can send everyone to the new model.")];
+  }
+  if (!r.decision) return [`Waiting for the first live results. Your router should send ${percent(at)} of ${one}s to the new model.`];
+  if (r.decision.split_mismatch) {
+    return ["The groups are not the size they should be, so users are being lost or sent to the wrong model. The comparison " +
+      "cannot be trusted.", el("p", {}, "Stop this rollout, fix the router or the logging, and start again.")];
+  }
+  if (silent(r)) {
+    return [`The last results came ${ago(r.updated_at)}. Check the job that reports live results before you go any further. ` +
+      "Harm that nobody reports cannot be seen here."];
+  }
+  const fewest = Math.min(r.units.candidate, r.units.control), need = r.plan.min_units_per_stage;
+  const weak = weakSpots(r).map((m) => m.name);
+  if (r.decision.action === "advance" && weak.length) {
+    return [`Nothing is proven harmful, but this does not look good: ${figures(r, weak)}.`,
+      el("p", {}, el("strong", {}, "Better: "), `stay at ${percent(at)} until more ${one}s have been seen.`)];
+  }
+  if (r.decision.action === "advance") {
+    return [`Enough ${one}s so far, and no metric is confidently worse than its limit.`];
+  }
+  if (fewest < need) {
+    const small = r.units.candidate <= r.units.control ? "new model" : "current model";
+    return [`${count(fewest)} of ${count(need)} ${one}s so far in the ${small} group. Nothing looks harmful.`];
+  }
+  return ["Nothing looks harmful, but the gain is not proven yet. Keep collecting results."];
+}
+
+function view(ctx, r, controls) {
+  const [reason, ...more] = story(r);
+  const now = advice(r);
+  return [
+    el("div", { class: "page-head" }, el("div", {}, crumbs("#/rollouts", "Rollouts"), el("h1", { "data-key": "title", tabindex: -1 }, r.name),
+      el("p", { class: "sub" }, "Last update ", when(r.updated_at))),
+    el("a", { class: "button", href: reportHref(r.evaluation_id), "data-key": "report" }, "Evaluation report")),
+    el("div", { class: `slip ${now?.[0] ?? stateTone(r.state)}${r.state === "rolled_back" ? " rolled-back" : ""}` },
+      el("div", {}, el("h2", { class: "verdict" }, now ? status(...now) : bigState(r.state)),
+        el("p", { class: "reason" }, reason), more, buttons(ctx, r, controls)),
+      el("div", { class: "proof" }, el("p", { class: "muted" }, "Traffic your router should send to the new model"),
+        el("p", { class: "value" }, percent(r.traffic_share)), stageTrack(r))),
+    metrics(r),
+    history(r),
+    el("details", { class: "card", "data-key": "plan" }, el("summary", {}, "Rollout settings"), settings(r)),
+    simulation(ctx, r, controls),
+  ].filter(Boolean);
+}
+
+function settings(r) {
+  const times = r.plan.decisions_per_unit ?? 1, one = people(r);
+  return el("div", { class: "stack" },
+    facts([[`Fewest ${one}s per group and step`, count(r.plan.min_units_per_stage)],
+      ["Accepted chance of a false rollback", percent(r.plan.alpha)], ["Project", r.project]]),
+    times !== 1 ? el("p", { class: "sub" }, `The policy sets limits per decision. One ${one} makes ${times} decisions during this ` +
+      `rollout, so the limits here are ${times} times those in the evaluation report.`) : null);
+}
+
+/** `key` names the button across redraws, so it keeps the focus. */
+function control(key, label, cls, run) {
+  const node = el("button", { type: "button", class: `button ${cls}`, "data-key": key }, label);
+  node.addEventListener("click", () => {
+    if (node.getAttribute("aria-disabled") !== "true") run(node);
+  });
+  return node;
+}
+
+function buttons(ctx, r, controls) {
+  if (r.state === "rolled_back" || r.state === "aborted") {
+    if (r.router_checked) return status("good", `Router confirmed by ${r.router_checked.by}, ${ago(r.router_checked.at)}`);
+    return ctx.can("submitter") ? el("div", {}, control("checked", "I checked: it gets no traffic", "primary",
+      (node) => controls.send(node, "router-checked", undefined, "Recorded in the audit log."))) : null;
+  }
+  if (r.state !== "running") return null;
+  if (!ctx.can("submitter")) return el("p", { class: "muted" }, "Your role can watch this rollout but not operate it.");
+  const from = percent(r.plan.stages[r.stage]), next = percent(r.plan.stages[r.stage + 1] ?? 1);
+  const last = r.stage + 1 >= r.plan.stages.length, ready = r.decision?.action === "advance";
+  const advance = control("advance", `Go to ${next}`, silent(r) || weakSpots(r).length ? "" : "primary", async (node) => {
+    const answer = await confirmDialog({ title: `Raise the new model from ${from} to ${next}?`, confirm: `Go to ${next}`, body: [
+      `A router that reads Hindsight changes by itself. Otherwise change it yourself to ${next}.`,
+      `Results still missing from the ${from} step will no longer be accepted. You can stop later, but not go back to ${from}.`] });
+    if (answer != null) await controls.send(node, "advance", undefined, `Now at ${next}.`);
+  });
+  const abort = control("abort", "Stop rollout", "", async (node) => {
+    const reason = await confirmDialog({ title: "Stop this rollout?", confirm: "Stop rollout", danger: true, input: "Reason",
+      suggest: ["Alert from monitoring", "Problem in the new model", "Wrong setup"],
+      body: "Your router should then send everyone to the current model. This rollout cannot restart; you would need a new evaluation." });
+    if (reason) await controls.send(node, "abort", { reason }, "Rollout stopped.");
+  });
+  return el("div", { class: "stack tight" }, el("div", { class: "actions" }, ready && !last ? advance : null, abort),
+    last ? el("p", { class: "sub" }, "Last step: it completes by itself once the gain is proven.") : null);
+}
+
+function simulation(ctx, r, controls) {
+  if (!r.simulatable || r.state !== "running" || !ctx.can("submitter")) return null;
+  const simulate = (effect, label) =>
+    control(`simulate-${effect}`, label, "small", (node) => controls.send(node, "simulate", { effect }));
+  return section("Try it: simulated traffic", "This rollout comes from a demo, so you can invent its live results.",
+    el("div", { class: "actions" }, simulate("good", "Add good traffic"), simulate("harmful", "Add harmful traffic")));
+}
+
+/** During a rollout an unproven gain is normal, so it must not look like a warning. */
+function liveOutcome(r, m, latest) {
+  if (latest.outcome !== "uncertain" || r.state !== "running") return outcome(latest.outcome, m.min_improvement);
+  if (weakSpots(r).includes(m)) return status("warn", "Looks weak, not clear yet");
+  return status("neutral", isNum(latest.low) && latest.low > m.min_improvement ? "Within limit" : "Not clear yet");
+}
+
+function metrics(r) {
+  const entries = r.history ?? [], times = r.plan.decisions_per_unit ?? 1;
+  return section("Live results", `Change per ${people(r)} compared with the current model. You can look as often as you like without ` +
+    "raising the chance of a false alarm." + (times > 1 && r.metrics.some((m) => m.min_improvement) ? ` One ${people(r)} makes ${times} ` +
+      `decisions here, so limits are ${times} times those in the report.` : ""),
+  el("div", { class: "columns" }, r.metrics.map((m, i) => {
+    const latest = metricOf(r.decision, m.name);
+    const points = entries.map((h, n) => ({ h, n, value: metricOf(h.decision, m.name) })).filter((p) => p.value);
+    const title = el("div", {}, el("h3", {}, m.name), el("p", { class: "sub" }, roleText(m)));
+    if (!points.length || !latest) return el("div", { class: "stack" }, title, el("p", { class: "muted" }, "No results yet."));
+    const read = reads(r, m, [latest.estimate, latest.low, latest.high]);
+    const p = { name: m.name, ...latest, min_improvement: m.min_improvement };
+    const chart = bandChart({
+      label: `${m.name}, ${outcomeWord(latest.outcome, m.min_improvement)}, over time`, key: `live-${i}`, read,
+      limit: m.min_improvement, centre: true,
+      points: points.map((q) => ({ x: q.n + 1, estimate: q.value.estimate, low: q.value.low, high: q.value.high,
+        tip: `${dateTime(q.h.at)}, ${percent(q.h.share)} of traffic: ${read.effect(q.value.estimate)}, likely ${read.range(q.value.low, q.value.high)}` })),
+      xTick: () => [[points[0].n + 1, clock(points[0].h.at)], ...(points.length > 1 ? [[points.at(-1).n + 1, clock(points.at(-1).h.at)]] : [])],
+      columns: [{ label: "Time", row: true }, { label: "Traffic", num: true }, { label: "Change", num: true }, { label: "Likely range", num: true }],
+      tableRows: points.map((q) => [dateTime(q.h.at), percent(q.h.share), read.effect(q.value.estimate), read.range(q.value.low, q.value.high)]),
+    });
+    return el("div", { class: "stack" }, el("div", { class: "row-between" }, title, liveOutcome(r, m, latest)),
+      el("div", {}, el("p", { class: "value small" }, read.effect(latest.estimate)),
+        el("p", { class: "sub" }, `Likely ${read.range(latest.low, latest.high)}; ${read.need()}`)),
+      miniInterval(p, miniScales([{ primary: p }])({ primary: p }), false, 320, 24),
+      isNum(latest.estimate) && points.length > 1
+        ? el("details", { "data-key": `trend-${i}`, open: innerWidth >= 760 }, el("summary", {}, "Over time"), chart) : null);
+  })));
+}
+
+const clock = (iso) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function history(r) {
+  // The same finding twice in a row says nothing new, so only its latest entry is listed.
+  const entries = (r.history ?? []).filter((h, i, all) => !all[i + 1] || all[i + 1].share !== h.share ||
+    all[i + 1].decision?.reason !== h.decision?.reason).reverse();
+  if (!entries.length) return null;
+  const row = (h) => el("li", {}, el("div", {}, el("p", {}, rolloutReason({ state: h.decision?.action === "rollback" ? "rolled_back" : "running", decision: h.decision }, "–")),
+    el("p", { class: "sub" }, `${dateTime(h.at)} · ${percent(h.share)} of traffic`)), h.decision ? action(h.decision.action) : null);
+  return section("What happened", null, el("ul", { class: "rows" }, entries.slice(0, 3).map(row)),
+    entries.length > 3 ? el("details", { "data-key": "history" }, el("summary", {}, `Show ${entries.length - 3} earlier`),
+      el("ul", { class: "rows" }, entries.slice(3).map(row))) : null);
+}

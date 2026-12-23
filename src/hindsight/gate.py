@@ -1,0 +1,277 @@
+"""Turns estimates into a verdict. Refusing to answer is a first-class outcome."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass
+from enum import StrEnum
+from typing import Any
+
+from scipy import stats
+
+from . import __version__
+from .config import Metric, ReleasePolicy
+from .data import Source
+from .drift import ContextDrift
+from .engine import HIST_EDGES, Estimates, Interval, estimate
+
+Z_LIMIT = 4.0
+
+
+class Verdict(StrEnum):
+    APPROVE = "approve"
+    BLOCK = "block"
+    INSUFFICIENT = "insufficient_evidence"
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    passed: bool
+    detail: str
+
+
+@dataclass(frozen=True)
+class Report:
+    verdict: Verdict
+    summary: str
+    checks: tuple[Check, ...]
+    metric_outcomes: tuple[str, ...]  # pass | fail | uncertain, aligned with policy.metrics
+    decisions_needed: int | None
+    estimates: Estimates
+    policy: ReleasePolicy
+    recent: ContextDrift | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        metrics = [
+            {**m.model_dump(), "outcome": outcome, **asdict(e)}
+            for m, outcome, e in zip(
+                self.policy.metrics, self.metric_outcomes, self.estimates.metrics, strict=True
+            )
+        ]
+        return {
+            "version": __version__,
+            "name": self.policy.name,
+            "verdict": self.verdict.value,
+            "summary": self.summary,
+            "decisions_needed": self.decisions_needed,
+            "confidence": self.estimates.confidence,
+            "metrics": metrics,
+            "checks": [asdict(c) for c in self.checks],
+            "segments": [asdict(g) for g in self.estimates.segments],
+            "sensitivity": asdict(self.estimates.sensitivity),
+            "drift": {
+                "over_time": self.estimates.temporal.to_dict() if self.estimates.temporal else None,
+                "recent": self.recent.to_dict() if self.recent else None,
+            },
+            "diagnostics": {
+                **asdict(self.estimates.diagnostics),
+                "histogram_edges": HIST_EDGES.tolist(),
+            },
+            "policy": self.policy.model_dump(mode="json"),
+        }
+
+
+def _evidence_checks(
+    est: Estimates,
+    policy: ReleasePolicy,
+    clustered: bool,
+    previous_candidates: int,
+    same_rules: bool,
+) -> list[Check]:
+    d, need = est.diagnostics, policy.evidence
+    budget = policy.statistics.candidate_budget
+    checks = [
+        Check(
+            "Enough decisions",
+            d.decisions >= need.min_decisions,
+            f"{d.decisions:,} logged decisions; {need.min_decisions:,} required.",
+        ),
+        Check(
+            "Enough overlap",
+            d.effective_sample >= need.min_effective_sample,
+            f"The log is worth about {d.effective_sample:,.0f} decisions made by the candidate; "
+            f"{need.min_effective_sample:,.0f} required.",
+        ),
+        Check(
+            "No dominant decision",
+            d.max_weight_share <= need.max_weight_share,
+            f"The most influential decision carries {d.max_weight_share:.2%} of the evidence; "
+            f"limit {need.max_weight_share:.2%}.",
+        ),
+        Check(
+            "Candidate actions were tried",
+            d.unsupported_mass <= need.max_unsupported_mass,
+            f"{d.unsupported_mass:.2%} of the candidate's choices were never possible in the log"
+            + (f" ({', '.join(d.unsupported_actions)})." if d.unsupported_actions else "."),
+        ),
+        Check(
+            "Every metric was observed",
+            min(d.events) >= need.min_events,
+            f"The rarest metric has {min(d.events):,} informative events; {need.min_events} "
+            "required. A guardrail that never fires proves nothing.",
+        ),
+        Check(
+            "Weights balance",
+            abs(d.mean_weight - 1) <= need.max_balance_gap or abs(d.mean_weight_z) <= 3,
+            f"Average weight is {d.mean_weight:.3f} and should be 1. A gap means wrong "
+            "propensities or situations where the candidate's action was never possible.",
+        ),
+        Check(
+            "Propensities match reality",
+            not d.miscalibrated_actions,
+            "Logged probabilities agree with how often actions were taken."
+            if not d.miscalibrated_actions
+            else "Actions taken more or less often than logged: "
+            + ", ".join(f"{a} ({r:.2f}x)" for a, r in d.miscalibrated_actions[:5])
+            + "."
+            + (
+                " If rules sometimes make an action impossible, set evidence.restricted_actions."
+                if all(ratio < 1 for _, ratio in d.miscalibrated_actions)
+                else ""
+            ),
+        ),
+        Check(
+            "Estimators agree",
+            all(abs(m.disagreement_z) <= Z_LIMIT for m in est.metrics),
+            "Two estimators with different weaknesses should reach compatible answers; largest gap "
+            f"is {max(abs(m.disagreement_z) for m in est.metrics):.1f} standard errors.",
+        ),
+        Check(
+            "Rules unchanged",
+            same_rules,
+            "This log has only been judged under these rules."
+            if same_rules
+            else "This log was first judged under different rules. Changing them after seeing a "
+            "result breaks the promised error rate, so use a fresh log.",
+        ),
+        Check(
+            "Candidate budget",
+            previous_candidates < budget,
+            f"Candidate {previous_candidates + 1} of {budget} allowed on this log. Trying many "
+            "candidates on one log eventually passes a bad one by luck.",
+        ),
+    ]
+    if clustered:
+        checks.insert(
+            1,
+            Check(
+                "Enough independent units",
+                d.independent_units >= need.min_clusters and d.occupied_buckets >= 30,
+                f"Decisions come from {d.independent_units:,} independent units; "
+                f"{need.min_clusters:,} required.",
+            ),
+        )
+    return checks
+
+
+def _outcome(metric: Metric, effect: Interval) -> str:
+    if effect.low > metric.min_improvement:
+        return "pass"
+    if effect.high < metric.min_improvement:
+        return "fail"
+    return "uncertain"
+
+
+def _decisions_needed(policy: ReleasePolicy, est: Estimates, outcomes: list[str]) -> int | None:
+    """Log size giving 80% power if the current estimates are the truth."""
+    z = stats.norm.ppf(1 - policy.statistics.effective_alpha) + stats.norm.ppf(0.8)
+    worst = 0.0
+    for metric, m, outcome in zip(policy.metrics, est.metrics, outcomes, strict=True):
+        if outcome != "uncertain":
+            continue
+        margin = m.dr.estimate - metric.min_improvement
+        if margin <= 0:
+            return None
+        worst = max(worst, est.diagnostics.decisions * (z * m.dr.se / margin) ** 2)
+    if not worst or worst > 1e12:
+        return None
+    return max(math.ceil(worst), est.diagnostics.decisions + 1)
+
+
+def _group_note(policy: ReleasePolicy, est: Estimates) -> str:
+    """What the group limits could not establish. Silence would read as 'every group is fine'."""
+    if all(m.segment_min_improvement is None for m in policy.metrics):
+        return ""
+    limited = [[m for m in g.metrics if m.limit is not None] for g in est.segments]
+    judged = [ms for ms in limited if any(m.outcome != "not_judged" for m in ms)]
+    unproven = sum(any(m.outcome == "uncertain" for m in ms) for ms in judged)
+    skipped = sum(any(m.outcome == "not_judged" for m in ms) for ms in limited)
+    note = f" {unproven} of {len(judged)} judged groups are unproven." if unproven else ""
+    if skipped:
+        note += f" {skipped} of {len(limited)} groups lack the evidence to be judged in full."
+    return note
+
+
+def _drift(est: Estimates, recent: ContextDrift | None) -> tuple[list[str], list[str]]:
+    """Reasons to withhold approval, and warnings.
+
+    Not evidence checks: the estimates remain right for the period the log covers. The question is
+    whether that period still describes the traffic the candidate would meet.
+    """
+    metrics = est.temporal.metrics if est.temporal else ()
+    stale = [m.finding for m in metrics if m.outcome == "gone"]
+    notes = [m.finding for m in metrics if m.outcome in ("faded", "varies")]
+    if recent and recent.level in ("major", "not_judged"):
+        stale.extend(recent.findings or recent.notes)
+    elif recent and recent.level == "moderate":
+        notes.extend(recent.findings)
+    return stale, notes
+
+
+def evaluate(
+    source: Source,
+    policy: ReleasePolicy,
+    previous_candidates: int = 0,
+    same_rules: bool = True,
+    recent: ContextDrift | None = None,
+) -> Report:
+    est = estimate(source, policy)
+    checks = _evidence_checks(est, policy, source.clustered, previous_candidates, same_rules)
+    outcomes = [_outcome(p, m.dr) for p, m in zip(policy.metrics, est.metrics, strict=True)]
+    failed_checks = [c.name for c in checks if not c.passed]
+    failed = [p.name for p, o in zip(policy.metrics, outcomes, strict=True) if o == "fail"]
+    unsure = [p.name for p, o in zip(policy.metrics, outcomes, strict=True) if o == "uncertain"]
+    needed = None
+    harmed = [
+        f"{g.column}={g.value} ({m.name})"
+        for g in est.segments
+        for m in g.metrics
+        if m.outcome == "fail"
+    ]
+
+    if failed_checks:
+        verdict = Verdict.INSUFFICIENT
+        summary = f"This log cannot judge the candidate. Failed: {', '.join(failed_checks)}."
+    elif failed or harmed:
+        verdict = Verdict.BLOCK
+        parts = []
+        if failed:
+            parts.append(f"The candidate would miss its requirement on: {', '.join(failed)}.")
+        if harmed:
+            named = ", ".join(harmed[:5])
+            if len(harmed) > 5:
+                named += f" and {len(harmed) - 5} more"
+            parts.append(f"It would harm a group beyond the allowed limit: {named}.")
+        summary = " ".join(parts)
+    elif unsure:
+        verdict = Verdict.INSUFFICIENT
+        needed = _decisions_needed(policy, est, outcomes)
+        summary = f"The evidence is too weak to decide on: {', '.join(unsure)}."
+        summary += (
+            f" About {needed:,} decisions would probably settle it."
+            if needed
+            else " Collecting more data is unlikely to lead to approval."
+        )
+    else:
+        verdict = Verdict.APPROVE
+        summary = "The candidate meets every requirement with the confidence this policy demands."
+    summary += _group_note(policy, est)
+    stale, notes = _drift(est, recent)
+    if stale and verdict is Verdict.APPROVE:
+        verdict = Verdict.INSUFFICIENT
+        summary = "It passed on this log, but the log may no longer describe today's traffic. "
+        summary += " ".join(stale)
+    elif stale or notes:
+        summary += " " + " ".join(stale + notes)
+    return Report(verdict, summary, tuple(checks), tuple(outcomes), needed, est, policy, recent)

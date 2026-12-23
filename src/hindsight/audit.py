@@ -1,0 +1,227 @@
+"""Does the saved state still say what the audit trail recorded?
+
+The hash chain protects the events only. Without this, editing a verdict or a rollout in its own
+table would leave the chain intact.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from typing import Any
+
+ENDINGS = {
+    "rollout.completed": "completed",
+    "rollout.rolled_back": "rolled_back",
+    "rollout.aborted": "aborted",
+}
+
+
+def verdict_problem(row: sqlite3.Row, finished: dict[str, Any] | None) -> str | None:
+    """Compare an evaluation with its 'evaluation.finished' event."""
+    if finished is None:
+        return "has a verdict that was never recorded" if row["verdict"] else None
+    if row["verdict"] != finished.get("verdict") or row["status"] != "done":
+        return "shows a different verdict from the one recorded"
+    digest = hashlib.sha256((row["report"] or "").encode()).hexdigest()
+    return None if digest == finished.get("report_sha256") else "has an altered report"
+
+
+def scales_of(report: dict[str, Any]) -> dict[str, str]:
+    """Which metrics are 0 or 1 for every decision, so that people can read them as percentages.
+
+    For such a metric, and hardly any other, the count of its rarer value follows from its mean.
+    """
+    seen = report.get("diagnostics", {})
+    n, events = seen.get("decisions"), seen.get("events") or []
+    scales = {}
+    for metric, rarer in zip(report.get("metrics", []), events, strict=False):
+        mean = metric.get("logged_mean")
+        if n and mean is not None and 0 <= mean <= 1:
+            ones = n * mean
+            if abs(min(ones, n - ones) - rarer) <= 1e-6 * n:
+                scales[metric["name"]] = "rate"
+    return scales
+
+
+def primary_of(report: dict[str, Any]) -> str | None:
+    """The main result, saved apart so that lists need not read whole reports."""
+    for m in report.get("metrics", []):
+        if m.get("role") == "primary":
+            effect = m.get("dr", {})
+            return json.dumps(
+                {
+                    "name": m.get("name"),
+                    **{k: effect.get(k) for k in ("estimate", "low", "high")},
+                    "min_improvement": m.get("min_improvement"),
+                    "direction": m.get("direction"),
+                    "scale": scales_of(report).get(m.get("name")),
+                },
+                allow_nan=False,
+            )
+    return None
+
+
+def text_digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def decision_digest(stage: int, share: float, decision: str) -> str:
+    return text_digest(json.dumps([stage, share, decision]))
+
+
+def finished_event(db: sqlite3.Connection, run: str) -> dict[str, Any] | None:
+    row = db.execute(
+        "SELECT detail FROM events WHERE subject = ? AND action = 'evaluation.finished'", (run,)
+    ).fetchone()
+    return json.loads(row["detail"]) if row else None
+
+
+def migrated_rows(db: sqlite3.Connection) -> int:
+    """Evaluations up to this number came from version 1, which kept no events."""
+    row = db.execute(
+        "SELECT detail FROM events WHERE action = 'database.migrated' ORDER BY seq LIMIT 1"
+    ).fetchone()
+    if not row:
+        return 0
+    detail = json.loads(row["detail"])
+    return int(detail.get("last_seq", detail["evaluations"]))
+
+
+class _Rollout:
+    """The state and totals that the recorded events lead to, built one event at a time."""
+
+    def __init__(self, start: dict[str, Any], metrics: list[Any]):
+        self.start, self.state = start, "running"
+        self.limits = start.get("metrics", metrics)
+        zero = [0.0] * len(self.limits)
+        arm = {"count": 0, "total": zero, "total_squares": zero}
+        self.seals: list[str | None] = []  # None: recorded before decisions were sealed
+        self.stages = [{"share": start["plan"]["stages"][0], "candidate": arm, "control": arm}]
+
+    def add(self, action: str, detail: dict[str, Any]) -> None:
+        last = self.stages[-1]
+        if action in ("rollout.observed", "rollout.advanced"):
+            self.seals.append(detail.get("decision_sha256"))
+        if action == "rollout.observed":
+            for name in ("candidate", "control"):
+                old, new = last[name], detail[name]
+                last[name] = {
+                    "count": old["count"] + new["count"],
+                    **{
+                        f: [a + b for a, b in zip(old[f], new[f], strict=True)]
+                        for f in ("total", "total_squares")
+                    },
+                }
+        elif action == "rollout.advanced":
+            self.stages.append({**last, "share": detail["share"]})
+        elif action in ENDINGS:
+            self.state = ENDINGS[action]
+
+
+def _decision_problem(
+    db: sqlite3.Connection, row: sqlite3.Row, seals: list[str | None]
+) -> str | None:
+    last, count = None, 0
+    for h in db.execute(
+        "SELECT stage, share, decision FROM rollout_history WHERE rollout_id = ? ORDER BY seq",
+        (row["id"],),
+    ):
+        if count >= len(seals):
+            return "has a history entry that was never recorded"
+        if seals[count] not in (None, decision_digest(h["stage"], h["share"], h["decision"])):
+            return "has an altered decision history"
+        last, count = h["decision"], count + 1
+    if count != len(seals):
+        return "has missing history entries"
+    return None if last == row["decision"] else "shows a different decision from its history"
+
+
+def state_problem(db: sqlite3.Connection) -> str | None:
+    """The first difference between the tables and the events, in words, or None."""
+    old = migrated_rows(db)
+    recorded: dict[str, dict[str, Any]] = {}
+    begun: dict[str, dict[str, Any]] = {}
+    failed, created, revoked, projects, derived = set(), {}, set(), {}, {}
+    rollouts: dict[str, _Rollout] = {}
+    saved = {r["id"]: r["metrics"] for r in db.execute("SELECT id, metrics FROM rollouts")}
+    for e in db.execute("SELECT actor, action, subject, detail FROM events ORDER BY seq"):
+        action, subject, detail = e["action"], e["subject"], json.loads(e["detail"])
+        if action == "evaluation.started":
+            begun[subject] = {**detail, "actor": e["actor"]}
+        elif action == "project.created":
+            projects[subject] = detail["name"]
+        elif action == "log.derived":
+            derived[subject] = detail["parent"]
+        elif action == "evaluation.finished":
+            recorded[subject] = detail
+        elif action == "evaluation.failed":
+            failed.add(subject)
+        elif action == "key.created":
+            created[subject] = (detail["name"], detail["role"])
+        elif action == "key.revoked":
+            revoked.add(subject)
+        elif action.startswith("rollout."):
+            if action == "rollout.started":
+                rollouts[subject] = _Rollout(detail, json.loads(saved.get(subject, "[]")))
+            else:
+                rollouts[subject].add(action, detail)
+
+    for row in db.execute("SELECT * FROM evaluations"):
+        where = f"Evaluation {row['id']}"
+        if row["id"] not in begun:
+            if row["seq"] > old:
+                return f"{where} was never recorded"
+            continue
+        start = begun.pop(row["id"])
+        now = {**dict(row), "policy_sha256": text_digest(row["policy_toml"])}
+        if changed := [k for k, v in start.items() if now.get(k) != v]:
+            return f"{where} has an altered {changed[0]}"
+        if row["id"] in failed and row["status"] != "failed":
+            return f"{where} failed, but no longer says so"
+        if problem := verdict_problem(row, recorded.get(row["id"])):
+            return f"{where} {problem}"
+        if row["report"] and row["primary_metric"] != primary_of(json.loads(row["report"])):
+            return f"{where} shows a different main result from its report"
+    if begun:
+        return f"Evaluation {min(begun)} was removed"
+
+    for row in db.execute("SELECT slug, name FROM projects WHERE slug != 'default'"):
+        if projects.pop(row["slug"], None) != row["name"]:
+            return f"Project {row['slug']} differs from its record"
+    if projects:
+        return f"Project {min(projects)} was removed"
+
+    if derived != {r["fingerprint"]: r["parent"] for r in db.execute("SELECT * FROM derived_logs")}:
+        return "The record of which logs were cut from others was altered"
+
+    for row in db.execute("SELECT id, name, role, revoked_at FROM keys"):
+        if created.pop(row["id"], None) != (row["name"], row["role"]):
+            return f"Key {row['id']} differs from its record"
+        if (row["revoked_at"] is not None) != (row["id"] in revoked):
+            return f"Key {row['id']} was revoked or restored without a record"
+    if created:
+        return f"Key {min(created)} was removed"
+
+    for row in db.execute(
+        "SELECT id, evaluation_id, state, stage, plan, metrics, totals, decision FROM rollouts"
+    ):
+        where, seen = f"Rollout {row['id']}", rollouts.pop(row["id"], None)
+        if seen is None:
+            return f"{where} was never recorded"
+        if seen.start["evaluation_id"] != row["evaluation_id"] or seen.start["plan"] != json.loads(
+            row["plan"]
+        ):
+            return f"{where} has a different plan from the one recorded"
+        if seen.limits != json.loads(row["metrics"]):
+            return f"{where} has different limits from those recorded"
+        if (row["state"], row["stage"]) != (seen.state, len(seen.stages) - 1):
+            return f"{where} is not in the state its events lead to"
+        if json.loads(row["totals"]) != seen.stages:
+            return f"{where} has totals that differ from its observations"
+        if problem := _decision_problem(db, row, seen.seals):
+            return f"{where} {problem}"
+    if rollouts:
+        return f"Rollout {min(rollouts)} was removed"
+    return None

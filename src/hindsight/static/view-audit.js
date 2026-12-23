@@ -1,0 +1,83 @@
+import { query } from "./api.js";
+import { busy, el, empty, loading, pageHead, status } from "./dom.js";
+import { count, dateTime } from "./format.js";
+import { reportHref, rolloutHref } from "./shared.js";
+
+const PAGE = 50;
+const WORDS = {
+  "evaluation.started": "Evaluation started", "evaluation.finished": "Evaluation finished",
+  "evaluation.failed": "Evaluation failed", "rollout.started": "Rollout started",
+  "rollout.router_checked": "Router confirmed: no traffic to the stopped model",
+  "rollout.observed": "Live results added", "rollout.advanced": "Rollout moved to the next step",
+  "rollout.rolled_back": "Rolled back", "rollout.completed": "Rollout completed", "rollout.aborted": "Rollout stopped",
+  "rollout.split_mismatch": "Wrong traffic split found",
+  "key.created": "Access key created", "key.revoked": "Access key revoked", "project.created": "Project created",
+  "log.derived": "Log derived from another", "database.migrated": "Database upgraded",
+};
+const VERDICTS = { approve: ": approved", block: ": blocked", insufficient_evidence: ": not enough evidence" };
+
+function subject(e) {
+  const [kind] = e.action.split("."), text = String(e.subject ?? "–");
+  if (kind === "evaluation") return el("a", { href: reportHref(text) }, `Evaluation ${text.slice(0, 8)}`);
+  if (kind === "rollout") return el("a", { href: rolloutHref(text) }, `Rollout ${text.slice(0, 8)}`);
+  return el("span", {}, text.length > 20 ? `${text.slice(0, 8)}…` : text);
+}
+
+export async function auditView(ctx) {
+  let events = await ctx.api(`/api/audit?limit=${PAGE}`);
+  let more = events.length === PAGE;
+  const chain = el("div", { role: "status" }), problem = el("div"), list = el("div", { class: "stack" });
+
+  async function verify() {
+    chain.replaceChildren(loading("Checking the history…"));
+    try {
+      const result = await ctx.api("/api/audit/verify");
+      chain.replaceChildren(result.ok ? status("good", `History is intact, ${count(result.checked)} ${result.checked === 1 ? "event" : "events"} checked`)
+        : el("div", {}, status("bad", "The history was altered"), el("p", {}, result.message)));
+    } catch (e) {
+      if (!e.stale) chain.replaceChildren(status("warn", "Could not check the history"), el("p", {}, e.message));
+    }
+  }
+
+  const row = (e) => el("li", { class: "event" },
+    el("div", {}, el("strong", {}, (WORDS[e.action] ?? e.action) + (VERDICTS[e.detail?.verdict] ?? "")),
+      el("p", { class: "sub" }, subject(e), ` by ${e.actor || "–"}`)),
+    el("time", { class: "sub", datetime: e.at, title: dateTime(e.at) },
+      new Date(e.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })),
+    el("details", {}, el("summary", {}, `Record ${e.seq}`),
+      el("pre", {}, typeof e.detail === "string" ? e.detail : JSON.stringify(e.detail, null, 2)),
+      el("pre", {}, `action ${e.action}\nsubject ${e.subject ?? "–"}\nhash ${e.hash}`)));
+
+  const draw = () => {
+    if (!events.length) {
+      list.replaceChildren(empty("No events yet", "Evaluations, rollouts, keys and projects are recorded here."));
+      return;
+    }
+    const days = new Map();
+    for (const e of events) {
+      const day = new Date(e.at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      if (!days.has(day)) days.set(day, []);
+      days.get(day).push(e);
+    }
+    const older = el("button", { type: "button", class: "button" }, "Load older");
+    older.addEventListener("click", () => busy(older, problem, async () => {
+      const had = events.length;
+      const page = await ctx.api(`/api/audit${query({ limit: PAGE, before: events.at(-1).seq })}`);
+      events = [...events, ...page];
+      more = page.length === PAGE;
+      draw();
+      list.querySelectorAll(".event summary")[had]?.focus();
+    }));
+    list.replaceChildren(...[...days].map(([day, rows]) => el("section", { class: "stack tight" },
+      el("h2", { class: "day" }, day), el("ul", { class: "list" }, rows.map(row)))), ...(more ? [el("div", {}, older)] : []));
+  };
+
+  draw();
+  ctx.main.replaceChildren(pageHead("Audit", "Who did what, and when. Newest first."),
+    el("div", { class: "card stack" }, el("div", { class: "row-between" }, chain,
+      el("button", { type: "button", class: "button small", onclick: verify }, "Check again")),
+    el("details", {}, el("summary", {}, "How this works"), el("p", { class: "muted" }, "Each event is sealed together with the one " +
+      "before it, so an edited or missing event shows. Someone who rewrites the whole database file could still hide it."))),
+    problem, list);
+  void verify();
+}

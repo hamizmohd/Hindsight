@@ -1,0 +1,86 @@
+name: Hindsight release gate
+description: >-
+  Judge a new decision model from logged decisions. The step succeeds only on "approve"; it fails
+  on "block" (exit 1), "insufficient_evidence" (exit 2) and errors (exit 3).
+
+inputs:
+  logs:
+    description: Decision log (.csv or .parquet)
+    required: true
+  candidate:
+    description: Candidate probabilities (.csv or .parquet), same rows as the log
+    required: true
+  policy:
+    description: Release policy (.toml)
+    required: true
+  database:
+    description: >-
+      Audit database. It enforces the candidate budget and fixed rules, so it must survive between
+      runs (restore and save it with actions/cache, or use a self-hosted runner). A fresh database
+      every run lets people retry until something passes.
+    required: false
+    default: hindsight.db
+  project:
+    description: Project the evaluation belongs to (it must already exist)
+    required: false
+    default: default
+  report:
+    description: Also write a report here (.html or .md)
+    required: false
+    default: ""
+  python-version:
+    description: Python used to run the gate
+    required: false
+    default: "3.12"
+
+outputs:
+  verdict:
+    description: approve, block, insufficient_evidence or error
+    value: ${{ steps.gate.outputs.verdict }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    # A private environment, so the caller's Python packages are neither used nor changed.
+    - name: Install Hindsight
+      shell: bash
+      run: |
+        python -I -m venv "$RUNNER_TEMP/hindsight-venv"
+        if [ -x "$RUNNER_TEMP/hindsight-venv/bin/python" ]; then
+          PY="$RUNNER_TEMP/hindsight-venv/bin/python"
+        else
+          PY="$RUNNER_TEMP/hindsight-venv/Scripts/python.exe"
+        fi
+        "$PY" -I -m pip install --quiet "$GITHUB_ACTION_PATH"
+        echo "HINDSIGHT_PYTHON=$PY" >> "$GITHUB_ENV"
+
+    # Inputs arrive as environment variables. Interpolating them into the script would let a
+    # crafted file name run commands.
+    - name: Evaluate
+      id: gate
+      shell: bash
+      env:
+        HS_LOGS: ${{ inputs.logs }}
+        HS_CANDIDATE: ${{ inputs.candidate }}
+        HS_POLICY: ${{ inputs.policy }}
+        HS_DATABASE: ${{ inputs.database }}
+        HS_PROJECT: ${{ inputs.project }}
+        HS_REPORT: ${{ inputs.report }}
+      run: |
+        args=(evaluate "--logs=$HS_LOGS" "--candidate=$HS_CANDIDATE" "--policy=$HS_POLICY")
+        args+=("--db=$HS_DATABASE" "--project=$HS_PROJECT")
+        if [ -n "$HS_REPORT" ]; then args+=("--report=$HS_REPORT"); fi
+        code=0
+        "$HINDSIGHT_PYTHON" -I -m hindsight "${args[@]}" || code=$?
+        case "$code" in
+          0) verdict=approve ;;
+          1) verdict=block ;;
+          2) verdict=insufficient_evidence ;;
+          *) verdict=error ;;
+        esac
+        echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+        exit "$code"

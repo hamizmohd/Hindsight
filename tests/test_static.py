@@ -1,0 +1,84 @@
+"""The interface files: cached safely, complete, and without anything the browser would refuse."""
+
+import re
+import socket
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+import hindsight
+from hindsight.api import create_app
+from hindsight.cli import _loopback_sockets
+from hindsight.errors import ContractError
+
+STATIC = Path(hindsight.__file__).parent / "static"
+INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
+MODULES = {p.name: p.read_text(encoding="utf-8") for p in STATIC.glob("*.js")}
+
+
+@pytest.fixture
+def client(tmp_path):
+    with TestClient(create_app(tmp_path / "h.db"), base_url="http://localhost") as found:
+        yield found
+
+
+@pytest.mark.parametrize("path", ["/", "/static/app.js", "/static/app.css"])
+def test_unchanged_files_are_not_sent_again(client, path):
+    first = client.get(path)
+    assert first.headers.get_list("cache-control") == ["no-cache"]
+    again = client.get(path, headers={"If-None-Match": f'"other", W/{first.headers["etag"]}'})
+    assert (again.status_code, again.content) == (304, b"")
+    assert "content-security-policy" in again.headers
+    assert client.get(path, headers={"If-None-Match": '"old"'}).content == first.content
+
+
+def test_results_are_never_cached(client):
+    for path in ("/api/evaluations", "/api/me", "/static/missing.js"):
+        assert client.get(path).headers.get_list("cache-control") == ["no-store"]
+
+
+def test_every_module_is_loaded_at_once():
+    preloaded = set(re.findall(r'modulepreload" href="/static/([^"]+)"', INDEX))
+    imported = {n for text in MODULES.values() for n in re.findall(r'from "\./([^"]+)"', text)}
+    assert preloaded == imported | {"app.js"}
+    assert preloaded | {"theme.js"} == set(MODULES)
+
+
+def test_nothing_the_security_rules_would_stop():
+    assert not re.search(r"\sstyle=|\son\w+=|<style|https?://(?!www\.w3\.org)", INDEX)
+    for name, text in MODULES.items():
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|\beval\(", text), name
+        assert not re.search(r"\bstyle:\s", text), name
+
+
+def test_imports_name_something_that_exists():
+    for name, text in MODULES.items():
+        for names, source in re.findall(r'import \{([^}]+)\} from "\./([^"]+)"', text):
+            for wanted in (n.split(" as ")[0].strip() for n in names.split(",") if n.strip()):
+                exported = rf"export (?:async )?(?:const|function|class) {re.escape(wanted)}\b"
+                assert re.search(exported, MODULES[source]), f"{name}: {wanted} from {source}"
+                assert len(re.findall(rf"\b{re.escape(wanted)}\b", text)) > 1, f"{name}: {wanted}"
+
+
+def test_server_answers_on_both_local_addresses():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    found = _loopback_sockets(port)
+    assert found
+    try:
+        assert {s.getsockname()[0] for s in found} <= {"127.0.0.1", "::1"}
+        assert _loopback_sockets(port) is None  # a second server gets a clear message instead
+    finally:
+        for s in found:
+            s.close()
+
+
+def test_a_program_holding_the_ipv6_address_is_reported():
+    try:
+        other = socket.create_server(("::1", 0), family=socket.AF_INET6)
+    except OSError:
+        pytest.skip("no IPv6 here")
+    with other, pytest.raises(ContractError, match="in use by another program"):
+        _loopback_sockets(other.getsockname()[1])

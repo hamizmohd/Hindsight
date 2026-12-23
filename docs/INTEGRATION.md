@@ -1,0 +1,221 @@
+# Integrating Hindsight
+
+About an afternoon of work for a backend developer: change how your service picks an action, write
+down what it did, and later what happened. Everything here is in `hindsight.sdk`.
+
+To see the whole journey run first (offline, under a minute):
+
+```
+python examples/offers.py --out my-run
+```
+
+The two things that matter most:
+
+1. **Your live system must sometimes explore.** If it always picks the "best" action for a given
+   situation, nothing shows what the other actions would have done, and no statistics can fix that.
+2. **The logged probability must be the one actually used.** Not the model's score, not a number
+   recomputed later.
+
+## 1. Choose the action
+
+```python
+from hindsight.sdk import Explorer
+
+explorer = Explorer(
+    ["no_offer", "free_shipping", "discount"],
+    epsilon=0.1,  # 10% of choices are random
+    floor=0.02,  # no action ever drops below 2%
+)
+
+choice = explorer.choose(model_scores(user), allowed=in_stock_offers)
+show(choice.action)
+```
+
+`choice.propensity` is the exact probability of that draw. Ties in the top score share the greedy
+probability equally. `strategy="softmax", temperature=...` explores more among close scores.
+
+- **Business rules go in `allowed`.** If code changes the action after `choose` (out of stock,
+  frequency cap, manual override), the log is false. If something can only be decided afterwards,
+  do not log that decision at all, and make sure the rule does not depend on the chosen action.
+  If you use `allowed`, add `restricted_actions = true` under `[evidence]` in the release policy.
+- Create one explorer per worker process, after forking. A shared `seed` makes workers repeat each
+  other; leave it unset in production.
+- Exploration costs a little. A larger floor means you can judge more different new models.
+
+## 2. Log the decision, then the outcome
+
+```python
+from hindsight.sdk import DecisionLogger
+
+logger = DecisionLogger("/var/lib/myapp/decisions")  # one per process; safe for threads
+
+decision_id = logger.log_decision(
+    choice.action,
+    choice.propensity,
+    {"recency": 0.4, "basket": 0.9, "device": "mobile"},  # known BEFORE choosing
+    unit=user.id,
+)
+...
+logger.log_outcome(decision_id, {"converted": 1})  # minutes or days later, any process
+```
+
+Log at the moment the action is really shown, with the same feature names every time. Numbers are
+features; text such as `device` can be used to check groups (`[segments]` in the policy). `unit` is
+whoever makes repeated decisions, normally the user; give it for all decisions or none.
+
+A logger writes its own files and never edits them. A killed process loses at most the line it was
+writing; export reports that line instead of failing. On servers without a lasting disk, ship the
+folder somewhere that lasts. Put no secrets or unneeded personal data in features: use an opaque id
+for `unit`. Delete old `.jsonl` files according to your own retention rules.
+
+## 3. Export
+
+```python
+report = logger.export(
+    "log.parquet",  # or .csv
+    metrics=["converted", "complained"],
+    window=7 * 86400,  # seconds an outcome has to arrive
+    missing={"converted": 0, "complained": 0},
+    duplicates="error",
+)
+print(report)
+```
+
+You must say what you mean; there is no safe guess.
+
+| Situation | Rule |
+|---|---|
+| Decision younger than `window` | Left out, even if it has an outcome already |
+| Outcome arrives after `window` | Ignored and counted in `report.late` |
+| No outcome, and silence means "did not happen" (clicks, purchases) | `missing={"converted": 0}` |
+| No outcome, and silence means "we do not know" | `missing="drop"`, and find out why |
+| No outcome should ever be missing | `missing="error"` |
+| Same value reported twice (retries) | Counted once, except with `duplicates="sum"` |
+| Different values | `"error"`, `"first"`, `"last"`, `"max"` or `"sum"` (several purchases) |
+
+`missing="drop"` biases the result if some actions lead to silence more often than others. Outcomes
+must be recorded the same way whatever action was taken. `window=None` removes the time limit; use
+it only when every outcome is already final.
+
+Check `report.orphaned` (outcomes for ids never logged, usually a bug) and
+`report.incomplete_lines`. CSV cannot hold text such as `NA` or an empty string; export says so, and
+Parquet works. Export reads everything into memory: for tens of millions of rows, export a month at
+a time from separate folders.
+
+## 4. Ask the new model about the same decisions
+
+```python
+from hindsight.sdk import write_candidate
+
+write_candidate(
+    "log.parquet",
+    "candidate.parquet",
+    explorer.actions,
+    lambda f: explorer.probabilities(new_model_scores(f)),
+    features=["recency", "basket"],
+)
+```
+
+The function must return **how the new model would really behave**: a probability for each action.
+For a model that always picks its favourite, return `{favourite: 1.0}`; if it will be deployed with
+exploration, include the exploration, as above. Apply the same eligibility rules as production
+(log whatever they need as a feature), and give the new model only what was known at decision time.
+
+## 5. Get the verdict
+
+Write a policy (see the README, or run `hindsight demo better` for a commented one), with
+`cluster = "user_id"` under `[columns]` if you logged `unit`. Then:
+
+```
+hindsight evaluate --logs log.parquet --candidate candidate.parquet --policy policy.toml \
+  --report report.html
+```
+
+Exit codes: 0 approve, 1 block, 2 not enough evidence, 3 error. Decide your limits **before**
+looking. A log allows three candidates by default, so do not spend them on experiments.
+
+### In GitHub Actions
+
+```yaml
+- uses: actions/cache@v4            # keeps the candidate budget and fixed rules between runs
+  with:
+    path: hindsight.db
+    key: hindsight-${{ github.run_id }}
+    restore-keys: hindsight-
+- uses: hamizmohd/Hindsight@main     # or a path to a checkout of this repository
+  with:
+    logs: log.parquet
+    candidate: candidate.parquet
+    policy: policy.toml
+    report: report.html
+```
+
+The step passes only on approve, and sets the `verdict` output. A cache can be evicted and two
+runs at once can each start from the same copy; for a gate people cannot reset, run a Hindsight
+server or use a self-hosted runner with a permanent database.
+
+## 6. Roll out gradually
+
+An approval means "safe enough to start small". Start a rollout from the approved evaluation (web
+interface or `hindsight rollout start <id>`). If any limit is not 0, add `--decisions-per-unit`: how
+many decisions one user will meet inside the reporter's `window`. Limits are per decision and live
+results are per user, so this number converts them. Measure it. Too high makes a tolerated loss larger;
+too low makes a required gain smaller. It must be from 1 to four times what the log shows.
+Then route users with `assign`:
+
+```python
+from hindsight.sdk import assign
+
+arm = assign(user.id, salt=rollout_id, share=traffic_share)  # "candidate" or "control"
+```
+
+A user keeps their arm, and raising the share only moves users from control to candidate. Read
+`traffic_share` from `GET /api/rollouts/{id}` regularly: it drops to 0 on rollback, and your router
+is what actually moves traffic. If you cannot reach the server for long, send everyone to control.
+
+Report what happened with **one** reporter per rollout, for example in a single job that reads your
+event stream:
+
+```python
+from hindsight.sdk import RolloutReporter
+
+reporter = RolloutReporter(
+    "https://hindsight.example.com",
+    rollout_id,
+    ["converted", "complained"],
+    window=86400,  # each user's totals are sent once, after this long
+    key=os.environ["HINDSIGHT_KEY"],  # hindsight keys create --name rollout --role submitter
+)
+reporter.flush()  # once at start
+
+reporter.expose(user.id, arm)  # EVERY routed user, also those who then do nothing
+reporter.add(user.id, {"converted": 1})  # zero or more times
+reporter.flush()  # every few minutes; safe to repeat after errors
+```
+
+- `flush` raises `ReportError` when the server is unreachable. Nothing is lost: call it again and
+  the same numbers go with the same key, so they cannot count twice.
+- When the stage changes, users still inside their window are discarded, because they were split at
+  the old share. Advance when most of the stage's data has been sent.
+- The reporter keeps its state in memory. After a restart, users not yet sent are lost, and users
+  already sent would be counted again if you replayed their events. Do not replay.
+
+## Common mistakes
+
+| Mistake | What goes wrong |
+|---|---|
+| Logging the model score as the propensity | Meaningless estimates; usually refused |
+| No exploration (propensity always 1) | Refused: the other actions were never tried |
+| Overriding the action after drawing it | Silently biased results |
+| Recomputing propensities later from a newer model | Silently biased results |
+| Features that include the future ("did buy") | The new model looks brilliant and is not |
+| Logging outcomes only for successes and using `missing="drop"` | Success rate of 100% |
+| Filtering out bots or errors after the fact, based on what they did | Biased; filter before deciding |
+| Leaving out users who did nothing during a rollout | Averages inflated in one or both arms |
+| Changing the salt during a rollout | Users switch arms |
+| A proxy in front of a server that has no `HINDSIGHT_TOKEN` | Visitors can look like local admins |
+| A fresh audit database in every CI run | The retry limit does nothing |
+
+Hindsight checks for some wrong propensities (actions taken more or less often than logged), but it
+cannot catch every one. Test your own logging: after a day, the share of decisions with each action
+should be close to the average logged probability of that action.

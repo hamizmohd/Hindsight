@@ -1,0 +1,60 @@
+// What a person should do after a verdict. Pure text, chosen from what the report recorded.
+
+import { count, reader } from "./format.js";
+import { hurtGroups } from "./report-parts.js";
+
+/** Reports name each check by its good state. This is what it means when the check fails. */
+const FAILED = {
+  "Enough decisions": ["Too few logged decisions", "Keep logging, then evaluate again."],
+  "Enough independent units": ["Too few separate users", "Keep logging until more different users are covered."],
+  "Enough overlap": ["Too few past decisions resemble the new model",
+    "Let the live system explore more before logging again, or test a model closer to today's."],
+  "No dominant decision": ["One decision counts for too much",
+    "Let the live system explore more before logging again, or test a model closer to today's."],
+  "Candidate actions were tried": ["The new model picks actions the live system never tried",
+    "Let the live system try those actions sometimes, then log again."],
+  "Every metric was observed": ["An outcome almost never happened",
+    "Log for longer. A safety metric that never fires proves nothing."],
+  "Weights balance": ["The recorded probabilities look wrong",
+    "Check that you log the probability actually used, and that nothing changes the action afterwards."],
+  "Propensities match reality": ["The recorded probabilities look wrong",
+    "Check that you log the probability actually used, and that nothing changes the action afterwards."],
+  "Estimators agree": ["Two ways of calculating the answer disagree",
+    "Treat this log as unreliable. Check the logging, then collect a new one."],
+  "Rules unchanged": ["The rules changed after the first result on this log",
+    "This log keeps its first rules. Use them, or collect a new log."],
+  "Candidate budget": ["Too many models were tried on this log",
+    "Trying again and again passes a bad model by luck. Collect a new log."],
+};
+export const checkTitle = (c) => (c.passed ? c.name : FAILED[c.name]?.[0] ?? c.name);
+
+export function nextSteps(item) {
+  const r = item.report;
+  const failed = r.checks.filter((c) => !c.passed);
+  if (failed.length) return [...new Set(failed.map((c) => FAILED[c.name]?.[1] ?? c.detail))];
+  if (r.verdict === "approve") return [];
+  const read = (m) => reader({ ...m, scale: item.scales?.[m.name] });
+  if (r.verdict === "block") {
+    const missed = r.metrics.filter((m) => m.outcome === "fail");
+    const hurt = hurtGroups(r);
+    const steps = missed.map((m) => `Do not ship this version. ${m.name} ${read(m).need()}, and it does not.`);
+    if (hurt.length) {
+      const names = [...new Set(hurt.map(({ g }) => `${g.column}: ${g.value}`))];
+      steps.push(`Do not ship this version as it is. Retrain it for ${names.slice(0, 3).join(", ")}` +
+        `${names.length > 3 ? " and others" : ""}, or keep today's model for them.`);
+    }
+    return [...steps, "Then evaluate the changed model. Changing the limits will not help: this log keeps its first rules."];
+  }
+  if (r.drift?.over_time?.metrics?.some((m) => m.outcome === "gone")) {
+    return ["Collect a recent log and evaluate again."];
+  }
+  if (r.drift?.recent?.level === "not_judged" && r.metrics.every((m) => m.outcome === "pass")) {
+    return ["The file of recent traffic is too small to judge. Add more recent decisions and evaluate again."];
+  }
+  if (r.drift?.recent?.level === "major") {
+    return ["Today's traffic no longer looks like this log. Collect a recent log and evaluate again."];
+  }
+  return [r.decisions_needed
+    ? `Keep logging. About ${count(r.decisions_needed)} decisions would probably settle it; this log has ${count(r.diagnostics.decisions)}.`
+    : "More data alone is unlikely to lead to approval. Treat this as no proven gain."];
+}

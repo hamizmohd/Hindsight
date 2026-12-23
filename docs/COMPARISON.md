@@ -1,0 +1,62 @@
+# Hindsight and the alternatives
+
+Checked on 23 December 2026 against each product's own pages. "Not stated" means that the page we
+read does not mention it, not that it is impossible. Please correct this page if something changed.
+
+## In short
+
+- **Choose Hindsight** if you want a yes or no *before* customers see a new decision model, from
+  decisions you already logged, on your own machine and for free.
+- **Choose GrowthBook, LaunchDarkly or Statsig** if you mainly need to switch features on and off for
+  live traffic, in many programming languages, with support.
+- **Choose Argo Rollouts** if you release containers on Kubernetes and already have metrics there.
+- **Choose Open Bandit Pipeline** if you research new estimators.
+
+## Side by side
+
+| | Hindsight | [skdr-eval][s] | [Open Bandit Pipeline][o] | [GrowthBook][g] | [LaunchDarkly][l] | [Argo Rollouts][a] |
+|---|---|---|---|---|---|---|
+| Judges a model from past logs, without showing it to anyone | Yes | Yes | Yes, as a research library | No | No | No |
+| Gives a verdict a pipeline can act on | Yes | Yes | Not stated | During rollout | During rollout | During rollout |
+| Blocks a model that hurts one group | Yes | Not stated | Not stated | Not checked | Not checked | Not stated |
+| Stops people from retrying until something passes | Yes | Not stated | Not stated | Does not apply | Does not apply | Does not apply |
+| Watches the live rollout and says stop | Yes | No | No | Yes | Yes | Yes |
+| **Moves the live traffic itself** | **No**, your router must follow | No | No | Yes | Yes | Yes |
+| Web dashboard | Yes | Not stated, HTML reports | Not stated | Yes | Yes | Yes |
+| Ready-made kits for many languages | No, Python and a web API | Python | Python | Yes | Yes | Does not apply |
+| Company sign-in, support contracts | No | No | No | Yes | Yes | Not stated |
+| Price of the part compared here | Free | Free, MIT | Free, Apache 2.0 | Safe rollouts from $40 per person and month | "Select plans" | Free |
+
+Azure Personalizer, which could also evaluate from past data, was
+[retired on 25 August 2026](https://learn.microsoft.com/en-us/azure/ai-services/personalizer/).
+
+## Where Hindsight is stronger
+
+1. **Both halves in one place.** Of the products we reviewed, only Hindsight both judged a model from
+   logs and watched its rollout under the same limits. An approval starts exactly one rollout.
+2. **It refuses.** Eleven checks look for logs that cannot answer the question, such as wrong
+   probabilities, too little overlap or a gain that has already faded.
+3. **Groups count.** A good average does not hide a group that loses.
+4. **Its error rate is published and repeatable.** Scripts in [benchmarks/](../benchmarks) measure how
+   often it approves a model that is exactly on the limit: 4.8%, with 5% allowed.
+5. **Nothing leaves your computer** unless you switch on alerts. No account, no key, no upload.
+
+## Where the others are stronger
+
+- They **move traffic**. Hindsight only says what the share should be. If your router ignores a stop,
+  the bad model stays live.
+- They have run in **many companies for years**. Hindsight has not been used by a company yet.
+- They scale out. Hindsight is **one server with one database file**.
+- Open Bandit Pipeline has **more estimators** to choose from.
+- skdr-eval also gives a verdict from logs and fits scikit-learn workflows closely.
+
+## They also work together
+
+Judge the model with Hindsight first. Then release it with the feature-flag tool you already have, and
+let that tool read the share from `GET /api/rollouts/{id}`.
+
+[s]: https://github.com/dgenio/skdr-eval
+[o]: https://github.com/st-tech/zr-obp
+[g]: https://www.growthbook.io/pricing
+[l]: https://launchdarkly.com/docs/home/releases/guarded-rollouts
+[a]: https://argo-rollouts.readthedocs.io/en/stable/

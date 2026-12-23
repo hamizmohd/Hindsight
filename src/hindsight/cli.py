@@ -1,0 +1,360 @@
+"""Command line. Exit codes let a deployment pipeline act on the verdict directly."""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import __version__, service
+from .auth import LOOPBACK, ROLES, create_key
+from .demo import SCENARIOS, write_demo
+from .errors import ContractError
+from .export import report_html, report_markdown
+from .service import execute, prepare
+from .store import DatabaseInUse, Store
+
+EXIT = {"approve": 0, "block": 1, "insufficient_evidence": 2}
+EXIT_ERROR = 3
+NO_IPV6 = {errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL, 10047, 10049}  # the numbers are Windows'
+REPORTS = {".html": report_html, ".md": report_markdown}
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> Any:
+        # argparse exits with 2, which would read as "insufficient evidence"
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_ERROR, f"{self.prog}: error: {message}\n")
+
+
+def _print(report: dict[str, Any]) -> None:
+    print(f"\n{report['verdict'].replace('_', ' ').upper()}  {report['name']}")
+    print(f"{report['summary']}\n")
+    print(f"Improvement per decision (positive is better), {report['confidence']:.1%} interval")
+    for m in report["metrics"]:
+        e = m["dr"]
+        print(
+            f"  {m['name']:<20} {e['estimate']:+.5f}  [{e['low']:+.5f}, {e['high']:+.5f}]"
+            f"  needs > {m['min_improvement']:+g}  {m['outcome']}"
+        )
+    print("\nEvidence checks")
+    for c in report["checks"]:
+        print(f"  {'ok  ' if c['passed'] else 'FAIL'} {c['name']}: {c['detail']}")
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = _Parser(prog="hindsight", description="Judge a decision model from logged decisions.")
+    p.add_argument("--version", action="version", version=__version__)
+    default_db = Path(os.environ.get("HINDSIGHT_DB", "hindsight.db"))
+    sub = p.add_subparsers(dest="command", required=True)
+
+    e = sub.add_parser("evaluate", help="exit 0 approve, 1 block, 2 insufficient evidence, 3 error")
+    e.add_argument("--logs", type=Path, required=True)
+    e.add_argument("--candidate", type=Path, required=True)
+    e.add_argument("--policy", type=Path, required=True)
+    e.add_argument(
+        "--recent", type=Path, help="recent contexts, to check the log still resembles traffic"
+    )
+    e.add_argument("--json", action="store_true", help="print the full report as JSON")
+    e.add_argument("--db", type=Path, default=default_db)
+    e.add_argument("--project", default="default")
+    e.add_argument("--report", type=Path, help="also write a .html or .md report")
+
+    c = sub.add_parser(
+        "compare", help="exit 0 if a candidate is recommended, 1 if all are blocked, else 2"
+    )
+    c.add_argument("--logs", type=Path, required=True)
+    c.add_argument("--policy", type=Path, required=True)
+    c.add_argument(
+        "--candidate",
+        action="append",
+        required=True,
+        metavar="NAME=FILE",
+        help="repeat for each candidate",
+    )
+    c.add_argument("--project", default="default")
+    c.add_argument("--json", action="store_true")
+    c.add_argument("--db", type=Path, default=default_db)
+
+    i = sub.add_parser("improve", help="learn a better policy, then judge it on held-out decisions")
+    i.add_argument("--logs", type=Path, required=True)
+    i.add_argument(
+        "--live", type=Path, required=True, help="the live system's probability of every action"
+    )
+    i.add_argument("--policy", type=Path, required=True)
+    i.add_argument("--out", type=Path, required=True, help="folder for the suggested policy")
+    i.add_argument("--project", default="default")
+    i.add_argument("--json", action="store_true")
+    i.add_argument("--db", type=Path, default=default_db)
+
+    d = sub.add_parser("demo", help="write simulated input files")
+    d.add_argument("scenario", choices=sorted(SCENARIOS))
+    d.add_argument("--out", type=Path, default=Path("demo"))
+    d.add_argument("--format", choices=["csv", "parquet"], default="csv")
+
+    s = sub.add_parser("serve", help="run the web interface and API")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8321)
+    s.add_argument("--db", type=Path, default=default_db)
+
+    def group(name: str, text: str) -> Any:
+        return sub.add_parser(name, help=text).add_subparsers(dest="action", required=True)
+
+    def leaf(parent: Any, name: str, text: str | None = None) -> argparse.ArgumentParser:
+        q: argparse.ArgumentParser = parent.add_parser(name, help=text)
+        q.add_argument("--db", type=Path, default=default_db)
+        return q
+
+    keys = group("keys", "manage API keys")
+    k = leaf(keys, "create", "print a new key once")
+    k.add_argument("--name", required=True)
+    k.add_argument("--role", choices=ROLES, required=True)
+    leaf(keys, "list")
+    leaf(keys, "revoke").add_argument("id")
+
+    leaf(group("audit", "check the audit trail"), "verify", "exit 0 intact, 1 broken")
+
+    rollouts = group("rollout", "operate a gradual rollout")
+    r = leaf(rollouts, "start")
+    r.add_argument("evaluation_id")
+    r.add_argument("--stages", help="traffic shares, e.g. 0.01,0.05,0.25")
+    r.add_argument("--min-units", type=int)
+    r.add_argument("--decisions-per-unit", type=float, help="needed when a limit is not 0")
+    r.add_argument("--alpha", type=float)
+    r = leaf(rollouts, "observe", "add one increment")
+    r.add_argument("id")
+    r.add_argument("--file", required=True, help="JSON with key, candidate, control; - for stdin")
+    r = leaf(rollouts, "status", "exit 0 running or completed, 1 rolled back or aborted")
+    r.add_argument("id")
+    r.add_argument("--json", action="store_true")
+    leaf(rollouts, "advance").add_argument("id")
+    r = leaf(rollouts, "abort")
+    r.add_argument("id")
+    r.add_argument("--reason", required=True)
+    return p
+
+
+def _print_rollout(r: dict[str, Any]) -> None:
+    print(f"{r['state'].replace('_', ' ').upper()}  {r['name']}  ({r['id']})")
+    print(f"Candidate traffic {r['traffic_share'] * 100:g}%, stage {r['stage'] + 1}")
+    if r["decision"]:
+        print(f"{r['decision']['action']}: {r['decision']['reason']}")
+
+
+def _rollout(args: argparse.Namespace, store: Store) -> int:
+    if args.action == "start":
+        plan: dict[str, Any] = {}
+        if args.stages:
+            try:
+                plan["stages"] = [float(v) for v in args.stages.split(",")]
+            except ValueError as exc:
+                raise ContractError("--stages takes numbers separated by commas") from exc
+        if args.min_units is not None:
+            plan["min_units_per_stage"] = args.min_units
+        if args.decisions_per_unit is not None:
+            plan["decisions_per_unit"] = args.decisions_per_unit
+        if args.alpha is not None:
+            plan["alpha"] = args.alpha
+        result = service.start_rollout(store, args.evaluation_id, plan, "cli")
+    elif args.action == "observe":
+        text = (
+            sys.stdin.read()
+            if args.file == "-"
+            else Path(args.file).read_text(encoding="utf-8-sig")
+        )
+        try:
+            body = json.loads(text)
+            key, candidate, control = body["key"], body["candidate"], body["control"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ContractError("The file needs JSON with key, candidate and control") from exc
+        result = service.observe(store, args.id, key, candidate, control, "cli", body.get("stage"))
+    elif args.action == "advance":
+        result = service.advance(store, args.id, "cli")
+    elif args.action == "abort":
+        result = service.abort(store, args.id, args.reason, "cli")
+    else:
+        result = service.rollout_view(store, args.id)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            _print_rollout(result)
+        return 1 if result["state"] in ("rolled_back", "aborted") else 0
+    _print_rollout(result)
+    return 0
+
+
+def _compare(args: argparse.Namespace) -> int:
+    candidates: dict[str, Path] = {}
+    for item in args.candidate:
+        name, _, path = item.partition("=")
+        if not name or not path or name in candidates:
+            raise ContractError(f"--candidate {item!r}: use NAME=FILE, with a different name each")
+        candidates[name] = Path(path)
+    policy = args.policy.read_text(encoding="utf-8-sig")
+    result = service.compare_candidates(
+        Store(args.db), args.logs, candidates, policy, project=args.project
+    ).to_dict()
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        for c in result["candidates"]:
+            print(f"{c['verdict'].replace('_', ' ').upper():<22} {c['name']}: {c['summary']}")
+        print("\nDifferences (first minus second, positive favours the first)")
+        for p in result["pairs"]:
+            d = p["difference"]
+            print(
+                f"  {p['first']} vs {p['second']}: {d['estimate']:+.5f} "
+                f"[{d['low']:+.5f}, {d['high']:+.5f}]  "
+                + (f"{p['better']} is better" if p["better"] else "too close to call")
+            )
+        print(f"\n{result['summary']}")
+    if result["recommended"]:
+        return 0
+    return 1 if all(c["verdict"] == "block" for c in result["candidates"]) else 2
+
+
+def _improve(args: argparse.Namespace) -> int:
+    policy = args.policy.read_text(encoding="utf-8-sig")
+    result = service.suggest(
+        Store(args.db), args.logs, args.live, policy, args.out, project=args.project
+    )
+    report = result["report"]
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(result["summary"])
+        if report:
+            _print(report)
+            print(f"\nSuggested policy: {args.out}")
+    return EXIT[report["verdict"]] if report else EXIT["insufficient_evidence"]
+
+
+def _admin(args: argparse.Namespace) -> int:
+    # A mistyped path must not create an empty database that then "verifies".
+    creates = args.command == "keys" and args.action == "create"
+    if not creates and not args.db.is_file():
+        raise ContractError(f"No database at {args.db}. Point --db or HINDSIGHT_DB at it.")
+    store = Store(args.db)
+    if args.command == "rollout":
+        return _rollout(args, store)
+    if args.command == "audit":
+        result = store.verify_events()
+        print(result["message"])
+        return 0 if result["ok"] else 1
+    if args.action == "create":
+        made = create_key(store, args.name, args.role, "cli")
+        print(f"Key {made['id']} ({made['role']}) for {made['name']}. It is shown only once:")
+        print(made["secret"])
+    elif args.action == "list":
+        for k in store.list_keys():
+            state = f"revoked {k['revoked_at']}" if k["revoked_at"] else "active"
+            print(f"{k['id']}  {k['role']:<9}  {state:<34}  {k['name']}")
+    else:
+        store.revoke_key(args.id, "cli", bootstrap=bool(os.environ.get("HINDSIGHT_TOKEN")))
+        print(f"Revoked {args.id}")
+    return 0
+
+
+def _serve(host: str, port: int, db: Path) -> int:
+    import uvicorn
+
+    from .api import create_app
+
+    token = os.environ.get("HINDSIGHT_TOKEN") or None
+    if host not in LOOPBACK and not token:
+        print("Set HINDSIGHT_TOKEN before listening on a network address.", file=sys.stderr)
+        return EXIT_ERROR
+    hosts = [h for h in os.environ.get("HINDSIGHT_ALLOWED_HOSTS", "").split(",") if h]
+    try:  # check before uvicorn starts, for a clear message
+        Store(db).claim_server().close()
+    except DatabaseInUse as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    app = create_app(
+        db,
+        token=token,
+        allowed_hosts=hosts,
+        webhook=os.environ.get("HINDSIGHT_WEBHOOK_URL") or None,
+        webhook_secret=os.environ.get("HINDSIGHT_WEBHOOK_SECRET") or None,
+    )
+    config = uvicorn.Config(app, host=host, port=port)
+    uvicorn.Server(config).run(sockets=_loopback_sockets(port) if host in LOOPBACK else None)
+    return 0
+
+
+def _loopback_sockets(port: int) -> list[socket.socket] | None:
+    """Listen on both local addresses. Browsers try ::1 first for "localhost", and on Windows
+    each new connection waits 0.2 seconds before it falls back to 127.0.0.1."""
+    found = []
+    for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            found.append(socket.create_server((address, port), family=family))
+        except OSError as exc:
+            if family == socket.AF_INET:
+                return None  # uvicorn then reports the problem in its usual words
+            if exc.errno not in NO_IPV6:
+                # Another program holds ::1, and browsers would send "localhost" and its keys there.
+                found[0].close()
+                raise ContractError(
+                    f"Port {port} is in use by another program on [::1]. Choose another with --port"
+                ) from exc
+    return found
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "serve":
+            return _serve(args.host, args.port, args.db)
+        if args.command == "demo":
+            paths = write_demo(args.scenario, args.out, fmt=args.format)
+            print("Wrote " + ", ".join(map(str, paths)))
+            return 0
+        if args.command == "compare":
+            return _compare(args)
+        if args.command == "improve":
+            return _improve(args)
+        if args.command != "evaluate":
+            return _admin(args)
+        if args.report and args.report.suffix.lower() not in REPORTS:
+            raise ContractError("--report must end in .html or .md")
+        if args.report:  # if this run fails, an earlier verdict must not stay in its place
+            args.report.unlink(missing_ok=True)
+        policy = args.policy.read_text(encoding="utf-8-sig")
+        store = Store(args.db)
+        job = prepare(
+            store,
+            args.logs,
+            args.candidate,
+            policy,
+            "cli",
+            project=args.project,
+            recent=args.recent,
+        )
+        report = execute(store, job)
+        if args.report:
+            item = store.get(job.run)
+            assert item is not None  # noqa: S101 - it was just written
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            render = REPORTS[args.report.suffix.lower()]
+            args.report.write_text(render(item), encoding="utf-8")
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            _print(report)
+        return EXIT[report["verdict"]]
+    except (ContractError, OSError, UnicodeDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as exc:  # a crash must never look like "block" (exit code 1)
+        print(f"internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main())
