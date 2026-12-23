@@ -87,7 +87,11 @@ class Shaper:
         if r.probabilities:  # an action the model did not list has no chance of being chosen
             for i, name in enumerate(table.column_names):
                 if name.startswith(PROB_PREFIX):
-                    table = table.set_column(i, name, pc.fill_null(table[name], 0))
+                    column = table[name]
+                    if pa.types.is_null(column.type):
+                        column = column.cast(pa.int64())
+                    zero = "0" if pa.types.is_string(column.type) else 0
+                    table = table.set_column(i, name, pc.fill_null(column, zero))
         if r.only:
             keep = [
                 n
