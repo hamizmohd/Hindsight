@@ -32,5 +32,6 @@ jobs:
       - run: |
           fail() { echo "::error::$(tail -c 1500 log.txt | tr '\n' ' ')"; exit 1; }
           docker run -d --name gate -e HINDSIGHT_TOKEN=ci -p 8321:8321 hindsight > log.txt 2>&1 || fail
-          for i in $(seq 20); do curl -fs localhost:8321/healthz && exit 0; sleep 1; done
-          docker logs gate > log.txt 2>&1; fail
+          for i in $(seq 20); do curl -fs localhost:8321/healthz && break; sleep 1; done
+          curl -fs localhost:8321/healthz || { docker logs gate > log.txt 2>&1; fail; }
+          docker exec gate hindsight signing new /tmp/key > log.txt 2>&1 || fail

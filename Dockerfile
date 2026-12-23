@@ -2,6 +2,9 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
+# ssh-keygen signs verdicts.
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-client \
+    && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir . && useradd --create-home app && mkdir /data && chown app /data
 USER app
 ENV HINDSIGHT_DB=/data/hindsight.db
