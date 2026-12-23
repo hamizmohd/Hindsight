@@ -345,6 +345,8 @@ def _serve(host: str, port: int, db: Path) -> int:
         webhook=os.environ.get("HINDSIGHT_WEBHOOK_URL") or None,
         webhook_secret=os.environ.get("HINDSIGHT_WEBHOOK_SECRET") or None,
     )
+    if host in LOOPBACK:
+        print(f"Open http://localhost:{port} in your browser.", file=sys.stderr, flush=True)
     config = uvicorn.Config(app, host=host, port=port)
     uvicorn.Server(config).run(sockets=_loopback_sockets(port) if host in LOOPBACK else None)
     return 0

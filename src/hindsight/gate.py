@@ -7,13 +7,12 @@ from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import Any
 
-from scipy import stats
-
 from . import __version__
 from .config import Metric, ReleasePolicy
 from .data import Source
 from .drift import ContextDrift
 from .engine import HIST_EDGES, Estimates, Interval, estimate
+from .quantiles import norm_ppf
 
 Z_LIMIT = 4.0
 
@@ -175,7 +174,7 @@ def _outcome(metric: Metric, effect: Interval) -> str:
 
 def _decisions_needed(policy: ReleasePolicy, est: Estimates, outcomes: list[str]) -> int | None:
     """Log size giving 80% power if the current estimates are the truth."""
-    z = stats.norm.ppf(1 - policy.statistics.effective_alpha) + stats.norm.ppf(0.8)
+    z = norm_ppf(1 - policy.statistics.effective_alpha) + norm_ppf(0.8)
     worst = 0.0
     for metric, m, outcome in zip(policy.metrics, est.metrics, outcomes, strict=True):
         if outcome != "uncertain":

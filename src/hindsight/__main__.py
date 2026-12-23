@@ -4,6 +4,8 @@ import sys
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["serve"] and not {"-h", "--help"} & set(sys.argv):
+        print("Starting Hindsight...", file=sys.stderr, flush=True)  # loading takes seconds
     try:
         from .cli import main as run
     except Exception as exc:

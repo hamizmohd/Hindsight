@@ -81,9 +81,9 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.special import betaln
 
 from .errors import ContractError
+from .quantiles import betaln
 
 Float = NDArray[np.float64]
 

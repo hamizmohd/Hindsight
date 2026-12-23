@@ -4,7 +4,7 @@ import { hasToken, request, signOut } from "./api.js";
 import { releaseCharts } from "./charts.js";
 import { openCommand } from "./command.js";
 import { el, errorBox, pageHead, skeleton, toast } from "./dom.js";
-import { counted } from "./format.js";
+import { counted, dateTime, listed } from "./format.js";
 import { auditView } from "./view-audit.js";
 import { compareView } from "./view-compare.js";
 import { evaluationsView } from "./view-evaluations.js";
@@ -220,6 +220,10 @@ document.querySelector("#signout").addEventListener("click", () => {
 });
 document.querySelector("#login").addEventListener("cancel", (e) => e.preventDefault());
 addEventListener("hashchange", route);
-route().then(() => checkSeal());
+route().then(() => {
+  checkSeal();
+  // The first use of these loads language data. Done now, while nobody is waiting.
+  (window.requestIdleCallback ?? setTimeout)(() => { dateTime(new Date().toISOString()); listed(["a", "b"]); });
+});
 addEventListener("hindsight-changed", () => { clearTimeout(sealing); sealing = setTimeout(checkSeal, 1500, true); });
 setInterval(() => { if (!document.hidden && me) checkSeal(); }, 300e3);

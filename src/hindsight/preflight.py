@@ -22,13 +22,13 @@ from typing import Any
 
 import numpy as np
 import pyarrow as pa
-from scipy import stats
 
 from .config import ReleasePolicy
 from .data import MAX_ACTIONS, Float, _columns_of, _missing, _read, _slices
 from .engine import _calibration, _leave_one_out
 from .errors import ContractError
 from .majority import Majority
+from .quantiles import norm_ppf, t_ppf
 from .weighted import UniqueIds, first_true, numeric, require_text, unit_hashes
 
 ROWS = 65_536
@@ -177,7 +177,7 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
     metrics = []
     if k > 1 and int(used.sum()) > 1:
         buckets = int(used.sum())
-        z = float(stats.t.ppf(1 - cfg.effective_alpha, buckets - 1) + stats.norm.ppf(POWER))
+        z = float(t_ppf(1 - cfg.effective_alpha, buckets - 1) + norm_ppf(POWER))
         for j, metric in enumerate(policy.metrics):
             mean = powers[0, 1, j] / n
             inside = (scaled[used, j] - mean * unit_sum[used]) / k

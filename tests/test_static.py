@@ -2,6 +2,8 @@
 
 import re
 import socket
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -31,6 +33,25 @@ def test_unchanged_files_are_not_sent_again(client, path):
     assert (again.status_code, again.content) == (304, b"")
     assert "content-security-policy" in again.headers
     assert client.get(path, headers={"If-None-Match": '"old"'}).content == first.content
+
+
+def test_versioned_files_are_kept_and_old_versions_are_not(client):
+    page = client.get("/").text
+    script = re.search(r'src="(/static/v[^/]+/app\.js)"', page)
+    assert script and not re.search(r'"/static/(?!v)', page)
+    kept = client.get(script[1])
+    assert kept.headers.get_list("cache-control") == ["public, max-age=31536000, immutable"]
+    old = client.get("/static/v0/app.js")
+    assert old.headers.get_list("cache-control") == ["no-cache"]
+    assert old.content == kept.content == client.get("/static/app.js").content
+
+
+def test_starting_does_not_wait_for_the_statistics_library():
+    code = (
+        "import sys, hindsight.api; print([m for m in sys.modules if m.split('.')[0] == 'scipy'])"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"
 
 
 def test_results_are_never_cached(client):

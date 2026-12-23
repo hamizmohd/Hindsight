@@ -1,9 +1,9 @@
 import { id } from "./api.js";
-import { bandChart, miniInterval, miniScales } from "./charts.js";
+import { bandChart, miniScales } from "./charts.js";
 import { action, bigState, busy, confirmDialog, crumbs, el, errorBox, facts, outcome, outcomeWord, roleText, section,
   stateTone, stateWord, status, swap, toast, when } from "./dom.js";
-import { ago, count, dateTime, isNum, percent, plural, reader, unitName } from "./format.js";
-import { advice, failedNames, plain, reportHref, rolloutReason, silent, weakSpots } from "./shared.js";
+import { ago, count, dateTime, isNum, percent, plural, reader, unitName, dated, listed } from "./format.js";
+import { EFFECT, advice, effect, failedNames, plain, results, reportHref, rolloutReason, silent, weakSpots } from "./shared.js";
 
 const POLL_MS = 5000;
 
@@ -81,8 +81,6 @@ const people = (r) => unitName(r.unit ?? "user_id");
 /** Live results are totals per user, so rates read "per 100 users", never percentage points. */
 const reads = (r, m, values) => reader({ ...m, scale: r.scales?.[m.name] }, values,
   r.scales?.[m.name] === "rate" ? ` per 100 ${plural(people(r))}` : ` per ${people(r)}`);
-
-const listed = (names) => new Intl.ListFormat("en").format(names);
 
 /** The change of some metrics in one phrase, such as "converted −1.0 and complained +2.9 per 100 users". */
 const figures = (r, names) => listed(names.map((n) => {
@@ -230,7 +228,7 @@ function simulation(ctx, r, controls) {
   if (!r.simulatable || r.state !== "running" || !ctx.can("submitter")) return null;
   const simulate = (effect, label) =>
     control(`simulate-${effect}`, label, "small", (node) => controls.send(node, "simulate", { effect }));
-  return section("Try it: simulated traffic", "This rollout comes from a demo, so you can invent its live results.",
+  return section("Simulated traffic", "This rollout comes from a demo, so you can invent its live results.",
     el("div", { class: "actions" }, simulate("good", "Add good traffic"), simulate("harmful", "Add harmful traffic")));
 }
 
@@ -246,14 +244,18 @@ function metrics(r) {
   return section("Live results", `Change per ${people(r)} compared with the current model. You can look as often as you like without ` +
     "raising the chance of a false alarm." + (times > 1 && r.metrics.some((m) => m.min_improvement) ? ` One ${people(r)} makes ${times} ` +
       `decisions here, so limits are ${times} times those in the report.` : ""),
-  el("div", { class: "columns" }, r.metrics.map((m, i) => {
+  results("Live results", [{ label: "Metric", row: true }, ...EFFECT], r.metrics.map((m) => {
+    const latest = metricOf(r.decision, m.name), name = el("div", {}, m.name, el("div", { class: "sub" }, roleText(m)));
+    if (!latest) return [name, "–", el("span", { class: "muted" }, "No results yet"), el("span", { class: "asked" }, reads(r, m, []).asks()), "–"];
+    const p = { name: m.name, ...latest, min_improvement: m.min_improvement };
+    return [name, ...effect(reads(r, m, [latest.estimate, latest.low, latest.high]), p, miniScales([{ primary: p }])({ primary: p })), liveOutcome(r, m, latest)];
+  })),
+  entries.length < 2 ? null : el("details", { "data-key": "trend", open: innerWidth >= 760 }, el("summary", {}, "Over time"), el("div", { class: "columns" }, r.metrics.map((m, i) => {
     const latest = metricOf(r.decision, m.name);
     const points = entries.map((h, n) => ({ h, n, value: metricOf(h.decision, m.name) })).filter((p) => p.value);
-    const title = el("div", {}, el("h3", {}, m.name), el("p", { class: "sub" }, roleText(m)));
-    if (!points.length || !latest) return el("div", { class: "stack" }, title, el("p", { class: "muted" }, "No results yet."));
+    if (points.length < 2 || !latest) return null;
     const read = reads(r, m, [latest.estimate, latest.low, latest.high]);
-    const p = { name: m.name, ...latest, min_improvement: m.min_improvement };
-    const chart = bandChart({
+    return el("div", { class: "stack tight" }, el("h3", {}, m.name), bandChart({
       label: `${m.name}, ${outcomeWord(latest.outcome, m.min_improvement)}, over time`, key: `live-${i}`, read,
       limit: m.min_improvement, centre: true,
       points: points.map((q) => ({ x: q.n + 1, estimate: q.value.estimate, low: q.value.low, high: q.value.high,
@@ -261,17 +263,11 @@ function metrics(r) {
       xTick: () => [[points[0].n + 1, clock(points[0].h.at)], ...(points.length > 1 ? [[points.at(-1).n + 1, clock(points.at(-1).h.at)]] : [])],
       columns: [{ label: "Time", row: true }, { label: "Traffic", num: true }, { label: "Change", num: true }, { label: "Likely range", num: true }],
       tableRows: points.map((q) => [dateTime(q.h.at), percent(q.h.share), read.effect(q.value.estimate), read.range(q.value.low, q.value.high)]),
-    });
-    return el("div", { class: "stack" }, el("div", { class: "row-between" }, title, liveOutcome(r, m, latest)),
-      el("div", {}, el("p", { class: "value small" }, read.effect(latest.estimate)),
-        el("p", { class: "sub" }, `Likely ${read.range(latest.low, latest.high)}; ${read.need()}`)),
-      miniInterval(p, miniScales([{ primary: p }])({ primary: p }), false, 320, 24),
-      isNum(latest.estimate) && points.length > 1
-        ? el("details", { "data-key": `trend-${i}`, open: innerWidth >= 760 }, el("summary", {}, "Over time"), chart) : null);
-  })));
+    }));
+  }))));
 }
 
-const clock = (iso) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const clock = (iso) => dated(new Date(iso), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 function history(r) {
   // The same finding twice in a row says nothing new, so only its latest entry is listed.
@@ -280,7 +276,7 @@ function history(r) {
   if (!entries.length) return null;
   const row = (h) => el("li", {}, el("div", {}, el("p", {}, rolloutReason({ state: h.decision?.action === "rollback" ? "rolled_back" : "running", decision: h.decision }, "–")),
     el("p", { class: "sub" }, `${dateTime(h.at)} · ${percent(h.share)} of traffic`)), h.decision ? action(h.decision.action) : null);
-  return section("What happened", null, el("ul", { class: "rows" }, entries.slice(0, 3).map(row)),
+  return section("History", null, el("ul", { class: "rows" }, entries.slice(0, 3).map(row)),
     entries.length > 3 ? el("details", { "data-key": "history" }, el("summary", {}, `Show ${entries.length - 3} earlier`),
       el("ul", { class: "rows" }, entries.slice(3).map(row))) : null);
 }

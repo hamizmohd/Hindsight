@@ -226,3 +226,20 @@ def test_combined_groups_reach_the_policy() -> None:
     toml, words = run(START + body, log=log, cand=CANDIDATE)
     assert parse_policy(toml).segments.pairs is True
     assert "combination" in words
+
+
+def test_the_fast_and_the_careful_reader_agree_wherever_the_text_is_cut() -> None:
+    body = """
+      const read = (text, size) => {
+        const rows = [], p = splitter((r) => rows.push(r));
+        for (let i = 0; i < text.length; i += size) p.push(text.slice(i, i + size));
+        p.end();
+        return JSON.stringify(rows);
+      };
+      return v.texts.map((t) => [...Array(t.length).keys()].every((n) =>
+        read(t, n + 1) === JSON.stringify(v.rows)));
+    """
+    plain = "\ufeffa,b,c\r\n\r\n1,,3\n,,\nx y,5,\r\n7,8,9"
+    quoted = '\ufeffa,"b",c\r\n\r\n"1","",3\n"",,\n"x y",5,\r\n7,8,"9"\n'
+    rows = [["a", "b", "c"], ["1", "", "3"], ["", "", ""], ["x y", "5", ""], ["7", "8", "9"]]
+    assert run(body, texts=[plain, quoted], rows=rows) == [True, True]

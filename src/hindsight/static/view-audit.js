@@ -1,6 +1,6 @@
 import { query } from "./api.js";
 import { busy, el, empty, loading, pageHead, status } from "./dom.js";
-import { counted, dateTime } from "./format.js";
+import { counted, dated, dateTime } from "./format.js";
 import { reportHref, rolloutHref } from "./shared.js";
 
 const PAGE = 50;
@@ -40,10 +40,10 @@ export async function auditView(ctx) {
   }
 
   const row = (e) => el("li", { class: "event" },
+    el("time", { class: "sub", datetime: e.at, title: dateTime(e.at) },
+      dated(new Date(e.at), { hour: "2-digit", minute: "2-digit" })),
     el("div", {}, el("strong", {}, (WORDS[e.action] ?? e.action) + (VERDICTS[e.detail?.verdict] ?? "")),
       el("p", { class: "sub" }, subject(e), ` by ${e.actor || "–"}`)),
-    el("time", { class: "sub", datetime: e.at, title: dateTime(e.at) },
-      new Date(e.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })),
     el("details", {}, el("summary", {}, `Record ${e.seq}`),
       el("pre", {}, typeof e.detail === "string" ? e.detail : JSON.stringify(e.detail, null, 2)),
       el("pre", {}, `action ${e.action}\nsubject ${e.subject ?? "–"}\nhash ${e.hash}`)));
@@ -55,7 +55,7 @@ export async function auditView(ctx) {
     }
     const days = new Map();
     for (const e of events) {
-      const day = new Date(e.at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      const day = dated(new Date(e.at), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
       if (!days.has(day)) days.set(day, []);
       days.get(day).push(e);
     }

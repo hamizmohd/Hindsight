@@ -12,6 +12,25 @@ function splitter(onRow) {
     push(text) {
       const body = first ? text.replace(/^\uFEFF/, "") : text;
       first = false;
+      if (!quoted && !body.includes('"')) { // nearly every file, and many times faster
+        closed = false;
+        const lines = (body.includes("\r") ? body.replaceAll("\r", "") : body).split("\n"), rest = lines.pop();
+        for (const line of lines) {
+          if (!started && !row.length && !cell && !line) continue;
+          const cells = line.split(",");
+          cells[0] = cell + cells[0];
+          onRow(row.length ? row.concat(cells) : cells);
+          row = []; cell = ""; started = false;
+        }
+        if (rest) {
+          const cells = rest.split(",");
+          cells[0] = cell + cells[0];
+          cell = cells.pop();
+          row.push(...cells);
+          started = true;
+        }
+        return;
+      }
       for (const c of body) {
         const twice = closed && c === '"'; // a doubled quote inside quotes stands for one
         closed = false;
@@ -40,7 +59,14 @@ export async function notYesNo(chunks, log, wanted) {
     if (row.length !== log.names.length) return;
     for (const [name, i] of at) if (row[i] !== "0" && row[i] !== "1" && ![0, 1].includes(BLANK.test(row[i]) ? NaN : Number(row[i]))) wrong.add(name);
   });
-  for await (const text of chunks) parser.push(text);
+  let since = performance.now();
+  for await (const text of chunks) {
+    parser.push(text);
+    if (performance.now() - since > 10) { // let the page draw and answer clicks
+      await new Promise((go) => { setTimeout(go); });
+      since = performance.now();
+    }
+  }
   parser.end();
   return [...wrong];
 }

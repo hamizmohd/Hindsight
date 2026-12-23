@@ -14,7 +14,7 @@ export function signed(v, digits = 4) {
 
 export const fixed = (v, digits = 4) => (isNum(v) ? v.toFixed(digits).replace("-", "−") : "–");
 
-export const count = (v) => (isNum(v) ? Math.round(v).toLocaleString("en-US") : "–");
+export const count = (v) => (isNum(v) ? thousands.format(Math.round(v)) : "–");
 
 /** A traffic share or probability given as a fraction. */
 export function percent(fraction) {
@@ -25,10 +25,21 @@ export function percent(fraction) {
   return `${p.toFixed(digits)}%`;
 }
 
+// Building a formatter is slow and using it is fast, so each is built once.
+const built = new Map();
+export function dated(date, options) {
+  const key = JSON.stringify(options);
+  if (!built.has(key)) built.set(key, new Intl.DateTimeFormat(undefined, options));
+  return built.get(key).format(date);
+}
+const thousands = new Intl.NumberFormat("en-US");
+let lists = null;
+export const listed = (names) => (lists ??= new Intl.ListFormat("en")).format(names);
+
 export function dateTime(iso) {
   const d = new Date(iso);
   if (!iso || Number.isNaN(d.getTime())) return "–";
-  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return dated(d, { dateStyle: "medium", timeStyle: "short" });
 }
 
 export function clip(text, max) {
@@ -77,6 +88,9 @@ export function reader({ scale, direction, min_improvement: limit }, values = []
       if (v === 0) return "must be better than today";
       return v > 0 ? `must improve by more than ${plain(v * k)}${unit}` : `may be at most ${plain(-v * k)}${unit} worse`;
     },
+    /** The same for a narrow column. */
+    asks: (v = limit) => (!isNum(v) ? "None" : v === 0 ? "Better than today" : v > 0 ? `More than ${plain(v * k)}${unit} better`
+      : `At most ${plain(-v * k)}${unit} worse`),
     limit: (v = limit) => (isNum(v) ? (v === 0 ? "0" : `${v > 0 ? "+" : "−"}${plain(Math.abs(v * k))}`) : "–"),
     level: (v) => (!isNum(v) ? "–" : scale === "rate" ? `${(v * 100).toFixed(Math.max(1, Math.min(digits, 2)))}%` : fixed(v, digits)),
   };
@@ -102,7 +116,7 @@ export function ago(iso, now = Date.now()) {
   if (minutes < 60) return `${minutes} min ago`;
   if (minutes < 60 * 24) return `${Math.floor(minutes / 60)} h ago`;
   if (minutes < 60 * 24 * 7) return `${Math.floor(minutes / 60 / 24)} d ago`;
-  return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return dated(t, { day: "numeric", month: "short", year: "numeric" });
 }
 
 /** Stage shares typed as percentages, such as "1, 5, 25, 50". Returns fractions or an error. */

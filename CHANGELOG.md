@@ -10,6 +10,14 @@
 - `pairs = true` under `[segments]`: also check every combination of two groups.
 - A demo for language-model routing: is the cheaper router just as good?
 - Rollouts page loads older rollouts; the overview and running evaluations refresh by themselves.
+- A new interface: lists and results are tables with headings, every metric shows today, the new model, the
+  change, its likely range, the requirement and the result, and colour only marks a decision.
+
+### Faster
+
+- The server answers sooner after a start, because the statistics library loads in the background.
+- The interface's files are kept by the browser until they change.
+- Large files no longer freeze the form while it reads them.
 
 ### Fixed
 

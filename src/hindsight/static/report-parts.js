@@ -19,7 +19,7 @@ export function hurtGroups(report) {
 
 export function segmentSection(item) {
   const report = item.report;
-  const title = "Who is helped or hurt";
+  const title = "Results by group";
   const groups = report.segments ?? [];
   if (!groups.length) {
     return section(title, null, empty("No groups were examined",
@@ -87,7 +87,7 @@ export function segmentSection(item) {
 export function driftSection(item) {
   const report = item.report;
   const time = report.drift?.over_time, recent = report.drift?.recent;
-  const title = "Is the log still current?";
+  const title = "Log freshness";
   if (!time && !recent) {
     return section(title, null, empty("Not checked",
       "When you set up an evaluation, say that the log is in time order to see whether the gain has faded, or add a " +
@@ -130,7 +130,7 @@ export function driftSection(item) {
 
 export function sensitivitySection(item) {
   const report = item.report;
-  const title = "What if the logging is wrong?";
+  const title = "Sensitivity to logging errors";
   const s = report.sensitivity;
   if (!s?.curve?.length) {
     return section(title, null, el("p", { class: "muted" },

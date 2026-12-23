@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, service
+from . import __version__, quantiles, service
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
@@ -285,6 +285,8 @@ def create_app(
             store.fail_interrupted()
             if alerts:
                 await asyncio.to_thread(alerts.start)
+            # The first evaluation should not wait for it, and neither should the first page.
+            threading.Thread(target=quantiles.load, name="load", daemon=True).start()
             yield
             await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
             if alerts:
@@ -630,7 +632,13 @@ def create_app(
     def verify(_: Viewer, max_age: Annotated[float, Query(ge=0, le=3600)] = 0) -> dict[str, Any]:
         return store.verify(max_age)
 
-    def asset(name: str, known: str | None) -> Response:
+    def build() -> str:
+        """Changes whenever a file of the interface does. Part of every address, so a browser can
+        keep the files without asking again and still never mixes two versions."""
+        seen = [(p.name, (s := p.stat()).st_mtime_ns, s.st_size) for p in sorted(STATIC.iterdir())]
+        return "v" + hashlib.sha256(repr((__version__, seen)).encode()).hexdigest()[:16]
+
+    def asset(name: str, known: str | None, keep: bool = False) -> Response:
         path = STATIC / name
         media = MIME.get(path.suffix.lower())
         # One plain file name from one directory: no separators, drive letters or links out.
@@ -642,9 +650,12 @@ def create_app(
         ):
             raise HTTPException(404, "No such file")
         content = path.read_bytes()
+        if name == "index.html":
+            content = content.replace(b'"/static/', f'"/static/{build()}/'.encode())
         # The browser keeps its copy but asks each time, so an upgrade shows at once.
         tag = f'"{hashlib.sha256(content).hexdigest()[:32]}"'
-        headers = {"ETag": tag, "Cache-Control": "no-cache"}
+        lasting = "public, max-age=31536000, immutable"
+        headers = {"ETag": tag, "Cache-Control": lasting if keep else "no-cache"}
         if known and tag in (t.strip().removeprefix("W/") for t in known.split(",")):
             return Response(status_code=304, headers=headers)
         return Response(content, media_type=media, headers=headers)
@@ -652,6 +663,13 @@ def create_app(
     @app.get("/static/{name}", include_in_schema=False, response_model=None)
     def static(name: str, if_none_match: Annotated[str | None, Header()] = None) -> Response:
         return asset(name, if_none_match)
+
+    @app.get("/static/{version}/{name}", include_in_schema=False, response_model=None)
+    def versioned(
+        version: str, name: str, if_none_match: Annotated[str | None, Header()] = None
+    ) -> Response:
+        # An older address gets today's file, which must then not be kept under that address.
+        return asset(name, if_none_match, keep=version == build())
 
     @app.get("/", include_in_schema=False, response_model=None)
     def index(if_none_match: Annotated[str | None, Header()] = None) -> Response:

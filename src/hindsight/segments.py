@@ -11,11 +11,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import stats
 
 from .config import ReleasePolicy
 from .data import Batch, Float, Int
 from .errors import ContractError
+from .quantiles import t_ppf
 
 MAX_VALUES = 50  # per column; the rest are pooled
 OTHER = "(other)"
@@ -157,7 +157,7 @@ class SegmentStats:
             used = self._count[:, g] > 0
             count, gain = self._count[used, g], self._gain[used, g]
             buckets, n, total = len(count), count.sum(), gain.sum(axis=0)
-            critical = float(stats.t.isf(alpha, buckets - 1)) if buckets > 1 else None
+            critical = float(-t_ppf(alpha, buckets - 1)) if buckets > 1 else None
             if critical is not None:
                 replicates = (total - gain) / (n - count)[:, None]
                 spread = ((replicates - replicates.mean(axis=0)) ** 2).sum(axis=0)

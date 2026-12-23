@@ -5,7 +5,7 @@ import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, lo
   status, table, tabs, verdictTone, verdictWord } from "./dom.js";
 import { count, counted, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
 import { driftSection, hurtGroups, segmentSection, sensitivitySection } from "./report-parts.js";
-import { rolloutHref } from "./shared.js";
+import { EFFECT, effect, results, rolloutHref } from "./shared.js";
 
 export async function reportView(ctx) {
   const path = `/api/evaluations/${id(ctx.parts[1])}`;
@@ -50,10 +50,10 @@ function draw(ctx, item) {
   const read = (m, values) => reader({ ...m, scale: item.scales?.[m.name] }, values);
   const summary = el("div", { class: "stack page" });
   const parts = [
-    ["summary", "Summary", summary],
+    ["summary", "Results", summary],
     ...(r.kind ? [] : [
       ["groups", "Groups", segmentSection(item), new Set(hurt.map(({ g }) => `${g.column}: ${g.value}`)).size],
-      ["trust", "Can you trust it?", el("div", { class: "stack page" }, driftSection(item), sensitivitySection(item)), outdated(r) ? 1 : 0]]),
+      ["trust", "Reliability", el("div", { class: "stack page" }, driftSection(item), sensitivitySection(item)), outdated(r) ? 1 : 0]]),
     ["evidence", "Evidence", evidence(r), failed.length],
     ["record", "Record", record(ctx, item)],
   ];
@@ -145,7 +145,7 @@ const gone = (r) => (r.drift?.over_time?.metrics ?? []).filter((m) => m.outcome 
 
 function next(item) {
   const steps = nextSteps(item);
-  return steps.length ? [el("section", { class: "next" }, el("h2", {}, "What to do next"),
+  return steps.length ? [el("section", { class: "next" }, el("h2", {}, "Next steps"),
     el("ul", {}, steps.map((s) => el("li", {}, s))))] : [];
 }
 
@@ -153,18 +153,14 @@ function measures(r, read, failed) {
   const scales = miniScales(r.metrics.map((m) => ({ project: m.name,
     primary: { name: m.name, ...m.dr, min_improvement: m.min_improvement } })));
   const n = r.policy?.statistics?.candidate_budget;
-  return section("Your requirements", failed ? "Data checks failed, so do not rely on these numbers."
+  return section("Requirements", failed ? "Data checks failed, so do not rely on these numbers."
     : `Ranges are at ${percent(r.confidence)} confidence${n > 1 ? `, stricter than usual because this log may judge ${n} models` : ""}.`,
-  el("ul", { class: "measures" }, r.metrics.map((m) => {
+  results("Requirements", [{ label: "Metric", row: true }, { label: "Today", num: true }, { label: "New model", num: true },
+    ...EFFECT], r.metrics.map((m) => {
     const say = read(m, [m.dr.estimate, m.dr.low, m.dr.high]);
-    return el("li", {},
-      el("div", {}, el("h3", {}, m.name), el("p", { class: "sub" }, roleText(m))),
-      miniInterval({ ...m.dr, min_improvement: m.min_improvement }, scales({ project: m.name, primary: m }), failed),
-      el("div", { class: "reads" }, el("p", {}, el("strong", {}, say.effect(m.dr.estimate)),
-        isNum(m.logged_mean) && isNum(m.candidate_mean)
-          ? el("span", { class: "muted" }, ` (${say.level(m.logged_mean)} → ${say.level(m.candidate_mean)})`) : null),
-      el("p", { class: "sub" }, `Likely ${say.range(m.dr.low, m.dr.high)}; ${say.need()}`)),
-      outcome(failed ? "not_judged" : m.outcome, m.min_improvement));
+    return [el("div", {}, m.name, el("div", { class: "sub" }, roleText(m))), say.level(m.logged_mean), say.level(m.candidate_mean),
+      ...effect(say, { ...m.dr, min_improvement: m.min_improvement }, scales({ project: m.name, primary: m }), failed),
+      outcome(failed ? "not_judged" : m.outcome, m.min_improvement)];
   })));
 }
 
@@ -179,17 +175,15 @@ function worst(r, read, hurt, open) {
   const rest = all.filter((x) => !hurt.some((h) => h.m === x.m)).sort((a, b) => room(a) - room(b));
   const scales = miniScales(all.map(({ m }) => ({ primary: { ...m, min_improvement: m.limit } })));
   const unsure = rest.some(({ m }) => m.outcome === "uncertain");
-  return section(hurt.length ? "Groups that would be hurt" : unsure ? "Groups to watch" : small ? "No harm found in the groups we could judge" : "No group is hurt",
-    (hurt.length ? "Worst first, then those closest to their limit." : "These come closest to their limit.") +
+  return section(hurt.length ? "Groups beyond their limit" : unsure ? "Groups not proven safe" : "Groups closest to their limit",
+    (hurt.length ? "Worst first." : unsure ? "No harm is proven, but it cannot be ruled out for all of them." : "Every group that could be judged stays within its limit.") +
     (small ? ` ${counted(small, "group")} could not be judged in full, so harm there would go unseen.` : ""),
-    el("ul", { class: "measures" }, [...hurt, ...rest].slice(0, 3).map(({ g, m }) => {
+    results("Groups", [{ label: "Group", row: true }, { label: "Metric" }, { label: "Decisions", num: true }, ...EFFECT],
+      [...hurt, ...rest].slice(0, 5).map(({ g, m }) => {
       const say = read({ ...r.metrics.find((x) => x.name === m.name), min_improvement: m.limit }, [m.estimate, m.low, m.high]);
-      return el("li", {}, el("div", {}, el("h3", {}, `${g.column}: ${g.value}`),
-        el("p", { class: "sub" }, `${m.name}, ${count(g.decisions)} decisions`)),
-      miniInterval({ ...m, min_improvement: m.limit }, scales({ primary: m })),
-      el("div", { class: "reads" }, el("p", {}, el("strong", {}, say.effect(m.estimate))),
-        el("p", { class: "sub" }, `Likely ${say.range(m.low, m.high)}; ${say.need()}`)), outcome(m.outcome, m.limit));
-    })), el("div", {}, el("button", { type: "button", class: "link", onclick: open }, "See every group")));
+      return [`${g.column}: ${g.value}`, m.name, count(g.decisions),
+        ...effect(say, { ...m, min_improvement: m.limit }, scales({ primary: m })), outcome(m.outcome, m.limit)];
+    })), el("div", {}, el("button", { type: "button", class: "link", onclick: open }, "All groups")));
 }
 
 /** Why the log no longer speaks for today, in words, or null. */
@@ -202,7 +196,7 @@ function outdated(r) {
 
 function current(r, bar) {
   const why = outdated(r);
-  return why ? section("Is the log still current?", null, el("div", { class: "row-between" }, el("div", {}, status("bad", "No"), el("p", {}, why)),
+  return why ? section("Log freshness", null, el("div", { class: "row-between" }, el("div", {}, status("bad", "The log is out of date"), el("p", {}, why)),
     el("button", { type: "button", class: "link", onclick: () => bar.open("trust") }, "See how it changed"))) : null;
 }
 
@@ -210,7 +204,7 @@ function trust(r, bar) {
   const passed = r.checks.filter((c) => c.passed).length, all = passed === r.checks.length;
   return el("div", { class: "row-between card" }, status(all ? "good" : "bad", all
     ? `All ${passed} data checks passed${!r.kind && !r.drift?.over_time ? ". Not checked: whether the gain has faded" : ""}` : `${r.checks.length - passed} of ${r.checks.length} data checks failed`),
-  el("button", { type: "button", class: "link", onclick: () => bar.open("evidence") }, "See the evidence"));
+  el("button", { type: "button", class: "link", onclick: () => bar.open("evidence") }, "Details"));
 }
 
 function launch(ctx, item) {
@@ -247,7 +241,7 @@ function launch(ctx, item) {
   stages.addEventListener("input", steps);
   steps();
   const problem = el("div"), start = el("button", { class: "button primary" }, "Start rollout");
-  const form = el("form", { class: "form" },
+  const form = el("form", { class: "form launch" },
     needed ? el("div", { class: "stack tight" }, field("plan-each", `How many decisions will one ${unit} make while you watch them?`, each,
       cluster ? `The whole log shows ${logged}. If you watch each ${unit} for a shorter time, enter less: a high number allows more harm.`
         : "Usually 1 when each row is a different person."),
@@ -290,12 +284,12 @@ function evidence(r) {
   const d = r.diagnostics, cluster = r.policy?.columns?.cluster;
   const failed = r.checks.filter((c) => !c.passed), passed = r.checks.filter((c) => c.passed);
   return el("div", { class: "stack page" },
-    section("Can this log judge the new model?", "One failed check is enough to withhold an answer.",
+    section("Data checks", "One failed check is enough to withhold an answer.",
       facts([["Logged decisions", count(d.decisions)], ["Decisions that count", count(d.effective_sample)],
         [cluster ? `Separate ${plural(unitName(cluster))}` : "Independent decisions", count(d.independent_units)]]),
       failed.length ? checkRows(failed) : status("good", `All ${passed.length} data checks passed`),
       passed.length ? el("details", {}, el("summary", {}, `Show the ${passed.length} passed checks`), checkRows(passed)) : null),
-    section("How similar are the two models?", "How much each past decision counts. Near 1 means the new model behaves like today's. " +
+    section("Overlap of the two models", "How much each past decision counts. Near 1 means the new model behaves like today's. " +
       `A few large values mean a shaky result; the largest here is ${fixed(d.max_weight, 1)}.`,
     weightChart(d)));
 }
@@ -307,7 +301,7 @@ function record(ctx, item) {
         ["Decision log SHA-256", item.logs_sha256], ["Candidate SHA-256", item.candidate_sha256],
         ["Engine version", item.report.version], ["Technical summary", item.report.summary]]
         .map(([k, v]) => [k, el("span", { class: k === "Technical summary" ? false : "hash" }, String(v ?? "–"))])),
-    item.report.inputs ? el("details", {}, el("summary", {}, "Check this verdict yourself"), el("div", { class: "stack tight" },
+    item.report.inputs ? el("details", {}, el("summary", {}, "Reproduce this verdict"), el("div", { class: "stack tight" },
       el("p", {}, "Download the JSON report above. With it and the original files, anyone can recompute every number, without this server:"),
       el("pre", {}, `hindsight replay hindsight-${item.id.slice(0, 8)}.json --logs LOG --candidate CANDIDATE${item.report.inputs.recent_sha256 ? " --recent RECENT" : ""}`))) : null,
     item.policy_toml ? el("details", {}, el("summary", {}, "Release policy used"), el("pre", {}, item.policy_toml)) : null,

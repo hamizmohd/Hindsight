@@ -65,7 +65,7 @@ export async function compareView(ctx) {
 
 /** What usually separates two candidates with similar averages: who would be hurt. */
 function groupsSection(items) {
-  const title = "Groups that would be hurt";
+  const title = "Groups beyond their limit";
   const found = items.map((i) => hurtGroups(i.report));
   const judgeable = items.map((i) => i.report.checks.every((c) => c.passed) && (i.report.segments ?? []).length > 0);
   const rows = new Map();

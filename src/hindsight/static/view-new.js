@@ -352,7 +352,7 @@ export async function newView(ctx) {
   ctx.main.replaceChildren(
     pageHead("New evaluation", "Judge a new model on decisions you already logged. Your files stay on this server.",
       restart),
-    section("Your files", null, files),
+    section("Files", null, files),
     rules,
     el("section", { class: "card stack" }, el("h2", {}, "Check and start"),
       el("div", { class: "columns" }, nameField, field("new-project", "Project", project)),

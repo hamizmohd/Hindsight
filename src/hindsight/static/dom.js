@@ -98,7 +98,7 @@ export function rowVerdict(row) {
 
 export const section = (title, note, ...body) =>
   el("section", { class: "card stack" },
-    el("div", {}, el("h2", {}, title), note ? el("p", { class: "muted" }, note) : null),
+    el("div", { class: "card-head" }, el("h2", {}, title), note ? el("p", { class: "sub" }, note) : null),
     body);
 
 export const crumbs = (href, label) =>
