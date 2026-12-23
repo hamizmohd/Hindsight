@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 (23 December 2026)
+
+**Before you upgrade, copy your database file.** It is upgraded when 2.0.0 first opens it, and 1.1.0 cannot open it
+afterwards. Policy files, commands and saved reports from 1.1.0 keep working.
+
+### New
 
 - `hindsight import`: turn JSON lines, SQLite, compressed files, folders and the logs of Vowpal Wabbit or Azure
   Personalizer into one clean file, with new names and with text as numbers.
@@ -14,8 +19,10 @@
   makes approval easier, and judge a model with one, in the dashboard or with `hindsight policy`.
 - `evaluate --report x.json` saves the record that `replay` and `verify` read.
 
-- Fixed: after a failed write, decisions logged within the same clock tick could be exported in the wrong order.
-- Fixed: in windows 1,280 to 1,350 or about 780 pixels wide, the list of evaluations was cut off at the right.
+### Fixed
+
+- After a failed write, decisions logged within the same clock tick could be exported in the wrong order.
+- In windows 1,280 to 1,350 or about 780 pixels wide, the list of evaluations was cut off at the right.
 
 ## 1.1.0 (23 December 2026)
 

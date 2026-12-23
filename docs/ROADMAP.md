@@ -1,8 +1,8 @@
-# Roadmap to version 2
+# Roadmap
 
-Version 1 answers one question well: may this model go live? Version 2 removes the reasons why a team could
-not use it. Each milestone closes a gap named in [COMPARISON.md](COMPARISON.md) or found while preparing real
-logs.
+Version 1 answered one question well: may this model go live? The work since removes the reasons why a team
+could not use it. Version 2.0.0 has everything that is ticked below. Each milestone closes a gap named in
+[COMPARISON.md](COMPARISON.md) or found while preparing real logs.
 
 Two rules hold throughout: everything stays free and runs on your own computer, and nothing ships without a
 test that fails when it breaks.
