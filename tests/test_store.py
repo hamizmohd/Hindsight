@@ -212,6 +212,7 @@ def test_lists_learn_which_metrics_are_rates_when_an_older_database_is_opened(tm
     db.execute("ALTER TABLE evaluations DROP COLUMN signature")
     db.execute("ALTER TABLE projects DROP COLUMN approvals_needed")
     db.execute("DROP TABLE approvals")
+    db.execute("DROP TABLE policies")
     db.execute("PRAGMA user_version = 4")
     db.commit()
     db.close()

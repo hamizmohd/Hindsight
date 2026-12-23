@@ -22,7 +22,7 @@ from typing import Any
 from .audit import primary_of, state_problem, text_digest
 from .errors import ContractError
 
-VERSION = 7
+VERSION = 8
 ABANDONED = timedelta(days=1)  # no evaluation runs this long, so its process is gone
 
 _TABLES = (
@@ -133,6 +133,21 @@ _V7 = (
 )""",
 )
 MAX_APPROVALS = 5
+
+# Release policies by name. A version is never changed or removed, only followed by another.
+_V8 = (
+    """CREATE TABLE policies (
+  project TEXT NOT NULL REFERENCES projects (slug),
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  policy_toml TEXT NOT NULL,
+  rules_id TEXT NOT NULL,
+  note TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project, name, version)
+)""",
+)
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 KEY_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,100}")
@@ -264,7 +279,8 @@ class Store:
                 *(_V4 if version < 4 else ()),
                 *(_V5 if version < 5 else ()),
                 *(_V6 if version < 6 else ()),
-                *_V7,
+                *(_V7 if version < 7 else ()),
+                *_V8,
             ):
                 db.execute(statement)
             if version >= 2:  # _to_v2 has just written them otherwise
