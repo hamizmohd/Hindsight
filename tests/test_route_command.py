@@ -36,7 +36,7 @@ def store(tmp_path):
 
 def test_traffic_follows_the_rollout_and_survives_the_server(tmp_path, store):
     rollout = service.start_rollout(store, approved(store), {**PLAN, "stages": [0.5]}, "ana")["id"]
-    key = create_key(store, "router", "viewer", "cli")["secret"]
+    key = create_key(store, "edge-1", "router", "cli")["secret"]
     app, port = create_app(tmp_path / "a.db", token="t" * 32), free()
     with running(Model(b"old")) as old, running(Model(b"new")) as new:
         command = [
@@ -67,6 +67,14 @@ def test_traffic_follows_the_rollout_and_survives_the_server(tmp_path, store):
                 assert set(first.values()) == {b"old", b"new"} and met() == first
                 service.abort(store, rollout, "complaints", "ana")
                 assert until(lambda: set(met().values()) == {b"old"}, 10)
+                assert until(lambda: service.rollout_view(store, rollout)["router_checked"], 10)
+                met()
+
+                def reported():
+                    (seen,) = service.rollout_view(store, rollout)["routers"]
+                    return seen["name"], seen["status"], seen["candidate"], seen["control"] >= 60
+
+                assert until(lambda: reported() == ("edge-1", "stopped", 0, True), 10)
             finally:
                 process.terminate()
                 process.wait(20)

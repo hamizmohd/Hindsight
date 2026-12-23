@@ -204,6 +204,7 @@ def _parser() -> argparse.ArgumentParser:
         default=60.0,
         help="seconds without an answer until everyone gets the current model",
     )
+    w.add_argument("--name", help="what Hindsight calls this router")
     w.add_argument("--timeout", type=float, default=300.0, help="seconds a model may be silent")
     w.add_argument(
         "--allow-http", action="store_true", help="send the key over a network without encryption"
@@ -599,6 +600,7 @@ def _route(args: argparse.Namespace) -> int:
         key=os.environ.get("HINDSIGHT_KEY") or None,
         refresh=args.refresh,
         max_age=args.max_age,
+        name=args.name,
         allow_http=args.allow_http,
     )
     app = Proxy(

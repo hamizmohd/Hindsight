@@ -47,15 +47,22 @@ def server():
 
         def do_GET(self):
             owner.asked.append((self.path, self.headers.get("Authorization")))
+            self.answer(owner.status)
+
+        def do_POST(self):
+            owner.reports.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.answer(owner.refuses or owner.status)
+
+        def answer(self, status):
             data = owner.raw if owner.raw is not None else json.dumps(owner.view).encode()
-            self.send_response(owner.status)
+            self.send_response(status)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
     owner = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     owner.view, owner.status = {"id": "r1", "state": "running", "traffic_share": 0.5}, 200
-    owner.raw, owner.asked = None, []
+    owner.raw, owner.asked, owner.reports, owner.refuses = None, [], [], None
     owner.url = f"http://127.0.0.1:{owner.server_address[1]}"
     thread = threading.Thread(target=owner.serve_forever, args=(0.02,))
     thread.start()
@@ -78,7 +85,6 @@ def new_model(router):
 def test_it_splits_like_assign_and_marks_what_counts(router, server):
     assert new_model(router) == {u for u in USERS if assign(u, "r1", 0.5) == "candidate"}
     assert router.route("u1").counts
-    assert server.asked == [("/api/rollouts/r1", "Bearer hsk_a_b")]
     before = new_model(router)
     server.view["traffic_share"] = 0.8
     router._look()
@@ -182,9 +188,10 @@ def test_changes_are_told_once(router, server, clock, caplog):
     ]
 
 
-def test_the_background_thread_follows_and_ends(server):
+def test_the_background_thread_follows_and_ends(server, monkeypatch):
     router = Router(server.url, "r1", refresh=0.02, max_age=5)
     (thread,) = [t for t in threading.enumerate() if t.name == "hindsight-router"]
+    monkeypatch.setattr(module, "AFTER", 0.1)
     server.view["state"] = "aborted"
     thread.join(10)
     assert not thread.is_alive() and router.state == "aborted"
@@ -220,3 +227,74 @@ def test_a_forked_worker_sees_the_stop(server):
 def test_settings_are_checked(change):
     with pytest.raises(ContractError):
         Router("http://127.0.0.1:1", "r1", **{"refresh": 10, "max_age": 60, **change})
+
+
+def told(server):
+    last = server.reports[-1]
+    return tuple(last[k] for k in ("state", "share", "candidate", "control", "without_id"))
+
+
+def test_it_reports_what_it_did_and_confirms_a_stop_at_once(router, server):
+    assert [r["state"] for r in server.reports] == ["unknown", "running"]
+    new = len(new_model(router))
+    router.route(None)
+    router._look()
+    assert told(server) == ("running", 0.5, new, len(USERS) + 1 - new, 1)
+    server.view["state"] = "aborted"
+    before = len(server.reports)
+    router._look()  # hears of the stop, follows it, and says so
+    assert len(server.reports) == before + 2 and told(server) == ("aborted", 0, 0, 0, 0)
+    new_model(router)
+    router._look()
+    assert told(server) == ("aborted", 0, 0, len(USERS), 0)
+    assert "u1" not in json.dumps(server.reports)  # user ids stay here
+
+
+def test_requests_during_an_outage_are_not_mixed_with_others(router, server, clock):
+    new_model(router)
+    clock.go(61)
+    router.route("u1")
+    router._look()
+    first, second = server.reports[-2:]
+    assert (first["state"], first["candidate"], first["control"]) == ("unknown", 0, 1)
+    assert (second["state"], second["candidate"], second["control"]) == ("running", 0, 0)
+
+
+@pytest.mark.parametrize("status", [403, 404, 405, 501])
+def test_it_follows_without_the_right_to_report(server, clock, caplog, status):
+    server.refuses = status
+    with Router(server.url, "r1", refresh=30, max_age=60, key="hsk_a_b") as router:
+        assert new_model(router) and "role 'router'" in caplog.text
+        router._look()
+        server.view["state"] = "aborted"
+        router._look()
+        assert not new_model(router)
+    assert len(server.reports) == 1 and server.asked[0] == ("/api/rollouts/r1", "Bearer hsk_a_b")
+
+
+def test_a_failing_server_does_not_end_the_reports(router, server):
+    server.refuses = 500
+    router._look()
+    server.refuses = None
+    router._look()
+    assert told(server)[0] == "running" and not server.asked
+
+
+def test_goodbye_is_said_once(server, clock):
+    router = Router(server.url, "r1", refresh=30, max_age=60, name="shop")
+    router.close()
+    router.close()
+    assert [r["leaving"] for r in server.reports] == [False, False, True]
+    assert server.reports[-1]["name"] == "shop"
+
+
+def test_a_copy_has_its_own_name_and_counts(router, server, monkeypatch):
+    new_model(router)
+    monkeypatch.setattr(router, "_begin", lambda: None)
+    copy = os.getpid() + 1
+    monkeypatch.setattr(module.os, "getpid", lambda: copy)
+    router.route("u1")
+    router._look()
+    assert server.reports[-1]["router"] != server.reports[0]["router"]
+    assert sum(told(server)[2:4]) == 1
+    monkeypatch.undo()

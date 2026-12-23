@@ -100,7 +100,7 @@ class Proxy:
     async def _lifespan(self, receive: Receive, send: Send) -> None:
         while (await receive())["type"] != "lifespan.shutdown":
             await send({"type": "lifespan.startup.complete"})
-        self.router.close()
+        await asyncio.to_thread(self.router.close)
         self.client.close()
         await send({"type": "lifespan.shutdown.complete"})
 
