@@ -5,7 +5,8 @@ import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, lo
   status, table, tabs, toast, verdictTone, verdictWord, when } from "./dom.js";
 import { count, counted, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
 import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection } from "./report-parts.js";
-import { approvalCount, EFFECT, effect, results, rolloutHref } from "./shared.js";
+import { approvalCount, EFFECT, effect, policyHref, results, rolloutHref } from "./shared.js";
+import { saveForm } from "./view-policy.js";
 
 export async function reportView(ctx) {
   const path = `/api/evaluations/${id(ctx.parts[1])}`;
@@ -70,7 +71,7 @@ function head(item) {
   const save = (label, kind) => {
     const button = el("button", { type: "button", class: "button small" }, label);
     button.addEventListener("click", () => busy(button, problem, () => (kind === "json"
-      ? saveBlob(new Blob([JSON.stringify({ ...item, release: undefined }, null, 2)], { type: "application/json" }), `hindsight-${short}.json`)
+      ? saveBlob(new Blob([JSON.stringify({ ...item, release: undefined, saved_policy: undefined }, null, 2)], { type: "application/json" }), `hindsight-${short}.json`)
       : download(`/api/evaluations/${id(item.id)}/report.${kind}`, `hindsight-${short}.${kind}`))));
     return button;
   };
@@ -322,13 +323,15 @@ function evidence(r) {
 }
 
 function record(ctx, item) {
+  const saved = item.saved_policy;
   return el("div", {}, section("Record", "Enough to repeat this evaluation and to prove which files it used.",
     table("Record", [{ label: "Field", row: true }, { label: "Value" }],
       [["Run", item.id], ["Started", dateTime(item.created_at)], ["Submitted by", item.actor || "–"], ["Submitted through", item.origin],
+        ["Rules", saved ? el("a", { href: policyHref(saved) }, `${saved.name}, version ${saved.version}${saved.version < saved.newest ? ` (newest is ${saved.newest})` : ""}`) : "Not a saved policy"],
         ["Decision log SHA-256", item.logs_sha256], ["Candidate SHA-256", item.candidate_sha256],
         ["Signed with", item.signature?.fingerprint ?? "Not signed"],
         ["Engine version", item.report.version], ["Technical summary", item.report.summary]]
-        .map(([k, v]) => [k, el("span", { class: k === "Technical summary" ? false : "hash" }, String(v ?? "–"))])),
+        .map(([k, v]) => [k, el("span", { class: k === "Technical summary" ? false : "hash" }, v instanceof Node ? v : String(v ?? "–"))])),
     item.report.inputs ? el("details", {}, el("summary", {}, "Reproduce this verdict"), el("div", { class: "stack tight" },
       el("p", {}, "Download the JSON report above. With it and the original files, anyone can recompute every number, without this server:"),
       el("pre", {}, `hindsight replay hindsight-${item.id.slice(0, 8)}.json --logs LOG --candidate CANDIDATE${item.report.inputs.recent_sha256 ? " --recent RECENT" : ""}`))) : null,
@@ -337,6 +340,7 @@ function record(ctx, item) {
       el("pre", {}, `hindsight verify hindsight-${item.id.slice(0, 8)}.json --public-key KEY.pub`),
       el("p", {}, "Get the public key from someone you trust, not from the person who sent the report."))) : null,
     item.policy_toml ? el("details", {}, el("summary", {}, "Release policy used"), el("pre", {}, item.policy_toml)) : null,
+    ctx.can("submitter") && item.policy_toml && !saved ? saveForm(ctx, { project: () => item.project, rules: () => item.policy_toml }) : null,
     ctx.can("submitter") ? el("div", {}, el("a", { class: "button small", href: `#/new?from=${id(item.id)}` },
       "Judge another model with these rules")) : null));
 }

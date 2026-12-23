@@ -10,6 +10,7 @@ import { compareView } from "./view-compare.js";
 import { evaluationsView } from "./view-evaluations.js";
 import { newView } from "./view-new.js";
 import { overviewView } from "./view-overview.js";
+import { policyView } from "./view-policy.js";
 import { reportView } from "./view-report.js";
 import { rolloutView } from "./view-rollout.js";
 import { rolloutsView } from "./view-rollouts.js";
@@ -83,6 +84,7 @@ function resolve(parts) {
   if (head === "evaluations") return ["evaluations", a ? reportView : evaluationsView];
   if (head === "compare" && a && b) return ["evaluations", compareView];
   if (head === "rollouts") return ["rollouts", a ? rolloutView : rolloutsView];
+  if (head === "policies" && a && b) return ["settings", policyView];
   if (head === "new") return ["new", newView];
   if (head === "audit") return ["audit", auditView];
   if (head === "settings") return ["settings", settingsView];

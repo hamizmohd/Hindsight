@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, approvals, quantiles, service
+from . import __version__, approvals, policies, quantiles, service
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
@@ -41,7 +41,7 @@ from .store import MAX_APPROVALS, Conflict, NotFound, Store
 log = logging.getLogger("hindsight")
 STATIC = Path(__file__).parent / "static"
 MAX_UPLOAD = 2 * 1024**3
-MAX_POLICY = 64 * 1024
+MAX_POLICY = policies.MAX_TEXT
 MAX_JSON = 1024**2  # every body except an upload is small and read into memory
 STATIC_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 # Fixed, because the operating system's table can map .js to something browsers refuse.
@@ -225,6 +225,13 @@ ERRORS: dict[int | str, dict[str, Any]] = {
 class NewProject(_Body):
     slug: str
     name: str
+
+
+class NewPolicy(_Body):
+    project: str = Field(default="default", max_length=63)
+    name: str
+    policy: str
+    note: str = ""
 
 
 class ProjectRules(_Body):
@@ -434,6 +441,32 @@ def create_app(
         store.set_approvals(slug, body.approvals_needed, who.name)
         return next(p for p in store.projects() if p["slug"] == slug)
 
+    @app.get("/api/policies")
+    def saved_policies(
+        _: Viewer, project: Annotated[str | None, Query(max_length=63)] = None
+    ) -> list[dict[str, Any]]:
+        """The newest version of every saved policy."""
+        return policies.listed(store, project)
+
+    @app.post("/api/policies", status_code=201)
+    def save_policy(body: NewPolicy, who: Submitter) -> dict[str, Any]:
+        return policies.save(store, body.project, body.name, body.policy, who.name, body.note)
+
+    @app.get("/api/policies/{project}/{name}")
+    def policy_history(project: str, name: str, _: Viewer) -> list[dict[str, Any]]:
+        """Every version, newest first, with what each one changed."""
+        return policies.history(store, project, name)
+
+    @app.get("/api/policies/{project}/{name}/changes")
+    def policy_changes(
+        project: str,
+        name: str,
+        _: Viewer,
+        old: Annotated[int, Query(ge=1, le=10**9)],
+        new: Annotated[int, Query(ge=1, le=10**9)],
+    ) -> list[dict[str, str]]:
+        return policies.compare(store, project, name, old, new)
+
     @app.get("/api/approvals")
     def waiting(who: Viewer) -> list[dict[str, Any]]:
         """Models that passed and still need approvals."""
@@ -469,7 +502,12 @@ def create_app(
         close_runs()
         item = found(run_id)
         release = approvals.view(store, item["id"], who.name)
-        return {**item, "scales": scales_of(item["report"] or {}), "release": release}
+        return {
+            **item,
+            "scales": scales_of(item["report"] or {}),
+            "release": release,
+            "saved_policy": policies.matching(store, item["id"]),
+        }
 
     def download(run_id: str, kind: str, media: str, make: Callable[[dict[str, Any]], str]
     ) -> Response:  # fmt: skip

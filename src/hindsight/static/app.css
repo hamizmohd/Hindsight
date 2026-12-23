@@ -141,6 +141,13 @@ fieldset { min-width: 0; padding: 0; border: 0; }
 input, select { color: var(--ink); background-color: var(--surface); max-width: 100%; }
 input:is([type=text], [type=password], [type=search], [type=number]), select { min-height: var(--h); padding: 0 11px;
   border: 1px solid var(--control); border-radius: 4px; }
+.versions { list-style: none; margin: 0; padding: 0; }
+.versions > li { padding: 16px 0; border-top: 1px solid var(--line); }
+.versions > li:first-child { padding-top: 0; border-top: 0; }
+.versions > li:last-child { padding-bottom: 0; }
+textarea { width: 100%; min-height: 160px; padding: 10px 12px; border: 1px solid var(--control); border-radius: 4px; resize: vertical;
+  color: var(--ink); background: var(--surface); font: 400 12px/18px var(--mono); }
+textarea:focus-visible { outline-offset: -1px; border-color: var(--brand); }
 input::placeholder { color: var(--ink-3); opacity: 1; }
 input:is([type=text], [type=password], [type=search], [type=number]):focus-visible, select:focus-visible {
   outline-offset: -1px; border-color: var(--brand); }

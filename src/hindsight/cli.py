@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__, service, signing
+from . import __version__, policies, service, signing
 from .auth import LOOPBACK, ROLES, create_key
 from .config import parse_policy
 from .data import file_sha256
@@ -82,7 +82,11 @@ def _parser() -> argparse.ArgumentParser:
     e = sub.add_parser("evaluate", help="exit 0 approve, 1 block, 2 insufficient evidence, 3 error")
     e.add_argument("--logs", type=Path, required=True)
     e.add_argument("--candidate", type=Path, required=True)
-    e.add_argument("--policy", type=Path, required=True)
+    rules = e.add_mutually_exclusive_group(required=True)
+    rules.add_argument("--policy", type=Path)
+    rules.add_argument(
+        "--saved-policy", metavar="NAME[@VERSION]", help="see 'hindsight policy'; newest if omitted"
+    )
     e.add_argument(
         "--recent", type=Path, help="recent contexts, to check the log still resembles traffic"
     )
@@ -201,6 +205,21 @@ def _parser() -> argparse.ArgumentParser:
     q = leaf(projects, "approvals", "how many other people must approve before a rollout")
     q.add_argument("project")
     q.add_argument("needed", type=int, help="0 turns it off")
+
+    saved = group("policy", "release policies as numbered versions")
+    q = leaf(saved, "save", "add the next version")
+    q.add_argument("name")
+    q.add_argument("file", type=Path)
+    q.add_argument("--note", default="", help="why it changed")
+    r = leaf(saved, "show", "print the policy file of a version")
+    r.add_argument("name")
+    r.add_argument("--version", type=int, help="the newest if omitted")
+    t = leaf(saved, "changes", "what changed between two versions, or since the start")
+    t.add_argument("name")
+    t.add_argument("old", type=int, nargs="?")
+    t.add_argument("new", type=int, nargs="?")
+    for command in (leaf(saved, "list"), q, r, t):
+        command.add_argument("--project", default="default")
 
     signs = group("signing", "sign verdicts, to prove who issued them")
     signs.add_parser("new", help="make a key pair").add_argument("path", type=Path)
@@ -431,9 +450,49 @@ def _improve(args: argparse.Namespace) -> int:
     return EXIT[report["verdict"]] if report else EXIT["insufficient_evidence"]
 
 
+def _say_changes(found: list[dict[str, str]]) -> None:
+    for c in found:
+        effect = "" if c["effect"] == "other" else f"  ({c['effect']})"
+        print(f"  {c['what']}: {c['old']} -> {c['new']}{effect}")
+
+
+def _policy(args: argparse.Namespace, store: Store) -> int:
+    where = (store, args.project)
+    if args.action == "save":
+        text = args.file.read_text(encoding="utf-8-sig")
+        made = policies.save(*where, args.name, text, "cli", args.note)
+        print(f"Saved {made['name']}, version {made['version']}")
+        _say_changes(made["changes"])
+    elif args.action == "list":
+        for p in policies.listed(*where):
+            print(f"{p['name']}  version {p['version']}  {p['created_at']}  {p['note']}".rstrip())
+    elif args.action == "show":
+        print(policies.get(*where, args.name, args.version)["policy_toml"], end="")
+    elif args.old is None:
+        for v in policies.history(*where, args.name):
+            note = f": {v['note']}" if v["note"] else ""
+            print(f"Version {v['version']}, {v['created_at']}, {v['actor']}{note}")
+            _say_changes(v["changes"])
+    else:
+        new = args.new or policies.get(*where, args.name)["version"]
+        found = policies.compare(*where, args.name, args.old, new)
+        _say_changes(found)
+        if not found:
+            print("Nothing changed")
+    return 0
+
+
+def _saved_policy(store: Store, project: str, wanted: str) -> str:
+    name, at, version = wanted.partition("@")
+    if at and not (version.isascii() and version.isdigit() and len(version) < 10):
+        raise ContractError("--saved-policy takes a name, or a name and version such as offers@3")
+    text: str = policies.get(store, project, name, int(version) if at else None)["policy_toml"]
+    return text
+
+
 def _admin(args: argparse.Namespace) -> int:
     # A mistyped path must not create an empty database that then "verifies".
-    creates = args.command == "keys" and args.action == "create"
+    creates = (args.command, args.action) in {("keys", "create"), ("policy", "save")}
     if not creates and not args.db.is_file():
         raise ContractError(f"No database at {args.db}. Point --db or HINDSIGHT_DB at it.")
     store = Store(args.db)
@@ -443,6 +502,8 @@ def _admin(args: argparse.Namespace) -> int:
         result = store.verify_events()
         print(result["message"])
         return 0 if result["ok"] else 1
+    if args.command == "policy":
+        return _policy(args, store)
     if args.command == "project":
         store.set_approvals(args.project, args.needed, "cli")
         print(f"Approvals needed by other people in '{args.project}': {args.needed}")
@@ -554,8 +615,11 @@ def main(argv: list[str] | None = None) -> int:
             raise ContractError("--report must end in .html, .md or .json")
         if args.report:  # if this run fails, an earlier verdict must not stay in its place
             args.report.unlink(missing_ok=True)
-        policy = args.policy.read_text(encoding="utf-8-sig")
         store = Store(args.db)
+        if args.policy:
+            policy = args.policy.read_text(encoding="utf-8-sig")
+        else:
+            policy = _saved_policy(store, args.project, args.saved_policy)
         job = prepare(
             store,
             args.logs,

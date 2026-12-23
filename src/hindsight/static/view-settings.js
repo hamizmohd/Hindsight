@@ -1,12 +1,13 @@
 import { id } from "./api.js";
 import { busy, confirmDialog, el, empty, facts, field, pageHead, section, select, status, table, toast, when } from "./dom.js";
 import { count, dateTime } from "./format.js";
+import { policyHref } from "./shared.js";
 
 export async function settingsView(ctx) {
   const { me } = ctx;
   const admin = ctx.can("admin");
-  const [projects, keys, alerts] = await Promise.all([
-    ctx.api("/api/projects"), admin ? ctx.api("/api/keys") : [], admin ? ctx.api("/api/alerts") : null,
+  const [projects, policies, keys, alerts] = await Promise.all([
+    ctx.api("/api/projects"), ctx.api("/api/policies"), admin ? ctx.api("/api/keys") : [], admin ? ctx.api("/api/alerts") : null,
   ]);
   ctx.main.replaceChildren(
     pageHead("Settings"),
@@ -15,6 +16,7 @@ export async function settingsView(ctx) {
       : "No access token is configured, so requests from this computer act as local admin.",
     facts([["Name", me.name], ["Role", me.role]])),
     ...(alerts ? [alertSection(ctx, alerts)] : []),
+    policySection(policies, projects),
     projectSection(ctx, projects, admin),
     admin ? keySection(ctx, keys) : section("Access keys", null,
       el("p", { class: "muted" }, "Only admins can see and manage access keys.")));
@@ -42,6 +44,12 @@ function alertSection(ctx, initial) {
   draw(initial);
   return section("Alerts", null, host, problem);
 }
+
+const policySection = (policies, projects) => section("Saved policies", "Release rules kept under a name. Every change becomes a new version.",
+  policies.length ? table("Saved policies", [{ label: "Policy", row: true }, { label: "Project" }, { label: "Version", num: true }, { label: "Last change" }, { label: "By" }],
+    policies.map((p) => [el("a", { href: policyHref(p) }, p.name), projects.find((x) => x.slug === p.project)?.name ?? p.project, p.version,
+      el("span", {}, when(p.created_at), p.note ? `: ${p.note}` : ""), p.actor]), { stack: true })
+    : empty("No saved policies", "Save the rules of an evaluation from its Record tab, or while you set up a new one."));
 
 function projectSection(ctx, initial, admin) {
   const list = el("div"), problem = el("div");

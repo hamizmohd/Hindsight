@@ -4,6 +4,7 @@ import { count, percent, reader } from "./format.js";
 import { actionsOf, canPair, describing, emptyDraft, fileProblem, gaps, groupable, guess, inWords, likelyOutcome, notYesNo, outcomes, problems, readCsv,
   spoilt, toToml } from "./policy.js";
 import { demoButtons, reportHref } from "./shared.js";
+import { saveForm } from "./view-policy.js";
 
 const HEAD = 512 * 1024; // enough rows to recognise columns without reading a huge file
 const FILES = {
@@ -14,7 +15,7 @@ const FILES = {
 
 // Kept while the page stays open: a refused upload must not cost anyone their work.
 let kept = null;
-const fresh = () => ({ files: {}, heads: {}, faults: {}, form: emptyDraft(), touched: false, named: false, scanned: false, check: null, policy: null, policyName: "", from: null, project: "default" });
+const fresh = () => ({ files: {}, heads: {}, faults: {}, form: emptyDraft(), touched: false, named: false, scanned: false, check: null, policy: null, policyName: "", renames: false, from: null, project: "default" });
 
 export async function newView(ctx) {
   if (!ctx.can("submitter")) {
@@ -22,8 +23,9 @@ export async function newView(ctx) {
       el("p", {}, "Your role can read results but not submit evaluations. Ask an admin for a submitter key."));
     return;
   }
-  const from = ctx.params.get("from");
-  const [projects, earlier] = await Promise.all([ctx.api("/api/projects"), from ? ctx.api(`/api/evaluations/${id(from)}`) : null]);
+  const wanted = ctx.params.get("policy"), from = ctx.params.get("from") ?? wanted;
+  const [projects, policies, earlier] = await Promise.all([ctx.api("/api/projects"), ctx.api("/api/policies"),
+    from && !wanted ? ctx.api(`/api/evaluations/${id(from)}`) : null]);
   if (!kept || (from && kept.from !== from)) kept = fresh();
   const s = kept;
   if (earlier && s.from !== from) {
@@ -31,9 +33,22 @@ export async function newView(ctx) {
       ? { policy: earlier.policy_toml, policyName: `Rules of “${earlier.name}”` } : {});
   }
 
+  /** Take the rules of a saved policy, the newest version unless one is named. */
+  async function load(project, name, version) {
+    const versions = await ctx.api(`/api/policies/${id(project)}/${id(name)}`);
+    const found = version ? versions.find((v) => String(v.version) === version) : versions[0];
+    if (!found) throw new Error(`Policy ${name} has no version ${version}.`);
+    Object.assign(s, { policy: found.policy_toml, policyName: `${name}, version ${found.version}`, renames: true });
+  }
+  if (wanted && s.from !== from) {
+    const [project, name, version] = wanted.split("/");
+    await load(project, name, version);
+    Object.assign(s, { from, project });
+  }
+
   const problem = el("div"), files = el("div", { class: "stack" }), rules = el("div", { class: "stack page" });
   const project = select(projects.map((p) => [p.slug, p.name]), s.project);
-  project.addEventListener("change", () => { s.project = project.value; });
+  project.addEventListener("change", () => { s.project = project.value; draw(); });
 
   const ready = () => s.files.logs && s.files.candidate && !s.faults.logs && !s.faults.candidate && !s.faults.recent;
 
@@ -79,11 +94,19 @@ export async function newView(ctx) {
     return el("div", { class: "stack tight" }, box, s.faults[kind] ? el("div", { role: "alert" }, status("bad", s.faults[kind])) : null);
   }
 
+  const savedOnes = () => {
+    const mine = policies.filter((p) => p.project === s.project);
+    if (!mine.length) return null;
+    const pick = select([["", "Choose a policy"], ...mine.map((p) => [p.name, `${p.name}, version ${p.version}`])], "", { "data-key": "saved-policy" });
+    pick.addEventListener("change", () => pick.value && busy(pick, problem, async () => { await load(s.project, pick.value); draw(); }));
+    return field("saved-policy", "Use a saved policy", pick);
+  };
+
   const own = () => {
     const input = el("input", { type: "file", accept: ".toml", id: "file-policy", "data-key": "file-policy", onchange: async (e) => {
       const file = e.target.files[0];
       if (!file) return;
-      Object.assign(s, { policy: await file.text(), policyName: file.name });
+      Object.assign(s, { policy: await file.text(), policyName: file.name, renames: false });
       draw();
     } });
     return el("div", { class: "drop" }, el("label", { for: "file-policy" }, "Release policy file"),
@@ -114,11 +137,11 @@ export async function newView(ctx) {
     const log = s.heads.logs;
     if (!s.files.logs) {
       return [section("The rules", "Choose the past decisions first. Then you say here what the new model must achieve.",
-        el("details", { "data-key": "own" }, el("summary", {}, "I already have a policy file"), own()))];
+        savedOnes(), el("details", { "data-key": "own" }, el("summary", {}, "I already have a policy file"), own()))];
     }
     if (!log || s.faults.logs || (s.files.candidate && !s.heads.candidate) || s.faults.candidate) {
       return [section("The rules", s.faults.logs || s.faults.candidate ? "Fix the file above first."
-        : "A browser cannot look inside Parquet files, so add a policy file, or choose CSV files to set the rules here.", own())];
+        : "A browser cannot look inside Parquet files, so add a policy file, or choose CSV files to set the rules here.", savedOnes(), own())];
     }
     return builder(log);
   }
@@ -168,7 +191,9 @@ export async function newView(ctx) {
           "aria-describedby": `unit-guard-${i}` }), el("span", { class: "muted", id: `unit-guard-${i}` }, `${unit(c.name)} worse`)) : null);
     };
     const measured = [[d.goal.name, d.goal], ...Object.entries(d.guards)].filter(([n]) => n);
+    const saved = savedOnes();
     return [
+      saved ? section("The rules", "Use rules your team saved, or set them below.", saved) : null,
       section("What the columns mean", "Filled in from the column names. Please check them.", el("div", { class: "columns fields" },
         column("id", "Decision id"), column("action", "Action taken"),
         column("propensity", "Probability of that action", "What the live system used, from 0 to 1."),
@@ -237,13 +262,15 @@ export async function newView(ctx) {
     if (drawn !== s.check) swap(checked, s.check ? checkResult(s.check.result) : null); // read out once, not at every key press
     drawn = s.check;
     restart.hidden = !Object.keys(s.files).length && s.policy == null;
-    nameField.hidden = s.policy != null;
+    nameField.hidden = s.policy != null && !s.renames;
+    keep.hidden = !(done && building());
     const open = preview.querySelector("details")?.open;
     preview.replaceChildren(...(done && building() ? [el("ul", {}, inWords(s.form, s.heads.logs).map((t) => el("li", {}, t))),
       ...unchecked(),
       el("details", { open: Boolean(open) }, el("summary", {}, "Show as a policy file"), el("pre", {}, toToml(s.form, s.heads.logs)))] : []));
   }
 
+  const keep = saveForm(ctx, { project: () => s.project, rules: () => toToml(s.form, s.heads.logs) });
   const nameBox = el("input", { type: "text", maxlength: 200, oninput: () => { s.form.name = nameBox.value; s.named = Boolean(nameBox.value.trim()); refresh(); } });
   const nameField = field("eval-name", "Name", nameBox, "So that others recognise it, for example “Offer model, March”.");
 
@@ -329,7 +356,7 @@ export async function newView(ctx) {
         data.set("logs", s.files.logs);
         data.set("candidate", s.files.candidate);
         if (s.files.recent) data.set("recent", s.files.recent);
-        data.set("policy", new Blob([building() ? toToml(s.form, s.heads.logs) : s.policy], { type: "application/toml" }), "policy.toml");
+        data.set("policy", new Blob([building() ? toToml(s.form, s.heads.logs) : s.renames ? renamed(s.policy, s.form.name) : s.policy], { type: "application/toml" }), "policy.toml");
         data.set("project", s.project);
         const made = await ctx.api("/api/evaluations", { method: "POST", form: data });
         s.named = false; // the next model gets its own name
@@ -356,10 +383,16 @@ export async function newView(ctx) {
     rules,
     el("section", { class: "card stack" }, el("h2", {}, "Check and start"),
       el("div", { class: "columns" }, nameField, field("new-project", "Project", project)),
-      issues, preview, problem, el("div", { class: "actions" }, go, test),
+      issues, preview, keep, problem, el("div", { class: "actions" }, go, test),
       el("p", { class: "hint", id: "test-hint" }, "The log check works without a new model. It shows what this log could prove, records nothing and uses up no attempt."), checked),
     el("details", { class: "card" }, el("summary", {}, "No files yet? Try simulated data"), el("div", { class: "stack" }, demoProblem, demos)));
   draw();
+}
+
+/** A saved policy judges many models, so each evaluation gets the model's name. The rules stay the same. */
+function renamed(toml, name) {
+  const top = toml.split(/^\s*\[/m)[0], line = /^[ \t]*name[ \t]*=[ \t]*("(?:[^"\\\n]|\\.)*"|'[^'\n]*')/m;
+  return name.trim() && line.test(top) ? toml.replace(line, () => `name = ${JSON.stringify(name.trim())}`) : toml;
 }
 
 const nameOf = (file) => (file ? file.name.replace(/\.[^.]+$/, "").replaceAll(/[_-]+/g, " ") : "");
