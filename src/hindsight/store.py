@@ -22,7 +22,7 @@ from typing import Any
 from .audit import primary_of, state_problem, text_digest
 from .errors import ContractError
 
-VERSION = 5
+VERSION = 6
 ABANDONED = timedelta(days=1)  # no evaluation runs this long, so its process is gone
 
 _TABLES = (
@@ -119,6 +119,8 @@ _V4 = ("CREATE TABLE derived_logs (fingerprint TEXT PRIMARY KEY, parent TEXT NOT
 
 # The last event sent as an alert. Bookkeeping, not history, so it is outside the audit trail.
 _V5 = ("CREATE TABLE alert_position (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL)",)
+
+_V6 = ("ALTER TABLE evaluations ADD COLUMN signature TEXT",)
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 KEY_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,100}")
@@ -248,7 +250,8 @@ class Store:
             for statement in (
                 *(_V3 if version < 3 else ()),
                 *(_V4 if version < 4 else ()),
-                *_V5,
+                *(_V5 if version < 5 else ()),
+                *_V6,
             ):
                 db.execute(statement)
             if version >= 2:  # _to_v2 has just written them otherwise
@@ -384,8 +387,11 @@ class Store:
             )
         return run, int(previous), first_rules == rules
 
-    def finish(self, run: str, report: dict[str, Any]) -> None:
+    def finish(
+        self, run: str, report: dict[str, Any], signature: dict[str, str] | None = None
+    ) -> None:
         text = json.dumps(report, allow_nan=False)
+        seal = canonical(signature) if signature else None
         with self.write() as db:
             row = db.execute(
                 "SELECT actor FROM evaluations WHERE id = ? AND status = 'running'", (run,)
@@ -394,8 +400,8 @@ class Store:
                 raise ContractError("This run was closed before it finished. Submit it again.")
             db.execute(
                 "UPDATE evaluations SET status = 'done', verdict = ?, report = ?, "
-                "primary_metric = ? WHERE id = ?",
-                (report["verdict"], text, primary_of(report), run),
+                "primary_metric = ?, signature = ? WHERE id = ?",
+                (report["verdict"], text, primary_of(report), seal, run),
             )
             add_event(
                 db,
@@ -405,6 +411,7 @@ class Store:
                 {
                     "verdict": report["verdict"],
                     "report_sha256": hashlib.sha256(text.encode()).hexdigest(),
+                    **({"signature_sha256": text_digest(seal)} if seal else {}),
                 },
             )
 
@@ -488,6 +495,7 @@ class Store:
         item = dict(row)
         del item["primary_metric"]
         item["report"] = json.loads(item["report"]) if item["report"] else None
+        item["signature"] = json.loads(item["signature"]) if item["signature"] else None
         return item
 
     def recent(

@@ -209,6 +209,7 @@ def test_lists_learn_which_metrics_are_rates_when_an_older_database_is_opened(tm
         (json.dumps({**old, "min_improvement": 0.0}),),
     )
     db.execute("DROP TABLE alert_position")
+    db.execute("ALTER TABLE evaluations DROP COLUMN signature")
     db.execute("PRAGMA user_version = 4")
     db.commit()
     db.close()

@@ -25,7 +25,10 @@ def verdict_problem(row: sqlite3.Row, finished: dict[str, Any] | None) -> str | 
     if row["verdict"] != finished.get("verdict") or row["status"] != "done":
         return "shows a different verdict from the one recorded"
     digest = hashlib.sha256((row["report"] or "").encode()).hexdigest()
-    return None if digest == finished.get("report_sha256") else "has an altered report"
+    if digest != finished.get("report_sha256"):
+        return "has an altered report"
+    seal = text_digest(row["signature"]) if row["signature"] else None
+    return None if seal == finished.get("signature_sha256") else "has an altered signature"
 
 
 def scales_of(report: dict[str, Any]) -> dict[str, str]:

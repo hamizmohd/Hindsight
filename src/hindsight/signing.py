@@ -97,7 +97,7 @@ def new_key(path: Path) -> str:
 
 def public_key(path: Path) -> str:
     if not path.is_file():
-        raise ContractError(f"There is no signing key at {path}")
+        raise ContractError(f"There is no signing key {path.name}. Check {KEY_VARIABLE}")
     # -P "" fails at once for a key with a passphrase, instead of asking for it.
     shown = _call("-y", "-P", "", "-f", str(path))
     if shown.returncode:

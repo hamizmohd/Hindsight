@@ -127,3 +127,63 @@ def test_a_program_in_the_current_folder_is_not_run(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f".{signing.os.pathsep}")
     with pytest.raises(ContractError, match="part of OpenSSH"):
         signing._program()
+
+
+@pytest.fixture
+def files(tmp_path):
+    from hindsight.demo import write_demo
+
+    return write_demo("better", tmp_path)
+
+
+def judge(tmp_path, files):
+    from hindsight.service import execute, prepare
+    from hindsight.store import Store
+
+    store = Store(tmp_path / "h.db")
+    job = prepare(store, files[0], files[1], files[2].read_text(encoding="utf-8"), "cli")
+    execute(store, job)
+    return store, store.get(job.run)
+
+
+def test_every_recorded_verdict_is_signed_when_a_key_is_set(tmp_path, files, keys, monkeypatch):
+    monkeypatch.setenv(signing.KEY_VARIABLE, str(keys[0][0]))
+    store, saved = judge(tmp_path, files)
+    downloaded = json.loads(json.dumps(saved))
+    assert signing.verify(downloaded, [keys[0][1]])["genuine"]
+    assert store.verify_events()["ok"]
+
+    monkeypatch.delenv(signing.KEY_VARIABLE)
+    files[1].write_text(files[1].read_text() + "\n")  # another file, so a second run
+    assert judge(tmp_path, files)[1]["signature"] is None
+    assert store.verify_events()["ok"]
+
+
+def test_a_removed_or_replaced_signature_shows_in_the_audit_trail(
+    tmp_path, files, keys, monkeypatch
+):
+    from hindsight.service import start_rollout
+
+    monkeypatch.setenv(signing.KEY_VARIABLE, str(keys[0][0]))
+    store, saved = judge(tmp_path, files)
+    for value in (None, "{}"):
+        with store.write() as db:
+            db.execute("UPDATE evaluations SET signature = ?", (value,))
+        assert "has an altered signature" in store.verify_events()["message"]
+        with pytest.raises(ContractError, match="altered signature"):
+            start_rollout(store, saved["id"], {"decisions_per_unit": 1}, "cli")
+
+
+def test_a_verdict_that_cannot_be_signed_is_not_recorded(tmp_path, files, monkeypatch):
+    from hindsight.store import Store
+
+    monkeypatch.setenv(signing.KEY_VARIABLE, str(tmp_path / "gone"))
+    with pytest.raises(ContractError, match="no signing key"):
+        judge(tmp_path, files)
+    assert Store(tmp_path / "h.db").recent() == []  # found before anything was recorded
+
+    monkeypatch.setattr(signing, "public_key", lambda _: "ssh-ed25519 AAAA")  # lost meanwhile
+    with pytest.raises(ContractError, match="could not be signed"):
+        judge(tmp_path, files)
+    (run,) = Store(tmp_path / "h.db").recent()
+    assert (run["status"], run["verdict"]) == ("failed", None)

@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from . import slates
+from . import signing, slates
 from .audit import decision_digest, finished_event, migrated_rows, scales_of, verdict_problem
 from .compare import MAX_CANDIDATES, Comparison, compare
 from .config import ReleasePolicy, parse_policy, rules_id
@@ -60,6 +60,8 @@ def prepare(
 ) -> Job:
     """`parent` is the log that `logs` was taken from: its budget and rules apply."""
     policy = parse_policy(policy_toml)
+    if key := signing.configured_key():
+        signing.public_key(key)  # now, because a run that fails later has cost the user's time
     kind = policy.choice.kind if policy.choice else "action"
     if recent is not None and kind != "action":
         raise ContractError("A recent traffic file needs a policy with features")
@@ -131,10 +133,18 @@ def _recorded(store: Store, job: Job) -> Iterator[None]:
         raise
 
 
+def _finish(store: Store, job: Job, report: dict[str, Any]) -> None:
+    """Record the verdict, signed if a key is set. A verdict that should be signed but cannot be is
+    not recorded at all: an unsigned one would look like a forgery."""
+    key = signing.configured_key()
+    item = store.get(job.run) if key else None
+    store.finish(job.run, report, signing.sign(item, report, key) if item and key else None)
+
+
 def execute(store: Store, job: Job) -> dict[str, Any]:
     with _recorded(store, job):
         report = judge_job(job)
-        store.finish(job.run, report)
+        _finish(store, job, report)
     return report
 
 
@@ -198,7 +208,7 @@ def compare_candidates(
         job = prepare(store, logs, path, policy_toml, "cli", project=project, actor=actor)
         with _recorded(store, job):
             report = _verdict(job)
-            store.finish(job.run, {**report.to_dict(), "inputs": _inputs(job)})
+            _finish(store, job, {**report.to_dict(), "inputs": _inputs(job)})
         judged.append((name, report))
     return compare(judged)
 
