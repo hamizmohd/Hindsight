@@ -1,6 +1,6 @@
 import { query } from "./api.js";
-import { el, empty, errorBox, pageHead, select, skeleton } from "./dom.js";
-import { dateTime } from "./format.js";
+import { el, empty, errorBox, pageHead, select, skeleton, swap } from "./dom.js";
+import { counted, dateTime } from "./format.js";
 import { evaluationList } from "./shared.js";
 
 const PAGE = 25;
@@ -44,7 +44,7 @@ export async function evaluationsView(ctx) {
     }
   }
   const checkbox = (r) => {
-    const box = el("input", { type: "checkbox", value: r.id, "data-done": String(r.status === "done"),
+    const box = el("input", { type: "checkbox", value: r.id, "data-done": String(r.status === "done"), "data-key": `pick-${r.id}`,
       "aria-label": `Compare ${r.name}, ${dateTime(r.created_at)}` });
     box.checked = chosen.has(r.id);
     box.addEventListener("change", () => {
@@ -64,11 +64,11 @@ export async function evaluationsView(ctx) {
           ...(ctx.can("submitter") ? [el("a", { class: "button primary", href: "#/tour" }, "Take the tour"),
             el("a", { class: "button", href: "#/new" }, "New evaluation")] : [])));
     } else {
-      const older = el("button", { type: "button", class: "button" }, "Load older");
+      const older = el("button", { type: "button", class: "button", "data-key": "older" }, "Load older");
       older.addEventListener("click", () => load(true));
-      results.replaceChildren(evaluationList(rows, { projects, extra: checkbox }), more ? el("div", {}, older) : "");
+      swap(results, evaluationList(rows, { projects, extra: checkbox }), more ? el("div", {}, older) : null);
     }
-    announce.textContent = `${rows.length}${more ? " or more" : ""} evaluations, newest first.`;
+    announce.textContent = more ? `${rows.length} or more evaluations, newest first.` : `${counted(rows.length, "evaluation")}, newest first.`;
     start.hidden = picking || rows.filter((r) => r.status === "done").length < 2;
     sync();
   };
@@ -92,6 +92,18 @@ export async function evaluationsView(ctx) {
     }
   }
 
+  /** Runs that were still being judged when this list was drawn get their answer without a reload. */
+  async function refresh() {
+    const mine = request, key = shown;
+    if (key !== query(filters) || !rows.some((r) => r.status === "running")) return;
+    const page = await ctx.api(`/api/evaluations${query({ ...filters, limit: Math.min(200, Math.max(PAGE, rows.length)) })}`);
+    if (mine !== request || document.querySelector("dialog[open]")) return;
+    const fresh = new Map(page.map((r) => [r.id, r]));
+    if (!rows.some((r) => fresh.has(r.id) && fresh.get(r.id).status !== r.status)) return;
+    rows = rows.map((r) => fresh.get(r.id) ?? r);
+    draw();
+  }
+
   const change = (key, value) => {
     filters[key] = value;
     history.replaceState(null, "", `#/evaluations${query(filters)}`);
@@ -103,7 +115,7 @@ export async function evaluationsView(ctx) {
   const verdictBox = select([["", "All verdicts"], ["approve", "Approved"], ["block", "Blocked"],
     ["insufficient_evidence", "Not enough evidence"]], filters.verdict, { "aria-label": "Verdict", id: "filter-verdict" });
   verdictBox.addEventListener("change", () => change("verdict", verdictBox.value));
-  const search = el("input", { type: "search", maxlength: 200, placeholder: "Search by name or id",
+  const search = el("input", { type: "search", maxlength: 200, placeholder: "Name or id",
     "aria-label": "Search by name or id", id: "filter-text" });
   search.value = filters.q;
   search.addEventListener("input", () => {
@@ -118,4 +130,5 @@ export async function evaluationsView(ctx) {
       several ? el("div", { class: "field" }, project) : null),
     results, bar);
   await load(false);
+  ctx.poll(refresh, 3000);
 }

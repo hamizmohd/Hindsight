@@ -1,5 +1,9 @@
 # Hindsight
 
+[![CI](https://github.com/hamizmohd/Hindsight/actions/workflows/ci.yml/badge.svg)](https://github.com/hamizmohd/Hindsight/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
+
 **A release gate for decision models. It judges a new model from decisions you already logged,
 before any customer sees it, then watches its rollout.**
 
@@ -14,6 +18,8 @@ done, and answers with one of three verdicts:
 | **Not enough evidence** | The log cannot support an answer, and the report says why | 2 |
 
 It runs on your own machine. There are no API keys, paid services or uploads to anyone.
+
+![A verdict: the cheaper language-model router is approved](docs/images/report.png)
 
 ## Try it
 
@@ -34,16 +40,20 @@ approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instea
 
 | Question | Where |
 |---|---|
+| Is my log good enough, before I build a model? | `hindsight check` |
 | Is the new model better, on every metric that matters? | `hindsight evaluate` |
-| Does it hurt one group while the average improves? | segments in the policy |
+| Does it hurt one group while the average improves? | segments in the policy, also combined (`pairs = true`) |
 | Is the log still like today's traffic? | freshness check, `--recent` |
 | How wrong may the logged probabilities be before the answer flips? | every report |
 | Which of these five candidates should ship? | `hindsight compare` |
 | Is there a better policy hiding in the log? | `hindsight improve` |
 | Is it going well in production? May I look every hour? | `hindsight rollout`, Rollouts page |
+| Can someone else confirm the verdict from the files alone? | `hindsight replay` |
 | Who approved what, and was it changed later? | `hindsight audit verify`, Audit page |
 
-It handles single choices, ranked lists and numbers such as prices.
+It handles single choices, ranked lists and numbers such as prices. That includes routers that choose a
+language model per request: `hindsight demo llm-router` asks whether sending easy requests to a small
+model saves money without worse answers.
 
 In a deployment pipeline the exit code is the decision (3 means an error, never a verdict):
 
@@ -172,14 +182,35 @@ run rollouts, admins manage projects and keys.
 rolled back, blocked or approved, or when the traffic split is wrong. With `HINDSIGHT_WEBHOOK_SECRET`
 every message is signed, so the receiver can tell that it is genuine. Settings has a test button.
 
+## Check the log first
+
+You do not need a new model to find out whether your log can judge one:
+
+```
+hindsight check --logs demo/logs.csv --policy demo/policy.toml
+```
+
+It says whether the live system explored enough, whether the logged probabilities are believable, and
+the smallest change this log could prove. It records nothing and uses none of the log's three attempts.
+The same check is a button on the New evaluation page.
+
+## Confirm a verdict
+
+Download a report as JSON. Anyone with that file and the original data can recompute it, without your
+server or its database. Exit code 0 means every number was reproduced, 1 means something differs:
+
+```
+hindsight replay hindsight-1a2b3c4d.json --logs demo/logs.csv --candidate demo/candidate.csv
+```
+
 ## Limits
 
 An approval means "safe enough to start a gradual rollout", not "skip the A/B test". Harm to a tiny
 group the old system never explored can go unnoticed, and effects that build up over time are not
 measured. [docs/DESIGN.md](docs/DESIGN.md) covers the methods and every known limit.
 
-The Docker image and the GitHub workflow have not been run yet; everything else here was tested on
-Windows 11 with Python 3.12.
+The test suite runs on Linux and Windows with Python 3.11 and 3.13, and the Docker image is built and
+started on every change. The load figures come from one Windows laptop. No company uses it yet.
 
 ## Development
 
@@ -195,6 +226,7 @@ pytest -n auto && ruff check . && mypy
 | `engine.py`, `segments.py`, `sensitivity.py`, `drift.py` | the estimates behind a verdict |
 | `slates.py`, `continuous.py`, `weighted.py` | ranked lists and numbers |
 | `gate.py` | evidence checks and the verdict |
+| `preflight.py`, `replay.py` | checking a log first; recomputing a verdict |
 | `compare.py`, `improve.py` | several candidates; learning a better one |
 | `rollout.py` | live decisions that stay valid however often you look |
 | `store.py`, `audit.py`, `auth.py` | history, budget, audit trail, keys |

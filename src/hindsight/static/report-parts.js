@@ -7,9 +7,9 @@ import { count, fixed, isNum, percent, reader } from "./format.js";
 const SHOWN = 20;
 
 const unreliable = (report) => (report.checks.some((c) => !c.passed)
-  ? el("p", {}, status("warn", "The evidence checks failed, so do not rely on what follows.")) : null);
+  ? el("p", {}, status("warn", "The data checks failed, so do not rely on what follows.")) : null);
 
-/** Groups beyond their limit, worst first. None when the evidence checks failed. */
+/** Groups beyond their limit, worst first. None when the data checks failed. */
 export function hurtGroups(report) {
   if (report.checks.some((c) => !c.passed)) return [];
   return (report.segments ?? []).flatMap((g) => g.metrics
@@ -53,7 +53,7 @@ export function segmentSection(item) {
       : null;
     host.replaceChildren(
       el("p", {}, `Of ${rows.length} ${rows.length === 1 ? "group" : "groups"}: ` + [["fail", "beyond the limit"],
-        ["uncertain", "not proven"], ["pass", "within it"], ["not_judged", "too small to judge"]]
+        ["uncertain", "not clear yet"], ["pass", "within it"], ["not_judged", "too small to judge"]]
         .filter(([o]) => tally(o)).map(([o, words]) => `${tally(o)} ${words}`).join(", ") + "."),
       intervalChart({
         label: `Improvement in ${metric} by group, worst first`,
@@ -64,7 +64,7 @@ export function segmentSection(item) {
           muted: r.m.outcome === "not_judged", estimate: r.m.estimate, low: r.m.low, high: r.m.high,
           tip: describe(r) })),
         columns: [{ label: "Group", row: true }, { label: "Decisions", num: true },
-          { label: "Useful decisions", num: true }, { label: "Change", num: true },
+          { label: "Decisions that count", num: true }, { label: "Change", num: true },
           { label: "Likely range", num: true }, { label: "Limit" }, { label: "Result" }],
         tableRows: rows.map(({ group: g, m }) => [`${g.column}: ${g.value}`, count(g.decisions),
           count(g.effective_sample), read(m).effect(m.estimate), read(m).range(m.low, m.high),
@@ -123,14 +123,14 @@ export function driftSection(item) {
       outcome(recent.level),
       ...[...recent.findings, ...recent.notes].map((t) => el("p", {}, t)),
       recent.features.length ? table("Inputs compared with recent traffic", [{ label: "Input", row: true },
-        { label: "Result" }, { label: "Stability index", num: true }, { label: "Finding" }],
+        { label: "Result" }, { label: "Shift score", num: true }, { label: "Finding" }],
       recent.features.map((f) => [f.name, outcome(f.level), fixed(f.psi, 3), f.finding]),
       { stack: true }) : null) : null);
 }
 
 export function sensitivitySection(item) {
   const report = item.report;
-  const title = "What if the recorded probabilities are off?";
+  const title = "What if the logging is wrong?";
   const s = report.sensitivity;
   if (!s?.curve?.length) {
     return section(title, null, el("p", { class: "muted" },

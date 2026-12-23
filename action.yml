@@ -16,8 +16,8 @@ inputs:
   database:
     description: >-
       Audit database. It enforces the candidate budget and fixed rules, so it must survive between
-      runs (restore and save it with actions/cache, or use a self-hosted runner). A fresh database
-      every run lets people retry until something passes.
+      runs, also after a failed gate (see docs/INTEGRATION.md, or use a self-hosted runner). A fresh
+      database every run lets people retry until something passes.
     required: false
     default: hindsight.db
   project:
@@ -41,15 +41,20 @@ outputs:
 runs:
   using: composite
   steps:
+    # Later steps of the caller keep their own Python.
     - uses: actions/setup-python@v5
+      id: python
       with:
+        update-environment: false
         python-version: ${{ inputs.python-version }}
 
     # A private environment, so the caller's Python packages are neither used nor changed.
     - name: Install Hindsight
       shell: bash
+      env:
+        HS_PYTHON: ${{ steps.python.outputs.python-path }}
       run: |
-        python -I -m venv "$RUNNER_TEMP/hindsight-venv"
+        "$HS_PYTHON" -I -m venv "$RUNNER_TEMP/hindsight-venv"
         if [ -x "$RUNNER_TEMP/hindsight-venv/bin/python" ]; then
           PY="$RUNNER_TEMP/hindsight-venv/bin/python"
         else

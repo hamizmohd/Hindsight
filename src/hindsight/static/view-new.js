@@ -1,8 +1,8 @@
 import { id } from "./api.js";
-import { busy, confirmDialog, el, field, pageHead, section, select, status, swap } from "./dom.js";
-import { count } from "./format.js";
-import { actionsOf, describing, emptyDraft, fileProblem, gaps, groupable, guess, inWords, likelyOutcome, outcomes, problems, readCsv,
-  toToml } from "./policy.js";
+import { busy, confirmDialog, el, field, pageHead, section, select, status, swap, table } from "./dom.js";
+import { count, percent, reader } from "./format.js";
+import { actionsOf, canPair, describing, emptyDraft, fileProblem, gaps, groupable, guess, inWords, likelyOutcome, notYesNo, outcomes, problems, readCsv,
+  spoilt, toToml } from "./policy.js";
 import { demoButtons, reportHref } from "./shared.js";
 
 const HEAD = 512 * 1024; // enough rows to recognise columns without reading a huge file
@@ -14,7 +14,7 @@ const FILES = {
 
 // Kept while the page stays open: a refused upload must not cost anyone their work.
 let kept = null;
-const fresh = () => ({ files: {}, heads: {}, faults: {}, form: emptyDraft(), touched: false, policy: null, policyName: "", from: null, project: "default" });
+const fresh = () => ({ files: {}, heads: {}, faults: {}, form: emptyDraft(), touched: false, named: false, scanned: false, check: null, policy: null, policyName: "", from: null, project: "default" });
 
 export async function newView(ctx) {
   if (!ctx.can("submitter")) {
@@ -26,8 +26,9 @@ export async function newView(ctx) {
   const [projects, earlier] = await Promise.all([ctx.api("/api/projects"), from ? ctx.api(`/api/evaluations/${id(from)}`) : null]);
   if (!kept || (from && kept.from !== from)) kept = fresh();
   const s = kept;
-  if (earlier?.policy_toml && s.from !== from) {
-    Object.assign(s, { from, policy: earlier.policy_toml, policyName: `Rules of “${earlier.name}”`, project: earlier.project ?? "default" });
+  if (earlier && s.from !== from) {
+    Object.assign(s, { from, project: earlier.project ?? "default" }, earlier.policy_toml
+      ? { policy: earlier.policy_toml, policyName: `Rules of “${earlier.name}”` } : {});
   }
 
   const problem = el("div"), files = el("div", { class: "stack" }), rules = el("div", { class: "stack page" });
@@ -39,6 +40,8 @@ export async function newView(ctx) {
   async function take(kind, file) {
     s.files[kind] = file;
     s.heads[kind] = s.faults[kind] = null;
+    if (kind === "logs") Object.assign(s, { scanned: false, check: null });
+    if (kind === "candidate" && !s.named) s.form.name = nameOf(file);
     if (/\.csv$/i.test(file.name)) {
       const head = readCsv(await file.slice(0, HEAD).text(), file.size <= HEAD);
       s.heads[kind] = head;
@@ -95,10 +98,12 @@ export async function newView(ctx) {
     refresh();
   }
 
-  let said = null;
+  let said = null, uploading = false, drawn = null;
   const issues = el("div", { role: "status" });
   const preview = el("div", { class: "stack" });
   const go = el("button", { type: "button", class: "button primary" }, "Evaluate");
+  const test = el("button", { type: "button", class: "button", "aria-describedby": "test-hint" }, "Check the log only");
+  const checked = el("div", { role: "status" });
 
   function rulesParts() {
     if (s.policy != null) {
@@ -107,11 +112,11 @@ export async function newView(ctx) {
       el("details", { "data-key": "policy-text" }, el("summary", {}, "Show the rules"), el("pre", {}, s.policy)))];
     }
     const log = s.heads.logs;
-    if (!s.files.logs || !s.files.candidate) {
-      return [section("The rules", "Choose both files first. Then you say here what the new model must achieve.",
+    if (!s.files.logs) {
+      return [section("The rules", "Choose the past decisions first. Then you say here what the new model must achieve.",
         el("details", { "data-key": "own" }, el("summary", {}, "I already have a policy file"), own()))];
     }
-    if (!log || s.faults.logs || !s.heads.candidate || s.faults.candidate) {
+    if (!log || s.faults.logs || (s.files.candidate && !s.heads.candidate) || s.faults.candidate) {
       return [section("The rules", s.faults.logs || s.faults.candidate ? "Fix the file above first."
         : "A browser cannot look inside Parquet files, so add a policy file, or choose CSV files to set the rules here.", own())];
     }
@@ -150,7 +155,7 @@ export async function newView(ctx) {
       chosen(d, key, [optional ? ["", "None: every row is separate"] : none, ...names], { "data-key": `col-${key}` }, true), hint);
     const way = (m, key, name) => chosen(m, "direction", [["increase", "Higher is better"], ["decrease", "Lower is better"]],
       { "data-key": `way-${key}`, "aria-label": `Better direction for ${name}` });
-    const groups = groupable(log, d);
+    const groups = groupable(log, d), spoiled = spoilt(log, d);
     const rest = possible.filter((c) => c.name !== d.goal.name);
     const likely = rest.filter(likelyOutcome), others = rest.filter((c) => !likelyOutcome(c));
     const guard = (c, i) => {
@@ -173,6 +178,8 @@ export async function newView(ctx) {
       section("What the new model must achieve", null,
         field("goal", "Main goal", chosen(d.goal, "name", [["", "Choose an outcome"], ...possible.map((c) => [c.name, c.name])],
           { "data-key": "goal" }, true)),
+        spoiled.length ? el("p", { class: "hint" }, "Not offered, because an outcome must be a number in every row: " +
+          `${spoiled.slice(0, 4).map((c) => `“${c.name}” ${c.flaw}`).join("; ")}${spoiled.length > 4 ? `; and ${spoiled.length - 4} more` : ""}.`) : null,
         d.goal.name ? el("div", { class: "inline" }, way(d.goal, "goal", d.goal.name), el("label", { for: "goal-limit" }, "must improve by more than"),
           typed(d.goal, "limit", { id: "goal-limit", class: "short", "data-key": "goal-limit", "aria-describedby": "goal-unit" }), el("span", { class: "muted", id: "goal-unit" }, unit(d.goal.name))) : null,
         el("fieldset", { class: "stack tight" }, el("legend", {}, "Must not get worse"),
@@ -182,6 +189,7 @@ export async function newView(ctx) {
       section("No group may be hurt", "An average can hide that one group loses. Choose the groups to check, such as device or country.",
         groups.length ? el("div", { class: "inline" }, groups.map((c) => tick(`${c.name} (${c.distinct})`, d.groups.includes(c.name), `group-${c.name}`,
           (on) => { d.groups = toggle(d.groups, c.name, on); }))) : el("p", { class: "muted" }, "This log has no column that looks like a group."),
+        canPair(d) ? tick(`Also check every combination, such as one ${d.groups[0]} within one ${d.groups[1]}`, d.pairs, "pairs", (on) => { d.pairs = on; }) : null,
         d.groups.length ? measured.map(([name, m], i) => el("div", { class: "inline" }, el("label", { for: `in-${name}` }, `${name} may get worse in a group by at most`),
           typed(m, "group", { id: `in-${name}`, class: "short", placeholder: "no limit", "data-key": `in-${name}`,
             "aria-describedby": `unit-group-${i}` }), el("span", { class: "muted", id: `unit-group-${i}` }, unit(name)))) : null),
@@ -189,7 +197,7 @@ export async function newView(ctx) {
         el("div", { class: "columns" },
           field("budget", "How many models will you judge with this log?", typed(d, "budget", { "data-key": "budget", inputmode: "numeric" }),
             "More models need stronger evidence, because trying often finds luck."),
-          field("error", "Accepted chance of a wrong approval, in percent", typed(d, "error", { "data-key": "error" }))),
+          field("error", "Risk of approving a bad model, in percent", typed(d, "error", { "data-key": "error" }))),
         tick("Some actions are not always possible, for example out of stock", d.restricted, "restricted", (on) => { d.restricted = on; }),
         describing(log, d).length ? el("fieldset", { class: "stack tight" }, el("legend", {}, "Numbers known before the decision"),
           el("p", { class: "hint" }, "They sharpen the result. Never tick something that was only known afterwards."),
@@ -217,12 +225,17 @@ export async function newView(ctx) {
   const unchecked = () => gaps(s.form, s.heads.logs).map((t) => el("div", {}, status("warn", t)));
 
   function refresh() {
-    const list = faults(), done = !list.length;
+    const list = uploading ? ["Uploading…"] : faults(), done = !list.length;
     const key = done ? "ready" : list.join("|");
     if (key !== said) issues.replaceChildren(...(done ? [status("good", "Ready to evaluate")]
       : [el("p", { class: "muted" }, "Still needed:"), el("ul", {}, list.slice(0, 4).map((t) => el("li", {}, t)))]));
     said = key; // unchanged problems are not read out again at every key press
     go.setAttribute("aria-disabled", String(!done));
+    const able = !uploading && logRules() != null;
+    test.setAttribute("aria-disabled", String(!able));
+    if (s.check && s.check.rules !== logRules()) s.check = null;
+    if (drawn !== s.check) swap(checked, s.check ? checkResult(s.check.result) : null); // read out once, not at every key press
+    drawn = s.check;
     restart.hidden = !Object.keys(s.files).length && s.policy == null;
     nameField.hidden = s.policy != null;
     const open = preview.querySelector("details")?.open;
@@ -231,11 +244,76 @@ export async function newView(ctx) {
       el("details", { open: Boolean(open) }, el("summary", {}, "Show as a policy file"), el("pre", {}, toToml(s.form, s.heads.logs)))] : []));
   }
 
-  const nameBox = el("input", { type: "text", maxlength: 200, oninput: () => { s.form.name = nameBox.value; refresh(); } });
+  const nameBox = el("input", { type: "text", maxlength: 200, oninput: () => { s.form.name = nameBox.value; s.named = Boolean(nameBox.value.trim()); refresh(); } });
   const nameField = field("eval-name", "Name", nameBox, "So that others recognise it, for example “Offer model, March”.");
+
+  /** The rules as far as the log alone decides them, or null while they are incomplete. */
+  function logRules() {
+    if (!s.files.logs || s.faults.logs) return null;
+    if (s.policy != null) return s.policy;
+    if (!s.heads.logs) return null;
+    const draft = { ...s.form, name: "Log check", ordered: s.form.ordered || "no" };
+    return problems(draft, s.heads.logs, null).length ? null : toToml(draft, s.heads.logs);
+  }
+
+  /** Limits depend on which outcomes are yes or no, so a large file is read to the end once. */
+  async function scan() {
+    const log = s.heads.logs, file = s.files.logs;
+    if (s.scanned || s.policy != null || !log || file.size <= HEAD) return true;
+    const used = [[s.form.goal.name, s.form.goal], ...Object.entries(s.form.guards)].filter(([n]) => log.columns.find((c) => c.name === n)?.yesNo);
+    const wrong = await notYesNo(file.stream().pipeThrough(new TextDecoderStream()), log, used.map(([n]) => n));
+    for (const [name, m] of used.filter(([n]) => wrong.includes(n))) {
+      log.columns.find((c) => c.name === name).yesNo = false;
+      Object.assign(m, { limit: "", group: "" });
+    }
+    if (!wrong.length) { s.scanned = true; return true; }
+    draw();
+    problem.replaceChildren(el("div", { role: "alert" }, status("warn", `Further down, ${wrong.join(" and ")} holds other values than 0 and 1. ` +
+      "Its limits are in its own units, not in percentage points. Please enter them again.")));
+    return false;
+  }
+
+  /** What the log could prove, before any model is judged. */
+  function checkResult(r) {
+    const [tone, title] = { good: ["good", "This log can judge a new model"], weak: ["warn", "This log can judge some models"],
+      bad: ["bad", "This log cannot judge a new model yet"] }[r.level];
+    const notes = r.findings.filter((f) => f.level !== "good"), fine = r.findings.filter((f) => f.level === "good");
+    const row = (f) => el("li", {}, status({ good: "good", weak: "warn", bad: "bad" }[f.level], f.title), el("p", { class: "sub" }, f.detail));
+    return el("div", { class: "stack log-check", "data-key": "log-check", role: "group", "aria-label": "Result of the log check" },
+      el("h3", {}, status(tone, title)),
+      notes.length ? el("ul", { class: "rows" }, notes.map(row)) : null,
+      r.metrics.length ? el("p", {}, "The smallest real improvement it would probably recognise, or the smallest allowed loss it could confirm:") : null,
+      r.metrics.length ? table("Smallest change this log could prove", [{ label: "If the new model changes", row: true },
+        ...r.metrics.map((m) => ({ label: m.name, num: true }))], r.metrics[0].detectable.map((d, i) => [d.share === 1 ? "Every decision" : `${percent(d.share)} of decisions`,
+        ...r.metrics.map((m) => reader({ scale: m.scale, direction: "increase" }, m.detectable.map((x) => x.effect)).effect(m.detectable[i].effect).replace(/^\+/, ""))]),
+      { stack: true }) : null,
+      r.metrics.length ? el("p", { class: "hint" }, "Anything smaller would probably end in “Not enough evidence”. More decisions make the numbers smaller.") : null,
+      fine.length ? el("details", { "data-key": "check-fine" }, el("summary", {}, `${fine.length} checks passed`), el("ul", { class: "rows" }, fine.map(row))) : null);
+  }
+
+  test.addEventListener("click", () => {
+    if (test.getAttribute("aria-disabled") === "true") return;
+    busy(test, problem, async () => {
+      test.textContent = "Checking the log…";
+      try {
+        if (!(await scan())) return;
+        const rules = logRules(), data = new FormData();
+        data.set("logs", s.files.logs);
+        data.set("policy", new Blob([rules], { type: "application/toml" }), "policy.toml");
+        s.check = { rules, result: await ctx.api("/api/check", { method: "POST", form: data }) };
+        refresh();
+        checked.scrollIntoView({ block: "nearest" });
+      } finally {
+        test.textContent = "Check the log only";
+      }
+    });
+  });
 
   go.addEventListener("click", async () => {
     if (go.getAttribute("aria-disabled") === "true") return;
+    let settled = false;
+    await busy(go, problem, async () => { settled = await scan(); });
+    if (!settled) return;
     const words = building() ? inWords(s.form, s.heads.logs) : null;
     const answer = await confirmDialog({ title: "Evaluate with these rules?", confirm: "Evaluate", body: [
       words ? el("ul", {}, words.map((t) => el("li", {}, t))) : `Rules: ${s.policyName}.`,
@@ -245,6 +323,7 @@ export async function newView(ctx) {
     if (answer == null) return;
     await busy(go, problem, async () => {
       go.textContent = "Uploading…";
+      uploading = true;
       try {
         const data = new FormData();
         data.set("logs", s.files.logs);
@@ -253,11 +332,14 @@ export async function newView(ctx) {
         data.set("policy", new Blob([building() ? toToml(s.form, s.heads.logs) : s.policy], { type: "application/toml" }), "policy.toml");
         data.set("project", s.project);
         const made = await ctx.api("/api/evaluations", { method: "POST", form: data });
+        s.named = false; // the next model gets its own name
         location.hash = reportHref(made.id);
       } finally {
+        uploading = false;
         go.textContent = "Evaluate";
       }
     });
+    refresh();
   });
 
   const restart = el("button", { type: "button", class: "button", onclick: () => {
@@ -274,7 +356,8 @@ export async function newView(ctx) {
     rules,
     el("section", { class: "card stack" }, el("h2", {}, "Check and start"),
       el("div", { class: "columns" }, nameField, field("new-project", "Project", project)),
-      issues, preview, problem, el("div", {}, go)),
+      issues, preview, problem, el("div", { class: "actions" }, go, test),
+      el("p", { class: "hint", id: "test-hint" }, "The log check works without a new model. It shows what this log could prove, records nothing and uses up no attempt."), checked),
     el("details", { class: "card" }, el("summary", {}, "No files yet? Try simulated data"), el("div", { class: "stack" }, demoProblem, demos)));
   draw();
 }

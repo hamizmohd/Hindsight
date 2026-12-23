@@ -61,6 +61,18 @@ with the same jackknife. A group blocks the release only if its whole interval l
 so checking 50 groups does not produce false blocks. Small groups are shown but never judged, and
 the report says how many were left out: silence would read as "every group is fine".
 
+With `pairs = true`, every combination of two columns is judged as well, such as German tablet users. More
+groups share the same error rate, so each one needs more data to be proven harmed.
+
+## Before there is a model
+
+`hindsight check` asks what a typical candidate could prove. The reference is a model that changes a share
+*s* of all decisions, each to an action picked at random. The variance of its estimated improvement
+follows from the log alone, so the smallest effect that would pass with 80% probability does too. In a test
+the forecast stays within 20% of what the real engine finds for such a candidate. A model that chooses
+cleverly, or features that explain the outcome, need less data. No candidate is judged, so no slot of the
+budget is used.
+
 ## How wrong could the logged probabilities be?
 
 Suppose each true probability differs from the logged one by at most a factor *G*. The worst and best
@@ -106,8 +118,19 @@ Limits in the policy are per decision. Live results are totals per user (or what
 the plan must state `decisions_per_unit`, and the limits are multiplied by it. Once the split was
 wrong, the rollout can no longer advance or complete, because the bad units stay in the totals.
 
+**Quiet metrics.** A yes/no guardrail that nobody has triggered has no variance, so the usual interval does
+not exist. Its rate is then bounded by a test for rare events that also stays valid however often you look.
+It uses a tenth of the error rate. In 2,000 simulated rollouts exactly at the limit, it passed wrongly in 0.05%.
+
 Harm beyond the limit rolls back at once, and that is final. Moving up a stage always needs a person
 or your own automation to ask for it.
+
+## Recomputing a verdict
+
+A saved report names the hashes of its files and everything else the verdict depended on: the policy, how many
+candidates came before, and whether the rules were unchanged. `hindsight replay` refuses other files,
+calculates again and compares every number (to one part in a million, since processors round differently).
+The number of earlier candidates is taken from the record: only the server's audit trail can confirm it.
 
 ## The audit trail
 
@@ -128,7 +151,7 @@ someone who rewrites the whole database consistently: for that, copy the latest 
 - **The budget is a guard, not a lock.** Reordering or converting a log does not reset it, but dropping
   rows does. The half that `improve` holds out keeps
   the budget of its log. Logs judged with version 0.1 count afresh after the upgrade.
-- **Combinations of groups.** Tablet users and German users are checked; German tablet users are not.
+- **Combinations of groups** are checked only with `pairs = true`, and never three columns at once.
 - **Time order.** The freshness check trusts that the log is in time order. A change that began in
   the last few percent of the log is diluted.
 - **Suggested models are simple.** They are linear per action, so they can miss gains that need a

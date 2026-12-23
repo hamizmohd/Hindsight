@@ -43,7 +43,7 @@ const STATES = {
   running: ["info", "Running"],
   rolled_back: ["bad", "Rolled back"],
   completed: ["good", "Completed"],
-  aborted: ["neutral", "Aborted"],
+  aborted: ["neutral", "Stopped"],
 };
 const ACTIONS = {
   hold: ["neutral", "Waiting"],
@@ -54,7 +54,7 @@ const ACTIONS = {
 const OUTCOMES = {
   pass: ["good", "Met"],
   fail: ["bad", "Missed"],
-  uncertain: ["warn", "Not proven"],
+  uncertain: ["warn", "Not clear yet"],
   not_judged: ["neutral", "Not judged"],
   stable: ["good", "Holds"],
   varies: ["warn", "Varies"],
@@ -220,7 +220,7 @@ export function tabs(ctx, label, parts, start) {
     node.id = `panel-${key}`;
     return el("button", { type: "button", role: "tab", id: `tab-${key}`, "aria-controls": `panel-${key}`,
       onclick: () => show(key, true) }, name,
-    problems ? [" ", el("span", { class: "count" }, String(problems), el("span", { class: "sr" }, " problems"))] : null);
+    problems ? [" ", el("span", { class: "count" }, String(problems), el("span", { class: "sr" }, problems === 1 ? " problem" : " problems"))] : null);
   });
   const bar = el("div", { class: "tabs", role: "tablist", "aria-label": label, onkeydown: (e) => {
     const now = buttons.indexOf(document.activeElement), last = buttons.length - 1;

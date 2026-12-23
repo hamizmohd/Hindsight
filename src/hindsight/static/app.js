@@ -4,7 +4,7 @@ import { hasToken, request, signOut } from "./api.js";
 import { releaseCharts } from "./charts.js";
 import { openCommand } from "./command.js";
 import { el, errorBox, pageHead, skeleton, toast } from "./dom.js";
-import { count } from "./format.js";
+import { counted } from "./format.js";
 import { auditView } from "./view-audit.js";
 import { compareView } from "./view-compare.js";
 import { evaluationsView } from "./view-evaluations.js";
@@ -173,7 +173,7 @@ async function checkSeal(now) {
   try {
     const result = await request(`/api/audit/verify?max_age=${now ? 1 : 300}`);
     seal.classList.toggle("broken", !result.ok);
-    words.textContent = result.ok ? `History intact, ${count(result.checked)} events` : "History was altered";
+    words.textContent = result.ok ? `History intact, ${counted(result.checked, "event")}` : "History was altered";
     seal.title = words.textContent;
     seal.hidden = false;
   } catch {

@@ -30,9 +30,11 @@ from . import __version__, service
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
+from .config import parse_policy
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
+from .preflight import check_log
 from .service import Job, execute, prepare
 from .store import Conflict, NotFound, Store
 
@@ -117,7 +119,7 @@ class GuardMiddleware:
             return
         started, exceeded, stalled, seen = False, False, False, 0
         began = time.monotonic()
-        upload = scope["method"] == "POST" and scope["path"] == "/api/evaluations"
+        upload = scope["method"] == "POST" and scope["path"] in ("/api/evaluations", "/api/check")
         limit = self.max_bytes if upload else min(self.max_bytes, MAX_JSON)
 
         async def bounded() -> Message:  # chunked uploads have no content-length
@@ -272,11 +274,14 @@ def create_app(
     # One worker: evaluations are CPU-bound and already use every core through BLAS.
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="evaluate")
     slots = threading.BoundedSemaphore(MAX_PENDING)
+    uploads = db.with_name(db.name + "-uploads")
+    unclosed: set[str] = set()  # runs that ended while the database could not be written
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         lock = store.claim_server()
         try:
+            shutil.rmtree(uploads, ignore_errors=True)  # a killed server leaves customer data here
             store.fail_interrupted()
             if alerts:
                 await asyncio.to_thread(alerts.start)
@@ -321,6 +326,21 @@ def create_app(
             pass  # recorded in the audit log and shown to the user
         except Exception:
             log.exception("Evaluation %s crashed", job.run)
+        else:
+            return
+        unclosed.add(job.run)
+        close_runs()
+
+    def close_runs() -> None:
+        """A full disk or a locked file can keep a finished run open. It would never end and would
+        hold a slot of the candidate budget, so closing it is tried again on the next request."""
+        for name in tuple(unclosed):
+            try:
+                store.fail(name, "The result could not be saved. Submit it again.")
+            except Exception:
+                log.warning("Run %s is still open: the database cannot be written", name)
+            else:
+                unclosed.discard(name)
 
     def submit(
         fill: Callable[[Path], Files],
@@ -330,13 +350,15 @@ def create_app(
     ) -> dict[str, str]:
         if not slots.acquire(blocking=False):
             raise HTTPException(429, "Too many evaluations are waiting. Try again shortly.")
-        folder = Path(tempfile.mkdtemp(prefix="hindsight-"))
+        uploads.mkdir(mode=0o700, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(dir=uploads))
 
         def release() -> None:
             shutil.rmtree(folder, ignore_errors=True)
             slots.release()
 
         job: Job | None = None
+        close_runs()
         try:
             logs, candidate, policy, recent = fill(folder)
             job = prepare(
@@ -419,6 +441,7 @@ def create_app(
 
     @app.get("/api/evaluations/{run_id}")
     def one(run_id: str, _: Viewer) -> dict[str, Any]:
+        close_runs()
         item = found(run_id)
         return {**item, "scales": scales_of(item["report"] or {})}
 
@@ -483,6 +506,31 @@ def create_app(
             return paths[0], paths[1], decoded, paths[2] if len(paths) > 2 else None
 
         return submit(fill, "api", project, who.name)
+
+    @app.post("/api/check")
+    def check(logs: UploadFile, policy: UploadFile, _: Submitter) -> dict[str, Any]:
+        """What this log could prove. Nothing is recorded and no candidate slot is used."""
+        text = policy.file.read(MAX_POLICY + 1)
+        if len(text) > MAX_POLICY:
+            raise HTTPException(413, "Policy file is too large")
+        suffix = Path(logs.filename or "").suffix.lower()
+        if suffix not in {".csv", ".parquet"}:
+            raise ContractError("logs: use a .csv or .parquet file")
+        if not slots.acquire(blocking=False):
+            raise HTTPException(429, "Too many evaluations are waiting. Try again shortly.")
+        try:
+            uploads.mkdir(mode=0o700, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=uploads, ignore_cleanup_errors=True) as folder:
+                path = Path(folder) / f"logs{suffix}"
+                with path.open("wb") as out:
+                    shutil.copyfileobj(logs.file, out, 1 << 20)
+                try:
+                    rules = parse_policy(text.decode("utf-8-sig"))
+                except UnicodeDecodeError as exc:
+                    raise ContractError("Policy must be UTF-8 text") from exc
+                return check_log(path, rules)
+        finally:
+            slots.release()
 
     @app.post("/api/demo/{scenario}", status_code=202)
     def demo(

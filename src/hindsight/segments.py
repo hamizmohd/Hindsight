@@ -49,7 +49,7 @@ class SegmentStats:
 
     def __init__(self, policy: ReleasePolicy):
         self.policy = policy
-        self.columns = policy.segments.columns
+        self.columns = policy.segments.groupings
         self._seen: list[Int] = [np.zeros(0, np.int64) for _ in self.columns]
         self._labels: list[list[str]] = [[] for _ in self.columns]
         self._lookup: list[Int] = []

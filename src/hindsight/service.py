@@ -91,6 +91,20 @@ def _verdict(job: Job) -> Report:
     return evaluate(source, job.policy, job.previous_candidates, job.same_rules, recent=shift)
 
 
+def _inputs(job: Job) -> dict[str, Any]:
+    """What else the verdict depended on, so that it can be recomputed from the files alone."""
+    return {
+        "previous_candidates": job.previous_candidates,
+        "same_rules": job.same_rules,
+        "recent_sha256": file_sha256(job.recent) if job.recent else None,
+    }
+
+
+def judge_job(job: Job) -> dict[str, Any]:
+    """The full report. Reads files, writes nothing."""
+    return {**_report(job), "inputs": _inputs(job)}
+
+
 def _report(job: Job) -> dict[str, Any]:
     choice = job.policy.choice
     if choice is None:
@@ -119,7 +133,7 @@ def _recorded(store: Store, job: Job) -> Iterator[None]:
 
 def execute(store: Store, job: Job) -> dict[str, Any]:
     with _recorded(store, job):
-        report = _report(job)
+        report = judge_job(job)
         store.finish(job.run, report)
     return report
 
@@ -184,7 +198,7 @@ def compare_candidates(
         job = prepare(store, logs, path, policy_toml, "cli", project=project, actor=actor)
         with _recorded(store, job):
             report = _verdict(job)
-            store.finish(job.run, report.to_dict())
+            store.finish(job.run, {**report.to_dict(), "inputs": _inputs(job)})
         judged.append((name, report))
     return compare(judged)
 
@@ -341,6 +355,7 @@ def start_rollout(
             raise Conflict("This evaluation already has a rollout. Each approval is used once.")
         report = json.loads(evaluation["report"])
         factor = _decisions_per_unit(plan, report)
+        scales = scales_of(report)
         # From the saved report only, so a client can say what a unit is but not set the limits.
         metrics = [
             {
@@ -348,6 +363,8 @@ def start_rollout(
                 "direction": m["direction"],
                 "min_improvement": m["min_improvement"] * factor,
                 "min_improvement_per_decision": m["min_improvement"],
+                # A yes/no outcome can happen at most once per decision.
+                **({"events_per_unit": factor} if scales.get(m["name"]) == "rate" else {}),
             }
             for m in report["metrics"]
         ]
@@ -449,7 +466,12 @@ def _judge(
     `action` and `detail` describe what changed; the event also seals the resulting decision.
     """
     live = [
-        LiveMetric(m["name"], 1.0 if m["direction"] == "increase" else -1.0, m["min_improvement"])
+        LiveMetric(
+            m["name"],
+            1.0 if m["direction"] == "increase" else -1.0,
+            m["min_improvement"],
+            m.get("events_per_unit"),
+        )
         for m in json.loads(row["metrics"])
     ]
     decision = decide(_parse_plan(json.loads(row["plan"])), live, [_totals(s) for s in stages])
@@ -619,9 +641,11 @@ def simulate_traffic(store: Store, rollout_id: str, effect: str, actor: str) -> 
         increment: dict[str, dict[str, Any]] = {
             name: {"count": n, "total": [], "total_squares": []} for name, n in counts.items()
         }
+        rates = scales_of(report)
         for m in report["metrics"]:
-            base = min(max(float(m["logged_mean"]), 0.02), 0.98)
-            spread = math.sqrt(base * (1 - base))
+            logged, yes_no = float(m["logged_mean"]), m["name"] in rates
+            base = min(max(logged, 0.02), 0.98) if yes_no else logged
+            spread = math.sqrt(base * (1 - base)) if yes_no else abs(base) or 1.0
             limit = float(limits[m["name"]])
             gain = (
                 max(limit, 0.0) + 0.15 * spread
@@ -631,6 +655,11 @@ def simulate_traffic(store: Store, rollout_id: str, effect: str, actor: str) -> 
             sign = 1.0 if m["direction"] == "increase" else -1.0
             for name, n in counts.items():
                 rate = base + (sign * gain if name == "candidate" else 0.0)
+                if not yes_no:  # amounts such as costs: normal around their mean
+                    seen = rng.normal(rate, spread, 10_000)  # a sample stands for all units
+                    increment[name]["total"].append(float(seen.mean() * n))
+                    increment[name]["total_squares"].append(float((seen**2).mean() * n))
+                    continue
                 hits = float(rng.binomial(n, min(max(rate, 0.001), 0.999)))
                 increment[name]["total"].append(hits)
                 increment[name]["total_squares"].append(hits)  # outcomes are 0 or 1

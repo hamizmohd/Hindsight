@@ -15,7 +15,7 @@ export function evaluationList(rows, { projects = [], extra } = {}) {
     const p = r.primary, read = p && reader(p, [p.estimate, p.low, p.high]);
     const where = projects.length > 1 ? `${projects.find((x) => x.slug === r.project)?.name ?? r.project} · ` : "";
     return el("li", { class: "item" }, extra?.(r),
-      el("div", { class: "name" }, el("a", { href: reportHref(r.id) }, r.name),
+      el("div", { class: "name" }, el("a", { href: reportHref(r.id), title: r.name, "data-key": `run-${r.id}` }, r.name),
         el("div", { class: "sub" }, `${where}${r.id.slice(0, 8)}`)),
       el("div", { class: "state" }, rowVerdict(r)),
       p ? el("div", { class: "effect" }, miniInterval(p, scales(r), r.verdict === "insufficient_evidence"),
@@ -50,7 +50,7 @@ export function advice(r) {
 export const rolloutList = (rows, projects = []) => el("ul", { class: "list" }, rows.map((r) => {
   const now = advice(r);
   return el("li", { class: "item" },
-    el("div", { class: "name" }, el("a", { href: rolloutHref(r.id) }, r.name),
+    el("div", { class: "name" }, el("a", { href: rolloutHref(r.id), title: r.name, "data-key": `rollout-${r.id}` }, r.name),
       el("div", { class: "sub" }, `${projects.length > 1 ? `${r.project} · ` : ""}${r.id.slice(0, 8)}`)),
     el("div", { class: "state" }, state(r.state)),
     r.state === "running"

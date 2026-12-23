@@ -1,6 +1,6 @@
 import { query } from "./api.js";
 import { busy, el, empty, loading, pageHead, status } from "./dom.js";
-import { count, dateTime } from "./format.js";
+import { counted, dateTime } from "./format.js";
 import { reportHref, rolloutHref } from "./shared.js";
 
 const PAGE = 50;
@@ -32,7 +32,7 @@ export async function auditView(ctx) {
     chain.replaceChildren(loading("Checking the history…"));
     try {
       const result = await ctx.api("/api/audit/verify");
-      chain.replaceChildren(result.ok ? status("good", `History is intact, ${count(result.checked)} ${result.checked === 1 ? "event" : "events"} checked`)
+      chain.replaceChildren(result.ok ? status("good", `History is intact, ${counted(result.checked, "event")} checked`)
         : el("div", {}, status("bad", "The history was altered"), el("p", {}, result.message)));
     } catch (e) {
       if (!e.stale) chain.replaceChildren(status("warn", "Could not check the history"), el("p", {}, e.message));

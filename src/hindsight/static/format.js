@@ -20,7 +20,8 @@ export const count = (v) => (isNum(v) ? Math.round(v).toLocaleString("en-US") : 
 export function percent(fraction) {
   if (!isNum(fraction)) return "–";
   const p = fraction * 100;
-  const digits = p === 0 || Math.abs(p - Math.round(p)) < 1e-9 ? 0 : p < 1 ? 2 : 1;
+  let digits = p === 0 || Math.abs(p - Math.round(p)) < 1e-9 ? 0 : p < 1 ? 2 : 1;
+  while (p < 100 && digits < 8 && Number(p.toFixed(digits)) === 100) digits++; // almost certain is not certain
   return `${p.toFixed(digits)}%`;
 }
 
@@ -66,7 +67,7 @@ export function reader({ scale, direction, min_improvement: limit }, values = []
     k, unit, digits, effect,
     range(low, high) {
       if (!isNum(low) && !isNum(high)) return "no range yet";
-      const from = isNum(low) ? `${bare(low)}${side(low)}` : "unbounded";
+      const from = isNum(low) ? `${bare(low)}${side(low) === side(high) ? "" : side(low)}` : "unbounded"; // "0.32 to 0.34 better"
       const to = isNum(high) ? effect(high) : "unbounded";
       return `${from} to ${to}`;
     },
@@ -81,8 +82,17 @@ export function reader({ scale, direction, min_improvement: limit }, values = []
   };
 }
 
-/** "user_id" is a column; people say "user". */
-export const unitName = (column) => (column ? column.replace(/[_ ]?id$/i, "").replaceAll("_", " ") || column : "decision");
+/** "user_id" is a column; people say "user". A word that merely ends in "id", such as "uuid" or "paid", stays whole. */
+export function unitName(column) {
+  if (!column) return "decision";
+  const bare = column.replace(/[_\s-]id$/i, "").replace(/I[dD]$/, "").replace(/^(user|customer|client|account|visitor|member|patient|session)id$/i, "$1");
+  return /^(id|uuid|guid|key|hash)$/i.test(bare) ? "record" : bare.replaceAll("_", " ");
+}
+
+export const plural = (noun) => (/person$/i.test(noun) ? noun.replace(/person$/i, "people")
+  : /[^aeiou]y$/i.test(noun) ? `${noun.slice(0, -1)}ies` : /(s|x|z|ch|sh)$/i.test(noun) ? `${noun}es` : `${noun}s`);
+/** "1 event", "2 events". */
+export const counted = (n, noun) => `${count(n)} ${n === 1 ? noun : plural(noun)}`;
 
 export function ago(iso, now = Date.now()) {
   const t = new Date(iso).getTime();

@@ -3,7 +3,7 @@ import { intervalChart } from "./charts.js";
 import { crumbs, el, errorBox, facts, outcome, outcomeWord, pageHead, roleText, section, status, table, verdict }
   from "./dom.js";
 import { checkTitle } from "./advice.js";
-import { count, dateTime, reader } from "./format.js";
+import { count, counted, dateTime, reader } from "./format.js";
 import { hurtGroups } from "./report-parts.js";
 import { reportHref } from "./shared.js";
 import { plainReason } from "./view-report.js";
@@ -33,7 +33,7 @@ export async function compareView(ctx) {
         el("div", {}, verdict(r.verdict)), el("p", { class: "muted" }, plainReason(item, hurtGroups(r),
           (m, values) => reader({ ...m, scale: item.scales?.[m.name] }, values))),
         facts([["Decisions", count(r.diagnostics.decisions)],
-          ["Useful decisions", count(r.diagnostics.effective_sample)]]));
+          ["Decisions that count", count(r.diagnostics.effective_sample)]]));
     })),
     groupsSection(items),
     ...names.map((name) => {
@@ -76,8 +76,10 @@ function groupsSection(items) {
     rows.get(key).cells[i] = [m, reader({ ...of, scale: items[i].scales?.[m.name], min_improvement: m.limit }, [m.estimate, m.low, m.high])];
   }));
   const missing = judgeable.map((ok, i) => (ok ? null : `Groups were not judged for ${"AB"[i]}.`)).filter(Boolean).join(" ");
+  const small = new Set(items.flatMap((i) => (i.report.segments ?? []).filter((g) => g.metrics.some((m) => m.outcome === "not_judged" && m.limit != null))
+    .map((g) => `${g.column}: ${g.value}`))).size;
   if (!rows.size) {
-    return section(title, null, el("p", {}, missing || "Neither candidate harms a group beyond its limit."));
+    return section(title, null, el("p", {}, missing || (small ? `No harm found, but ${counted(small, "group")} could not be judged in full.` : "Neither model harms a group beyond its limit.")));
   }
   const cell = (row, i) => {
     const m = row.cells[i];
@@ -96,12 +98,12 @@ function groupsSection(items) {
 function checksSection(items) {
   const names = [...new Set(items.flatMap((i) => i.report.checks.map((c) => c.name)))];
   const rows = names.map((name) => [name, ...items.map((i) => i.report.checks.find((c) => c.name === name)?.passed)]);
-  const show = (list) => table("Evidence checks", [{ label: "Check", row: true }, { label: "A" }, { label: "B" }],
+  const show = (list) => table("Data checks", [{ label: "Check", row: true }, { label: "A" }, { label: "B" }],
     list.map(([name, ...passed]) => [checkTitle({ name, passed: passed.every((p) => p !== false) }), ...passed.map((p) =>
       (p === undefined ? "–" : status(p ? "good" : "bad", p ? "Passed" : "Failed")))]));
   const telling = rows.filter(([, a, b]) => !a || !b);
-  return section("Evidence checks", null,
-    telling.length ? show(telling) : el("p", {}, status("good", `All ${rows.length} evidence checks passed for both`)),
+  return section("Data checks", null,
+    telling.length ? show(telling) : el("p", {}, status("good", `All ${rows.length} data checks passed for both`)),
     telling.length < rows.length
       ? el("details", {}, el("summary", {}, `Show all ${rows.length} checks`), show(rows)) : null);
 }

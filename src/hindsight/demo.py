@@ -66,6 +66,7 @@ class Scenario:
     propensity_error: float = 0.0
     harmed_device: str | None = None  # the candidate favours poor offers on this device
     fades: bool = False  # offers stop mattering in the newest part of the log
+    router: bool = False  # requests sent to language models, instead of offers to customers
 
 
 SCENARIOS = {
@@ -96,7 +97,93 @@ SCENARIOS = {
         2.5,
         fades=True,
     ),
+    "llm-router": Scenario(
+        "LLM router v2 (cheaper)",
+        "Sends easy requests to a small language model. Is it cheaper without worse answers?",
+        116,
+        0.0,
+        router=True,
+    ),
 }
+
+
+ROUTER_POLICY = """\
+name = "{name}"
+
+[columns]
+id = "decision_id"
+action = "action"
+propensity = "propensity"
+cluster = "customer_id"
+features = ["log_tokens", "difficulty"]
+
+# The new router must cost less per request...
+[[metrics]]
+name = "cost_cents"
+role = "primary"
+direction = "decrease"
+min_improvement = 0.0
+
+# ...while at most 2 more requests in 100 go unsolved, and 6 in any kind of task.
+[[metrics]]
+name = "solved"
+role = "guardrail"
+direction = "increase"
+min_improvement = -0.02
+segment_min_improvement = -0.06
+
+[segments]
+columns = ["task"]
+min_decisions = 500
+
+[statistics]
+alpha = 0.05
+candidate_budget = 3
+
+[drift]
+blocks = 8
+"""
+
+MODELS, PRICE = ("small", "medium", "large"), np.array([0.05, 0.3, 1.2])  # cents per 1,000 tokens
+TASKS, TASK_SHARE = ("chat", "extraction", "code", "analysis"), (0.45, 0.25, 0.2, 0.1)
+
+
+def _router_tables(n: int, seed: int) -> tuple[pa.Table, pa.Table]:
+    """Requests with a difficulty that the router sees. Small models fail on the hard ones."""
+    rng = np.random.default_rng(seed)
+    customer = np.arange(n) // 3
+    task = rng.choice(len(TASKS), n, p=TASK_SHARE)
+    difficulty = np.clip(rng.normal(np.array([0.3, 0.3, 0.55, 0.6])[task], 0.15), 0, 1)
+    tokens = np.exp(rng.normal(6.4 + 0.8 * difficulty, 0.5))
+
+    def route(limits: tuple[float, float], explore: float) -> np.ndarray:
+        choice = (difficulty > limits[0]).astype(int) + (difficulty > limits[1])
+        out: np.ndarray = explore / 3 + (1 - explore) * np.eye(3)[choice]
+        return out
+
+    live, new = route((0.1, 0.3), 0.3), route((0.24, 0.58), 0.05)
+    action = np.minimum((live.cumsum(axis=1) < rng.random((n, 1))).sum(axis=1), 2)
+    rows = np.arange(n)
+    skill = np.array([0.55, 0.8, 0.95])
+    solves = 0.93 / (1 + np.exp((difficulty[:, None] - skill) * 9))
+    solved = rng.random(n) < solves[rows, action]
+    cost = PRICE[action] * tokens / 1000
+    ids = [f"r{i:07d}" for i in range(n)]
+    logs = pa.table(
+        {
+            "decision_id": ids,
+            "customer_id": [f"c{c}" for c in customer.tolist()],
+            "task": [TASKS[t] for t in task.tolist()],
+            "action": [MODELS[a] for a in action.tolist()],
+            "propensity": live[rows, action],
+            "log_tokens": np.log(tokens).round(4),
+            "difficulty": difficulty.round(4),
+            "cost_cents": cost.round(5),
+            "solved": solved.astype(int),
+        }
+    )
+    probabilities = {f"p_{name}": new[:, a] for a, name in enumerate(MODELS)}
+    return logs, pa.table({"decision_id": ids, **probabilities})
 
 
 def _groups(sim: Simulation, seed: int) -> dict[str, np.ndarray]:
@@ -144,6 +231,12 @@ def write_demo(
     scenario: str, directory: Path, decisions: int = 30_000, fmt: str = "csv"
 ) -> tuple[Path, Path, Path]:
     s = SCENARIOS[scenario]
+    tables = _router_tables(decisions, s.seed) if s.router else _offers(s, decisions)
+    rules = (ROUTER_POLICY if s.router else POLICY).format(name=s.title)
+    return _write(tables, directory, fmt, rules)
+
+
+def _offers(s: Scenario, decisions: int) -> tuple[pa.Table, pa.Table]:
     sim = simulate(
         decisions,
         s.seed,
@@ -159,16 +252,22 @@ def write_demo(
         sim = with_candidate(sim, np.where(harmed, bad.data.candidate, sim.data.candidate))
     if s.fades:
         sim = _fade(sim, s.seed)
+    return _tables(sim, groups)
+
+
+def _write(
+    tables: tuple[pa.Table, pa.Table], directory: Path, fmt: str, rules: str
+) -> tuple[Path, Path, Path]:
     directory.mkdir(parents=True, exist_ok=True)
     logs, candidate, policy = (
         directory / f"logs.{fmt}",
         directory / f"candidate.{fmt}",
         directory / "policy.toml",
     )
-    for table, path in zip(_tables(sim, groups), (logs, candidate), strict=True):
+    for table, path in zip(tables, (logs, candidate), strict=True):
         if fmt == "parquet":
             pq.write_table(table, path)
         else:
             pacsv.write_csv(table, path)
-    policy.write_text(POLICY.format(name=s.title), encoding="utf-8")
+    policy.write_text(rules, encoding="utf-8")
     return logs, candidate, policy

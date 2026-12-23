@@ -63,6 +63,41 @@ def bandwidth_for(spread: float, n: int) -> float:
     return float(BANDWIDTH_SCALE * spread * n**-0.25)
 
 
+class Spread:
+    """The smaller of the standard deviation and the scaled interquartile range.
+
+    One mistyped price, or a long tail, would otherwise widen the bandwidth until it blurs away the
+    very difference that is being judged. Quartiles come from an evenly thinned sample.
+    """
+
+    LIMIT = 1 << 20
+
+    def __init__(self) -> None:
+        self.n, self.mean, self.squares = 0, 0.0, 0.0
+        self._kept: list[Float] = []
+        self._held, self._stride = 0, 1
+
+    def add(self, values: Float) -> None:
+        first = -self.n % self._stride
+        total, mean = self.n + len(values), float(values.mean())
+        delta = mean - self.mean
+        self.squares += float(((values - mean) ** 2).sum())
+        self.squares += delta**2 * self.n * len(values) / total
+        self.mean += delta * len(values) / total
+        self.n = total
+        self._kept.append(values[first :: self._stride].copy())
+        self._held += len(self._kept[-1])
+        if self._held > self.LIMIT:
+            self._kept = [np.concatenate(self._kept)[::2]]
+            self._held, self._stride = len(self._kept[0]), 2 * self._stride
+
+    def value(self) -> float:
+        deviation = math.sqrt(self.squares / self.n)
+        low, high = np.quantile(np.concatenate(self._kept), [0.25, 0.75])
+        middle = float(high - low) / 1.349  # equals the standard deviation of a normal spread
+        return min(deviation, middle) if middle > 0 else deviation
+
+
 def kernel_weights(batch: NumberBatch, h: float, low: float, high: float) -> Float:
     """Boundary-corrected Epanechnikov weights; zero for choices outside [low, high]."""
     inside = _inside(batch.chosen, h, low, high)
@@ -251,31 +286,27 @@ def evaluate_continuous(
     require_no_segments(policy)
     reader = _Reader(Path(logs), Path(candidate), policy)
     unique = UniqueIds(policy.columns.id)
-    n, mean, squares = 0, 0.0, 0.0
+    seen = Spread()
     low, high = math.inf, -math.inf
     for batch in reader.batches(unique):
         a = batch.action
         if bounds is not None:
             outside = (a < bounds[0]) | (a > bounds[1])
             if outside.any():
-                row = first_true(outside, n)
+                row = first_true(outside, seen.n)
                 raise ContractError(f"Logged value at row {row} is outside the given bounds")
-        delta = float(a.mean()) - mean
-        total = n + len(a)
-        squares += float(((a - a.mean()) ** 2).sum()) + delta**2 * n * len(a) / total
-        mean += delta * len(a) / total
-        n = total
+        seen.add(a)
         low, high = min(low, float(a.min())), max(high, float(a.max()))
     unique.check()
     if bounds is not None:
         low, high = bounds
-    spread = math.sqrt(squares / n)
+    spread = seen.value()
     if not (high > low and spread > 0):
         raise ContractError("Every logged value is the same, so no other value can be judged")
     return judge_numbers(
         reader.batches(),
         policy,
-        bandwidth=bandwidth_for(spread, n),
+        bandwidth=bandwidth_for(spread, seen.n),
         low=low,
         high=high,
         clustered=policy.columns.cluster is not None,

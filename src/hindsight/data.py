@@ -17,7 +17,7 @@ import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
-from .config import ReleasePolicy
+from .config import CROSS, ReleasePolicy
 from .errors import ContractError
 
 Float = npt.NDArray[np.float64]
@@ -308,8 +308,9 @@ class FileSource:
             raise _missing("Decision log", missing, present)
         needed += [n for n in groups if n not in needed]
         # Codes are assigned on first sight and kept, so both passes agree.
-        self._codes: list[dict[str, int]] = [{} for _ in groups]
-        self._names: tuple[list[str], ...] = tuple([] for _ in groups)
+        groupings = policy.segments.groupings
+        self._codes: list[dict[str, int]] = [{} for _ in groupings]
+        self._names: tuple[list[str], ...] = tuple([] for _ in groupings)
         text = {c.id, c.action, c.cluster, *groups}
         self._log_types = {n: pa.string() if n in text else pa.float64() for n in needed}
         if c.cluster in {c.propensity, *self._metrics, *c.features}:
@@ -354,7 +355,8 @@ class FileSource:
         columns = self._policy.segments.columns
         if not columns:
             return None
-        out = np.empty((batch.num_rows, len(columns)), np.int64)
+        crossed = self._policy.segments.crossed
+        out = np.empty((batch.num_rows, len(columns) + len(crossed)), np.int64)
         for j, name in enumerate(columns):
             encoded = batch.column(name).dictionary_encode(null_encoding="encode")
             codes, names = self._codes[j], self._names[j]
@@ -371,6 +373,24 @@ class FileSource:
                     names.append(label)
                 mapped.append(codes[label])
             out[:, j] = np.asarray(mapped, np.int64)[encoded.indices.to_numpy()]
+        for j, (a, b) in enumerate(crossed, len(columns)):
+            codes, names = self._codes[j], self._names[j]
+            both = out[:, a] * MAX_SEGMENT_VALUES + out[:, b]
+            found, where = np.unique(both, return_inverse=True)
+            mapped = []
+            for value in found.tolist():
+                first, second = divmod(value, MAX_SEGMENT_VALUES)
+                key = f"{first} {second}"  # labels could contain the separator, codes cannot
+                if key not in codes:
+                    if len(names) >= MAX_SEGMENT_VALUES:
+                        raise ContractError(
+                            f"Segment columns '{columns[a]}' and '{columns[b]}' have over "
+                            f"{MAX_SEGMENT_VALUES:,} combinations; use coarser columns"
+                        )
+                    codes[key] = len(names)
+                    names.append(f"{self._names[a][first]}{CROSS}{self._names[b][second]}")
+                mapped.append(codes[key])
+            out[:, j] = np.asarray(mapped, np.int64)[where]
         return out
 
     def batches(self) -> Iterator[Batch]:

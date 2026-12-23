@@ -160,10 +160,11 @@ class Explorer:
         values = self._vector(scores)
         mask = np.ones(len(self.actions), dtype=bool)
         if allowed is not None:
-            unknown = set(allowed) - set(self.actions)
+            possible = set(allowed)  # once: a generator gives its items a single time
+            unknown = possible - set(self.actions)
             if unknown:
                 raise ContractError(f"Unknown allowed actions: {sorted(unknown)[:5]}")
-            mask = np.array([a in set(allowed) for a in self.actions])
+            mask = np.array([a in possible for a in self.actions])
             if not mask.any():
                 raise ContractError("No action is allowed")
         kept = values[mask]
@@ -413,7 +414,7 @@ class DecisionLogger:
         clock = time.time() if now is None else _number(now, "now")
 
         torn: list[str] = []
-        decisions: dict[str, dict[str, Any]] = {}  # keeps first-written order
+        decisions: dict[str, dict[str, Any]] = {}
         repeated = 0
         for record in self._records("decisions", torn):
             previous = decisions.get(record["id"])
@@ -444,9 +445,12 @@ class DecisionLogger:
                 else:
                     found.setdefault((record["id"], metric), []).append((record["at"], value))
 
-        mature = [
-            d for d in decisions.values() if window is None or clock - d["at"] >= float(window)
-        ]
+        # Every process writes its own file. Reading them one after another is not time order, and
+        # the check for a faded gain relies on the order of the rows.
+        mature = sorted(
+            (d for d in decisions.values() if window is None or clock - d["at"] >= float(window)),
+            key=lambda d: float(d["at"]),
+        )
         rows: list[dict[str, Any]] = []
         outcomes: list[list[float]] = []
         filled = dict.fromkeys(names, 0)
@@ -588,6 +592,12 @@ def _refuse_unsafe(name: str, values: Iterable[str | None]) -> None:
             )
 
 
+def _umask() -> int:
+    current = os.umask(0o077)  # there is no way to read it without setting it
+    os.umask(current)
+    return current
+
+
 def _write(path: Path, table: pa.Table) -> None:
     """Write beside the target then rename, so readers never see half a file."""
     if path.suffix.lower() != ".parquet":
@@ -601,6 +611,7 @@ def _write(path: Path, table: pa.Table) -> None:
             pq.write_table(table, temporary)
         else:
             pacsv.write_csv(table, temporary)
+        temporary.chmod(0o666 & ~_umask())  # mkstemp makes it private; others must read it
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -734,6 +745,9 @@ class FlushResult:
     discarded: int  # units dropped because the stage or state changed under them
 
 
+LARGEST_TOTAL = 1e50  # its square must still be a finite number
+
+
 @dataclass
 class _Unit:
     arm: Arm
@@ -842,8 +856,11 @@ class RolloutReporter:
             if unit is None:
                 self.ignored += 1
                 return
-            for name, value in values.items():
-                unit.totals[name] = unit.totals.get(name, 0.0) + value
+            sums = {k: unit.totals.get(k, 0.0) + v for k, v in values.items()}
+            # Refused here, because a whole batch of units would fail together at the server.
+            if any(abs(v) > LARGEST_TOTAL for v in sums.values()):
+                raise ContractError(f"A unit's total may be at most {LARGEST_TOTAL:g}")
+            unit.totals.update(sums)
 
     def _scrub(self, message: str) -> str:
         if self._key:
