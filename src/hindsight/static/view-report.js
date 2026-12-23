@@ -4,7 +4,7 @@ import { miniInterval, miniScales, weightChart } from "./charts.js";
 import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, loading, outcome, pageHead, roleText, section,
   status, table, tabs, verdictTone, verdictWord } from "./dom.js";
 import { count, counted, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
-import { driftSection, hurtGroups, segmentSection, sensitivitySection } from "./report-parts.js";
+import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection } from "./report-parts.js";
 import { EFFECT, effect, results, rolloutHref } from "./shared.js";
 
 export async function reportView(ctx) {
@@ -53,7 +53,8 @@ function draw(ctx, item) {
     ["summary", "Results", summary],
     ...(r.kind ? [] : [
       ["groups", "Groups", segmentSection(item), new Set(hurt.map(({ g }) => `${g.column}: ${g.value}`)).size],
-      ["trust", "Reliability", el("div", { class: "stack page" }, driftSection(item), sensitivitySection(item)), outdated(r) ? 1 : 0]]),
+      ["trust", "Reliability", el("div", { class: "stack page" }, driftSection(item), opinionsSection(item),
+        sensitivitySection(item)), outdated(r) || r.opinions?.agree === false ? 1 : 0]]),
     ["evidence", "Evidence", evidence(r), failed.length],
     ["record", "Record", record(ctx, item)],
   ];

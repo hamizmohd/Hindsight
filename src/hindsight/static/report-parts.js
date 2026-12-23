@@ -128,6 +128,44 @@ export function driftSection(item) {
       { stack: true }) : null) : null);
 }
 
+const METHODS = {
+  doubly_robust: ["Doubly robust", "Decides the verdict: an outcome model, corrected by the logged results."],
+  clipped: ["Weighting, limited", "Large weights are cut, which is steadier but slightly off."],
+  switch: ["Switching", "Uses the outcome model where a weight is too large."],
+  shrinkage: ["Doubly robust, limited", "Large weights count less, which is steadier but slightly off."],
+  snips: ["Weighting, normalised", "Logged results only, with weights that sum to one."],
+  ips: ["Weighting", "Logged results only, the simplest method."],
+  outcome_model: ["Outcome model alone", "Predictions only, without a correction."],
+};
+
+export function opinionsSection(item) {
+  const report = item.report, views = report.opinions;
+  if (!views) return null; // saved before version 2
+  const of = report.metrics.find((m) => m.name === views.metric);
+  const main = views.opinions[0];
+  const read = reader({ ...of, scale: item.scales?.[views.metric], min_improvement: views.requirement },
+    [main.estimate, main.low, main.high]);
+  const range = (o) => (isNum(o.low) ? read.range(o.low, o.high) : "No reliable range");
+  const name = (o) => METHODS[o.method]?.[0] ?? o.method;
+  return section("Second opinions",
+    `Other ways to calculate the change in ${views.metric} from the same log. Only the first one decides. Methods that ` +
+    "accept a small error on purpose are shown as a point, because a range would promise too much.",
+    unreliable(report), el("div", {}, status(views.agree ? "good" : "warn", views.finding)),
+    intervalChart({
+      label: `The change in ${views.metric} by seven methods`,
+      key: "opinions",
+      limit: views.requirement,
+      read,
+      rows: views.opinions.map((o) => ({ label: name(o), estimate: o.estimate, low: o.low, high: o.high,
+        muted: o !== main, tip: `${name(o)}: ${read.effect(o.estimate)}${isNum(o.low) ? `, likely ${range(o)}` : ""}. ` +
+          (METHODS[o.method]?.[1] ?? "") })),
+      columns: [{ label: "Method", row: true }, { label: "Change", num: true }, { label: "Likely range", num: true },
+        { label: "Compared with the first" }, { label: "How it works" }],
+      tableRows: views.opinions.map((o) => [name(o), read.effect(o.estimate), range(o),
+        o === main ? "" : o.differs ? "Differs" : "Agrees", METHODS[o.method]?.[1] ?? ""]),
+    }));
+}
+
 export function sensitivitySection(item) {
   const report = item.report;
   const title = "Sensitivity to logging errors";
