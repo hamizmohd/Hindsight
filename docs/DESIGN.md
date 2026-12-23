@@ -163,6 +163,35 @@ insertions and deletions, and also compares saved verdicts, reports, keys and ro
 events recorded. Rollout totals are recalculated from the recorded observations. It cannot detect
 someone who rewrites the whole database consistently: for that, copy the latest hash somewhere else.
 
+## Signatures
+
+| Question | Answered by |
+|---|---|
+| Was something in this database edited? | `hindsight audit verify` |
+| Do the numbers follow from the files? | `hindsight replay` |
+| Did our team issue this, unchanged? | `hindsight verify` |
+
+A signed verdict carries a statement: the run's id, name, project, origin, person and time, the digests of both
+files, the policy and the report, and the verdict. `ssh-keygen` signs that text under the name
+`hindsight-verdict`, so a signature made for another purpose, such as a Git commit, is not accepted. The check
+repeats every digest and compares every field.
+
+- The key is given by whoever checks. The one inside the record is ignored, because a forger would put in their own.
+- If a key is set and cannot be used, no verdict is recorded and the server does not start.
+- Signatures are part of the audit trail. Removing one shows, and blocks the rollout.
+- To replace a key, list the old and the new public key in one file, one per line. If a key was stolen, remove it:
+  its older verdicts then no longer count, because the time in a statement is the signer's own claim.
+- The secret key has no passphrase, because a server cannot type one. Anyone who can read the file can sign, and
+  so can anyone who controls the server.
+- HTML and Markdown reports name the key but prove nothing. Only the JSON download can be checked.
+
+Without Hindsight, save `statement` and `signature` from the record as they are, put `hindsight` and the public
+key on one line in `allowed`, and run:
+
+```
+ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature < statement
+```
+
 ## Known limits
 
 - **Hidden groups under 0.5% of decisions.** If the old system never explored for a tiny group and

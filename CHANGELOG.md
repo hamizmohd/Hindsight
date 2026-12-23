@@ -7,6 +7,9 @@
 - `hindsight align`: put a candidate file in the order of the log.
 - Second opinions: every report on single choices compares the verdict's estimate with six other methods and
   says what a disagreement means.
+- Signed verdicts: `hindsight signing new` makes a key, `HINDSIGHT_SIGNING_KEY` signs every verdict, and
+  `hindsight verify` checks one with the public key alone.
+- `evaluate --report x.json` saves the record that `replay` and `verify` read.
 
 ## 1.1.0 (23 December 2026)
 

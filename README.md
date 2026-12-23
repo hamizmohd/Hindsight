@@ -51,6 +51,7 @@ approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instea
 | Is there a better policy hiding in the log? | `hindsight improve` |
 | Is it going well in production? May I look every hour? | `hindsight rollout`, Rollouts page |
 | Can someone else confirm the verdict from the files alone? | `hindsight replay` |
+| Did our team really issue this verdict? | `hindsight verify`, with the public key alone |
 | Who approved what, and was it changed later? | `hindsight audit verify`, Audit page |
 
 It handles single choices, ranked lists and numbers such as prices. That includes routers that choose a
@@ -204,6 +205,24 @@ server or its database. Exit code 0 means every number was reproduced, 1 means s
 ```
 hindsight replay hindsight-1a2b3c4d.json --logs demo/logs.csv --candidate demo/candidate.csv
 ```
+
+## Prove who issued a verdict
+
+Make a key once, and give the `.pub` file to everyone who checks your verdicts:
+
+```
+hindsight signing new team-key
+```
+
+Set `HINDSIGHT_SIGNING_KEY` to the path of the secret file `team-key`. From then on the server and the command
+line sign every verdict. Whoever receives a report as JSON can check it:
+
+```
+hindsight verify hindsight-1a2b3c4d.json --public-key team-key.pub
+```
+
+Exit code 0 means that your key signed it and nothing was changed, 1 means it is not genuine. Signing uses
+`ssh-keygen`, which comes with Windows and macOS and is in the `openssh-client` package on Linux.
 
 ## Limits
 

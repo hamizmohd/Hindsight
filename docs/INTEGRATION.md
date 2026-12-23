@@ -194,6 +194,10 @@ looking. A log allows three candidates by default, so do not spend them on exper
     key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
 ```
 
+To sign verdicts here, keep the secret key as a repository secret, write it to a file only the runner can read
+(`umask 077`), and set `HINDSIGHT_SIGNING_KEY` to its path in the step's `env`. Use `report: report.json` for a
+record that others can check with `hindsight verify`.
+
 Keep the last step. The usual `actions/cache` saves only when the job succeeds, so every blocked
 model would be forgotten and people could retry until one passes.
 
