@@ -32,7 +32,7 @@ One estimator can be wrong in a way it cannot see.
 - [x] Signed reports, and a check that needs only the public key
 - [x] Other people must approve before a rollout starts. A setting of the project rather than of the policy, which
   the submitter writes
-- [ ] Policies kept as numbered versions, with what changed between them
+- [x] Policies kept as numbered versions, with what changed between them
 
 ## 4. Moving the traffic
 

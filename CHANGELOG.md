@@ -10,6 +10,8 @@
 - Signed verdicts: `hindsight signing new` makes a key, `HINDSIGHT_SIGNING_KEY` signs every verdict, and
   `hindsight verify` checks one with the public key alone.
 - Approvals: a project can require that up to five other people approve a model before its rollout starts.
+- Saved policies: keep release rules under a name as numbered versions, see what each version changed and whether it
+  makes approval easier, and judge a model with one, in the dashboard or with `hindsight policy`.
 - `evaluate --report x.json` saves the record that `replay` and `verify` read.
 
 - Fixed: in windows 1,280 to 1,350 or about 780 pixels wide, the list of evaluations was cut off at the right.

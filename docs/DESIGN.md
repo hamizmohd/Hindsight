@@ -180,6 +180,20 @@ What it cannot stop: one person who holds two keys, an admin who turns the setti
 model submitted to a project that asks for less, or someone who can write to the database file. On a computer
 without `HINDSIGHT_TOKEN`, every local user is an admin, so set a token first.
 
+## Saved policies
+
+- A version is never changed or removed. The audit trail holds its fingerprint, so an edit in the database shows.
+- Saving the rules of the newest version again is refused. Going back to older rules makes a new version.
+- An evaluation is matched to a version by its rules, within its project. So a policy file kept in Git counts as the
+  same version, and a policy saved after an evaluation can match it too. The match says which rules were used, not
+  that they had been saved before.
+- Every setting is compared. "Easier to approve" is said only where the direction is certain, such as a larger
+  tolerated loss. A change like a different column is only called different.
+- A new version is no way around the first rules of a log. If a log was judged before under other rules, the verdict
+  is still "not enough evidence".
+
+Any submitter can save a version, and nobody is forced to use one: an evaluation may bring its own policy file.
+
 ## Signatures
 
 | Question | Answered by |

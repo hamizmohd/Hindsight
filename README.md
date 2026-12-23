@@ -218,6 +218,20 @@ hindsight project approvals default 1
 Models that wait appear on the Overview. An approval needs a personal access key, nobody can approve a model they
 submitted, and every approval and change of the setting is in the audit trail.
 
+## Keep your release rules in versions
+
+Save a policy under a name. Every change becomes the next version, and each version says in words what it changed and
+whether that makes approval easier:
+
+```
+hindsight policy save offers policy.toml --note "Finance accepts a little more"
+hindsight policy changes offers
+hindsight evaluate --logs log.csv --candidate model.csv --saved-policy offers@2
+```
+
+Without `@2` the newest version is used. The dashboard has the same under Settings, and a report's Record tab names
+the version whose rules it used.
+
 ## Prove who issued a verdict
 
 Make a key once, and give the `.pub` file to everyone who checks your verdicts:
