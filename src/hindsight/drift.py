@@ -25,7 +25,6 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import pyarrow as pa
-from scipy import stats
 
 from .config import ReleasePolicy
 from .data import (
@@ -40,6 +39,7 @@ from .data import (
     hash_strings,
 )
 from .errors import ContractError
+from .quantiles import chi2_sf, f_sf, t_ppf, t_sf
 
 OTHER, NEW = "(other)", "(new)"
 _CELLS = 128  # fine time cells kept; neighbours merge when full, so memory never grows
@@ -263,7 +263,7 @@ class TemporalDrift:
         reps = _div(s.sum(axis=1)[:, None] - s, n.sum(axis=1)[:, None] - n).T  # g x k
         cov = np.cov(reps, rowvar=False, bias=True) * (g - 1)
         se = np.sqrt(np.diag(cov))
-        z = float(stats.t.ppf(0.975, g - 1))
+        z = float(t_ppf(0.975, g - 1))
         blocks = tuple(
             BlockEstimate(
                 int(edges[b]) + 1,
@@ -281,7 +281,7 @@ class TemporalDrift:
         # Two window lengths, because a change may be abrupt and new, or older and larger.
         tail = sorted({max(1, k // 8), max(2, k // 4)})
         tests = len(self.names) * (len(tail) + 1)
-        critical = float(stats.t.ppf(1 - th.alpha_time / tests, g - 1))
+        critical = float(t_ppf(1 - th.alpha_time / tests, g - 1))
 
         def pooled(part: slice) -> tuple[float, Float]:
             top, bottom = s[part].sum(axis=0), n[part].sum(axis=0)
@@ -305,13 +305,13 @@ class TemporalDrift:
         slope = float(slope_of @ theta)
         slope_se = float(np.sqrt(max(slope_of @ cov @ slope_of, 0.0)))
         trend_score = -slope / slope_se if slope_se > 0 else 0.0
-        trend_p = float(stats.t.sf(trend_score, g - 1))
+        trend_p = float(t_sf(trend_score, g - 1))
 
         contrast = np.eye(k - 1, k) - np.eye(k - 1, k, 1)
         gap = contrast @ theta
         wald = float(gap @ np.linalg.pinv(contrast @ cov @ contrast.T) @ gap)
         f = wald * (g - k + 1) / ((k - 1) * (g - 1))
-        het_p = float(stats.f.sf(f, k - 1, g - k + 1))
+        het_p = float(f_sf(f, k - 1, g - k + 1))
 
         def kept(before: float, now: float) -> float:
             headroom = before - need
@@ -624,7 +624,7 @@ def compare_streams(
         return ContextDrift("not_judged", old.rows, new.rows, (), None, (finding,), ())
 
     tests = len(features) + len(columns)
-    critical = float(stats.t.ppf(1 - th.alpha_context / tests, g - 1))
+    critical = float(t_ppf(1 - th.alpha_context / tests, g - 1))
     n0, _ = _loo(old.n, used)
     n1, n1_loo = _loo(new.n, used)
     shifts: list[FeatureShift] = []
@@ -745,7 +745,7 @@ def _overall(
     mmd = float(delta @ delta)
     p = 1.0
     if trace2 > 0:
-        p = float(stats.chi2.sf(mmd * trace / trace2, trace**2 / trace2))
+        p = float(chi2_sf(mmd * trace / trace2, trace**2 / trace2))
 
     distance = distance_low = change = change_low = 0.0
     pair: tuple[str, str] | None = None
@@ -774,7 +774,7 @@ def _overall(
         point = np.asarray(shift @ inverse @ shift)
         squares = np.einsum("gi,ij,gj->g", shift_loo, inverse, shift_loo)
         square = float(_corrected(point, squares))
-        critical = float(stats.t.ppf(1 - th.alpha_context, g - 1))
+        critical = float(t_ppf(1 - th.alpha_context, g - 1))
         distance = float(np.sqrt(max(square, 0)))
         distance_low = float(np.sqrt(max(square - critical * float(_se(squares)), 0)))
         if d > 1:
@@ -782,7 +782,7 @@ def _overall(
             np.fill_diagonal(gap, 0)
             se = _se(corr1_loo - corr0_loo)
             pairs = d * (d - 1) / 2
-            bound = gap - float(stats.t.ppf(1 - th.alpha_context / (2 * pairs), g - 1)) * se
+            bound = gap - float(t_ppf(1 - th.alpha_context / (2 * pairs), g - 1)) * se
             a, b = divmod(int(np.argmax(bound)), d)
             change, change_low = float(gap[a, b]), max(float(bound[a, b]), 0.0)
             pair = (features[a], features[b])

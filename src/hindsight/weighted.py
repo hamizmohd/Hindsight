@@ -16,7 +16,6 @@ import numpy as np
 import numpy.typing as npt
 import pyarrow as pa
 import pyarrow.compute as pc
-from scipy import stats
 
 from .config import ReleasePolicy
 from .data import MAX_ROWS, Float, Hash, hash_ints, hash_strings
@@ -24,6 +23,7 @@ from .engine import HIST_EDGES, Diagnostics, Estimates, Interval, MetricEstimate
 from .errors import ContractError
 from .gate import Check, Report, Verdict, _decisions_needed, _evidence_checks, _outcome
 from .majority import Majority
+from .quantiles import norm_ppf, t_ppf
 from .sensitivity import Sensitivity
 
 Bool = npt.NDArray[np.bool_]
@@ -160,7 +160,7 @@ class Accumulator:
         count, present = self.count[used], self.present[used]
         weight, weighted, reward = self.weight[used], self.weighted[used], self.reward[used]
         n, buckets = float(count.sum()), len(count)
-        critical = float(stats.t.ppf(1 - cfg.effective_alpha, buckets - 1))
+        critical = float(t_ppf(1 - cfg.effective_alpha, buckets - 1))
         n_loo = _loo(count)
 
         def snips(c: Float, w: Float, wy: Float, size: Float) -> Float:
@@ -260,7 +260,7 @@ class Accumulator:
             names.append(f"list consistency test {t + 1}")
             gaps.append(float(sums[:, t].sum() / n))
             errors.append(float(_se(_loo(sums[:, t]) / n_loo)))
-        limit = float(stats.norm.ppf(1 - BALANCE_TAIL / max(len(names), 1)))
+        limit = float(norm_ppf(1 - BALANCE_TAIL / max(len(names), 1)))
         z = np.asarray(gaps) / np.maximum(errors, 1e-12)
         bad = (np.abs(gaps) > self.policy.evidence.max_balance_gap) & (np.abs(z) > limit)
         worst = int(np.argmax(np.where(bad | ~bad.any(), np.abs(z), -1)))

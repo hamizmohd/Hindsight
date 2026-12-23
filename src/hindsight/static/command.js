@@ -1,7 +1,7 @@
 // Search and jump anywhere with Ctrl K, or the Search button.
 
 import { query } from "./api.js";
-import { ago } from "./format.js";
+import { ago, counted } from "./format.js";
 import { el, stateWord, verdictWord } from "./dom.js";
 import { reportHref, rolloutHref } from "./shared.js";
 
@@ -35,19 +35,20 @@ export function openCommand(ctx) {
     dialog.close();
     location.hash = options[i][1];
   };
-  const show = (found) => {
+  const show = (found, searching = false) => {
+    const none = searching ? "Searching…" : "Nothing found";
     options = found;
-    said.textContent = found.length ? `${found.length} ${found.length === 1 ? "result" : "results"}` : "Nothing found";
+    said.textContent = found.length ? counted(found.length, "result") : searching ? "" : none;
     list.replaceChildren(...(found.length ? found.map(([label, , note], i) => el("li", { role: "option", id: `command-${i}`,
       onclick: () => choose(i), onpointermove: () => at !== i && mark(i) }, el("span", {}, label), el("span", { class: "sub" }, note)))
-      : [el("li", { role: "presentation" }, "Nothing found")]));
+      : [el("li", { role: "presentation" }, none)]));
     mark(0);
   };
   const search = () => {
     const text = input.value.trim(), mine = ++request;
     const matching = places.filter(([label, , , more = ""]) => `${label} ${more}`.toLowerCase().includes(text.toLowerCase()));
     if (!text) return show(places);
-    show(matching);
+    show(matching, true);
     clearTimeout(timer);
     timer = setTimeout(async () => {
       const [runs, live] = await Promise.all([ctx.api(`/api/evaluations${query({ q: text, limit: 6 })}`).catch(() => []), rollouts]);

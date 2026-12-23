@@ -5,12 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 import tomllib
+from itertools import combinations
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .errors import ContractError
+
+CROSS = " \u00d7 "  # a multiplication sign, which hardly any column name contains
 
 
 class _Strict(BaseModel):
@@ -85,6 +88,21 @@ class Segments(_Strict):
     min_decisions: int = Field(
         default=500, ge=100, description="Smaller groups are reported but never judged."
     )
+    pairs: bool = Field(
+        default=False,
+        description="Also check every combination of two columns, such as mobile users in the US.",
+    )
+
+    @property
+    def crossed(self) -> tuple[tuple[int, int], ...]:
+        """Positions of the two columns behind each combination."""
+        return tuple(combinations(range(len(self.columns)), 2)) if self.pairs else ()
+
+    @property
+    def groupings(self) -> tuple[str, ...]:
+        """The columns, then their combinations."""
+        pairs = (f"{self.columns[a]}{CROSS}{self.columns[b]}" for a, b in self.crossed)
+        return (*self.columns, *pairs)
 
 
 class Choice(_Strict):
@@ -167,6 +185,8 @@ class ReleasePolicy(_Strict):
                 "segment columns are text: they cannot be an id, action, propensity, metric "
                 "or feature column (copy the column under another name)"
             )
+        if self.segments.pairs and not 2 <= len(groups) <= 5:
+            raise ValueError("segments.pairs needs 2 to 5 segment columns")
         if self.choice and (groups or self.drift or c.features):
             raise ValueError("features, segments and drift are not available for this choice kind")
         # A limit that can never be checked must not be silently ignored.
@@ -181,6 +201,8 @@ def rules_id(policy: ReleasePolicy) -> str:
     # Fields added after v1 are left out when unused, so existing logs keep their identity.
     if not policy.segments.columns:
         del rules["segments"]
+    elif not policy.segments.pairs:
+        del rules["segments"]["pairs"]
     if not policy.evidence.restricted_actions:
         del rules["evidence"]["restricted_actions"]
     for name in ("drift", "choice"):

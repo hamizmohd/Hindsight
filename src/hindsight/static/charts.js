@@ -6,10 +6,10 @@ import { clip, count, isNum, percent, signed } from "./format.js";
 import { clamp, decimalsForStep, historyDomain, linear, niceTicks, paddedDomain }
   from "./scale.js";
 
-const observers = new Set();
+const observers = new Map(); // observer -> the element it watches
 
 export function releaseCharts() {
-  for (const o of observers) o.disconnect();
+  for (const o of observers.keys()) o.disconnect();
   observers.clear();
 }
 
@@ -38,7 +38,8 @@ export function miniScales(rows) {
   for (const { project, primary: p } of rows) {
     if (!p) continue;
     const key = scaleKey(project, p.name);
-    seen.set(key, [...(seen.get(key) ?? [0]), p.low, p.high, p.estimate, p.min_improvement]);
+    if (!seen.has(key)) seen.set(key, [0]);
+    seen.get(key).push(p.low, p.high, p.estimate, p.min_improvement);
   }
   const domains = new Map([...seen].map(([key, values]) => [key, paddedDomain(values)]));
   return (row) => domains.get(scaleKey(row.project, row.primary.name));
@@ -102,8 +103,12 @@ function chart(label, key, draw, alternative) {
       observers.delete(observer);
     } else redraw();
   });
+  // A chart inside a closed part is never drawn, so nothing would tell us that it was replaced.
+  setTimeout(() => {
+    for (const [o, watched] of observers) if (!watched.isConnected) { o.disconnect(); observers.delete(o); }
+  });
   observer.observe(host);
-  observers.add(observer);
+  observers.set(observer, host);
   return el("figure", { class: "chart", "data-key": key }, host,
     el("details", { "data-key": `${key}-table` }, el("summary", {}, "View as table"), alternative));
 }

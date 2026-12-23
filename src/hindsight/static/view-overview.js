@@ -1,12 +1,12 @@
-import { el, empty, pageHead, section, status, when } from "./dom.js";
+import { el, empty, pageHead, section, status, swap, when } from "./dom.js";
 import { count, percent } from "./format.js";
-import { HOURS, advice, demoButtons, evaluationList, rolloutHref, rolloutList, silent } from "./shared.js";
+import { advice, demoButtons, evaluationList, rolloutHref, rolloutList, silent } from "./shared.js";
 
 /** Rollouts that wait for a person, most urgent first. */
-function urgent(rollouts, now = Date.now()) {
+function urgent(rollouts) {
   const found = [];
   for (const r of rollouts) {
-    if (r.state === "rolled_back" && now - new Date(r.updated_at).getTime() < 7 * 24 * HOURS && !r.router_checked) {
+    if (r.state === "rolled_back" && !r.router_checked) {
       found.push([0, r, "bad", "Rolled back", `Stopped at ${percent(r.plan.stages[r.stage])}. Check that your router sends the new model no traffic.`, "Open and confirm"]);
     } else if (r.state === "running" && r.decision?.split_mismatch) {
       found.push([1, r, "bad", "Traffic split is wrong", "The comparison cannot be trusted until this is fixed.", "Look into it"]);
@@ -19,33 +19,53 @@ function urgent(rollouts, now = Date.now()) {
   return found.sort((a, b) => a[0] - b[0]);
 }
 
+const REFRESH = 15e3;
+
 export async function overviewView(ctx) {
+  const shown = await draw(ctx);
+  if (!shown) return;
+  let last = shown;
+  ctx.poll(async () => {
+    if (document.querySelector("dialog[open]")) return true; // never change the page under an open dialog
+    last = await draw(ctx, last);
+    return Boolean(last);
+  }, REFRESH);
+}
+
+/** Draws the page unless nothing changed since `before`. Returns what it shows, or null on the first run. */
+async function draw(ctx, before) {
   const [projects, recent, running, stopped] = await Promise.all([
     ctx.api("/api/projects"), ctx.api("/api/evaluations?limit=6"),
-    ctx.api("/api/rollouts?state=running&limit=100"), ctx.api("/api/rollouts?state=rolled_back&limit=5"),
+    ctx.api("/api/rollouts?state=running&limit=200"), ctx.api("/api/rollouts?state=rolled_back&limit=200"),
   ]);
-  if (!recent.length) return firstRun(ctx);
+  if (!recent.length) {
+    if (!before) await firstRun(ctx);
+    return null;
+  }
+  const now = JSON.stringify([projects, recent, running, stopped, new Date().getHours()]);
+  if (now === before) return now;
   const sum = (key) => projects.reduce((total, p) => total + (p[key] ?? 0), 0);
   const needs = urgent([...stopped, ...running]);
   const calm = running.filter((r) => !needs.some(([, n]) => n.id === r.id));
   const stat = (tone, word, key, verdict) => el("li", {},
     el("a", { href: `#/evaluations?verdict=${verdict}` }, el("b", {}, count(sum(key))), status(tone, word)));
-  ctx.main.replaceChildren(...[
+  swap(ctx.main, ...[
     pageHead("Overview", null, ...(ctx.can("submitter") ? [el("a", { class: "button", href: "#/tour" }, "Take the tour")] : [])),
-    needs.length ? el("section", { class: "stack" }, el("h2", {}, "Needs you"),
+    needs.length ? el("section", { class: "stack" }, el("h2", {}, "Needs attention"),
       el("ul", { class: "needs" }, needs.slice(0, 5).map(([, r, tone, title, text, go]) => el("li", { class: tone },
-        el("div", {}, el("div", { class: "needs-name" }, el("strong", {}, r.name), el("span", { class: "sub mono" }, r.id.slice(0, 8))), status(tone, title),
-          el("p", { class: "muted" }, text, " ", when(r.updated_at))),
-        el("a", { class: "button", href: rolloutHref(r.id), "aria-label": `${go}: ${r.name}` }, go)))),
+        status(tone, title), el("div", {}, el("div", { class: "needs-name" }, el("strong", {}, r.name), el("span", { class: "sub mono" }, r.id.slice(0, 8)),
+          el("span", { class: "sub" }, when(r.updated_at))), el("p", { class: "muted" }, text)),
+        el("a", { class: "button small", href: rolloutHref(r.id), "data-key": `need-${r.id}`, "aria-label": `${go}: ${r.name}` }, go)))),
       needs.length > 5 ? el("a", { href: "#/rollouts" }, `and ${needs.length - 5} more`) : null) : null,
-    el("section", { class: "stack" }, el("h2", {}, "Decisions so far"),
+    el("section", { class: "stack" }, el("h2", {}, "Verdicts"),
       el("ul", { class: "stats" }, stat("good", "Approved", "approved", "approve"),
-        stat("bad", "Blocked", "blocked", "block"), stat("warn", "No clear answer", "refused", "insufficient_evidence"))),
-    calm.length ? el("section", { class: "stack" }, el("div", { class: "row-between" }, el("h2", {}, "Running normally"),
+        stat("bad", "Blocked", "blocked", "block"), stat("warn", "Not enough evidence", "refused", "insufficient_evidence"))),
+    calm.length ? el("section", { class: "stack" }, el("div", { class: "row-between" }, el("h2", {}, "Active rollouts"),
       el("a", { href: "#/rollouts" }, "All rollouts")), rolloutList(calm.slice(0, 3), projects)) : null,
     el("section", { class: "stack" }, el("div", { class: "row-between" }, el("h2", {}, "Recent evaluations"),
       el("a", { href: "#/evaluations" }, "All evaluations")), evaluationList(recent, { projects })),
   ].filter(Boolean));
+  return now;
 }
 
 async function firstRun(ctx) {

@@ -1,7 +1,7 @@
 # Hindsight and the alternatives
 
 Checked on 23 December 2026 against each product's own pages. "Not stated" means that the page we
-read does not mention it, not that it is impossible. Please correct this page if something changed.
+read does not mention it, not that it is impossible. "Not checked" means that we did not look it up. Please correct this page if something changed.
 
 ## In short
 
@@ -11,6 +11,8 @@ read does not mention it, not that it is impossible. Please correct this page if
   live traffic, in many programming languages, with support.
 - **Choose Argo Rollouts** if you release containers on Kubernetes and already have metrics there.
 - **Choose Open Bandit Pipeline** if you research new estimators.
+- **Look at [ai-decision-system][d]** if you already have A/B test totals and want a signed decision record.
+- **Look at [sortition][r]** if language-model routing is all you need.
 
 ## Side by side
 
@@ -37,9 +39,12 @@ Azure Personalizer, which could also evaluate from past data, was
 2. **It refuses.** Eleven checks look for logs that cannot answer the question, such as wrong
    probabilities, too little overlap or a gain that has already faded.
 3. **Groups count.** A good average does not hide a group that loses.
-4. **Its error rate is published and repeatable.** Scripts in [benchmarks/](../benchmarks) measure how
+4. **It tells you early.** `hindsight check` says what a log could prove before a model exists, and what is
+   missing if the answer is nothing.
+5. **Verdicts can be recomputed** by someone else from the files alone, with `hindsight replay`.
+6. **Its error rate is published and repeatable.** Scripts in [benchmarks/](../benchmarks) measure how
    often it approves a model that is exactly on the limit: 4.8%, with 5% allowed.
-5. **Nothing leaves your computer** unless you switch on alerts. No account, no key, no upload.
+7. **Nothing leaves your computer** unless you switch on alerts. No account, no key, no upload.
 
 ## Where the others are stronger
 
@@ -48,6 +53,8 @@ Azure Personalizer, which could also evaluate from past data, was
 - They have run in **many companies for years**. Hindsight has not been used by a company yet.
 - They scale out. Hindsight is **one server with one database file**.
 - Open Bandit Pipeline has **more estimators** to choose from.
+- ai-decision-system **signs** its records with a key. Hindsight chains hashes and recomputes verdicts, which
+  shows that a result is right, but not who issued it.
 - skdr-eval also gives a verdict from logs and fits scikit-learn workflows closely.
 
 ## They also work together
@@ -55,6 +62,8 @@ Azure Personalizer, which could also evaluate from past data, was
 Judge the model with Hindsight first. Then release it with the feature-flag tool you already have, and
 let that tool read the share from `GET /api/rollouts/{id}`.
 
+[d]: https://github.com/BichengWang/ai-decision-system
+[r]: https://github.com/gojiplus/sortition
 [s]: https://github.com/dgenio/skdr-eval
 [o]: https://github.com/st-tech/zr-obp
 [g]: https://www.growthbook.io/pricing

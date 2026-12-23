@@ -17,14 +17,13 @@ from typing import Any
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
-from scipy.optimize import minimize
-from scipy.special import expit
 
 from .config import ReleasePolicy, rules_id
 from .data import PROB_PREFIX, Batch, FileSource, Float, Hash, Int, _read, hash_ints
 from .engine import _RewardModel
 from .errors import ContractError
 from .gate import evaluate
+from .quantiles import expit
 
 FORMAT = "hindsight-policy/1"
 HELD_LOG, CANDIDATE, ARTEFACT = "heldout_log.parquet", "candidate.parquet", "policy.json"
@@ -115,6 +114,8 @@ def _fit(s: _Sample, rows: np.ndarray, scale: Float, limits: Float, primary: int
             slope += du[:, None] * pi * (gain[:, :, m] - own[:, m : m + 1])
         gradient = slope.T @ z - 2 * RIDGE * weights
         return -value, -gradient.ravel()
+
+    from scipy.optimize import minimize  # slow to load, and only this function needs it
 
     result = minimize(
         loss, np.zeros(actions * d), jac=True, method="L-BFGS-B", options={"maxiter": ITERATIONS}

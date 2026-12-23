@@ -50,6 +50,18 @@ Error budget (``alpha`` is per kind of mistake)
       every metric to pass at once (an intersection-union test), so no split over metrics.
     A given truth allows only one of the two mistakes, so ``alpha`` is not halved between them.
 
+Quiet metrics
+    A guardrail such as errors may never fire, and then there is no variance to work with. For a
+    metric that counts yes/no events, "no more than U" is still provable. If X_i is 0 or 1 with
+    conditional mean p_i, then ``exp(-sum X_i + (1 - 1/e) sum p_i)`` is a supermartingale, so by
+    Ville's inequality, at every moment at once with probability 1 - a::
+
+        sum p_i <= (sum X_i + log(1/a)) / (1 - 1/e)
+
+    The harm cannot exceed the bound for the arm in which events are bad. The stage weights ``h_k``
+    differ from the unit counts, which the ratio of the extreme weights covers. This bound can only
+    pass a metric, never fail it, and spends a tenth of its ``alpha``.
+
 Sample ratio mismatch
     Exact and valid at every sample size: a Beta mixture likelihood ratio against the known share
     in each stage (Lindon and Malek, arXiv 2011.03567), multiplied over stages. By Ville's
@@ -69,15 +81,16 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.special import betaln
 
 from .errors import ContractError
+from .quantiles import betaln
 
 Float = NDArray[np.float64]
 
 MIN_ARM_UNITS = 100  # below this the normal approximation is not trusted
 MIN_EVENTS = 10.0  # expected in the smaller arm
 _SPLIT_CONCENTRATION = 500.0  # how tightly the mismatch alternative sits around the share
+_QUIET = 0.1  # part of alpha kept for metrics with too few events for the normal bound
 _LARGEST = 1e100  # keeps squares of totals finite
 
 
@@ -105,6 +118,9 @@ class LiveMetric:
     name: str
     sign: float  # +1 if higher is better, -1 if lower is better
     min_improvement: float  # absolute difference of per-unit means, positive is better
+    # Average number of yes/no events one unit could have, if that is what the metric counts.
+    # Then a metric that stays quiet can still be proven: see "Quiet metrics" above.
+    events_per_unit: float | None = None
 
 
 @dataclass(frozen=True)
@@ -304,6 +320,18 @@ def _sequence(
     return estimate, estimate - halves[0], estimate + halves[1], ready
 
 
+def _quiet_low(
+    counts: Float, totals: Float, sign: float, events_per_unit: float, alpha: float
+) -> float:
+    """The worst effect a metric with hardly any events could still hide. Per stage, raw units."""
+    used = (counts > 0).all(axis=0)
+    arm = 0 if sign < 0 else 1  # the arm in which more events would be bad for the candidate
+    weights = counts[1 - arm, used] / counts[:, used].sum(axis=0)  # h over this arm's units
+    units, events = float(counts[arm, used].sum()), float(totals[arm, used].sum())
+    most = (events - math.log(alpha)) / (1 - math.exp(-1))
+    return -events_per_unit * most / units * float(weights.max() / weights.min())
+
+
 def _split_log_evidence(counts: Float, shares: Float) -> Float:
     """Log e-value against the planned shares, from counts (arm, ..., stage)."""
     n_c, n_t = counts
@@ -342,13 +370,17 @@ def decide(
     stage = len(history) - 1
     r = _tuning(plan)
     statuses, failed, unproven = [], [], []
+    enough = counts[:, (counts > 0).all(axis=0)].sum(axis=1).min() >= MIN_ARM_UNITS
+    zero_one = (totals >= 0).all(axis=(0, 2)) & np.isclose(
+        totals.sum(axis=(0, 2)), squares.sum(axis=(0, 2)), rtol=1e-12, atol=0
+    )
     for j, metric in enumerate(metrics):
         estimate, low, high, ready = _sequence(
             counts,
             metric.sign * totals[:, j],
             squares[:, j],
             r,
-            (plan.alpha, plan.alpha / m),
+            (plan.alpha * (1 if metric.events_per_unit is None else 1 - _QUIET), plan.alpha / m),
         )
         outcome = "uncertain"
         if ready and high < metric.min_improvement:
@@ -356,6 +388,13 @@ def decide(
             failed.append(metric.name)
         elif ready and low > metric.min_improvement:
             outcome = "pass"
+        elif not ready and metric.events_per_unit is not None and enough and zero_one[j]:
+            quiet = _quiet_low(
+                counts, totals[:, j], metric.sign, metric.events_per_unit, _QUIET * plan.alpha
+            )
+            low = np.asarray(quiet)
+            if quiet > metric.min_improvement:
+                outcome = "pass"
         if outcome != "pass":
             unproven.append(metric.name)
         point, lower, upper = (None if math.isnan(v) else float(v) for v in (estimate, low, high))

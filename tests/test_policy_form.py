@@ -190,3 +190,56 @@ def test_the_form_reads_the_files_the_demo_writes(tmp_path: Path) -> None:
     )
     assert found == []
     parse_policy(text)
+
+
+def test_a_count_that_starts_as_yes_or_no_is_noticed_further_down() -> None:
+    script = (
+        POLICY_JS.read_text(encoding="utf-8")
+        + """
+const log = readCsv("id,won,n\\n1,0,1\\n2,1,0\\n");
+async function* pieces() { yield 'id,won,n\\n1,0,'; yield '1\\n2,1,"0'; yield '"\\n3,1,2'; }
+console.log(JSON.stringify(await notYesNo(pieces(), log, ["won", "n"])));
+"""
+    )
+    done = subprocess.run(
+        [str(NODE), "--input-type=module"],
+        input=script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert json.loads(done.stdout) == ["n"], done.stderr
+
+
+def test_an_outcome_with_gaps_is_explained_not_hidden() -> None:
+    log = "id,won,paid,note\n1,1,true,x\n2,,false,y\n3,0,true,z\n4,1,true,w\n"
+    flaws = run(START + "return spoilt(log, d).map((c) => [c.name, c.flaw]);", log=log, cand="")
+    assert flaws == [["won", "is empty in row 2"], ["paid", "holds words. Write 1 and 0 instead"]]
+
+
+def test_combined_groups_reach_the_policy() -> None:
+    log = LOG.replace("device", "device,country").replace("phone", "phone,US")
+    log = log.replace("laptop", "laptop,DE").replace("tablet", "tablet,US")
+    body = """d.groups = ["device", "country"]; d.goal.group = "2"; d.pairs = true;
+      return [toToml(d, log), inWords(d, log).at(-1)];"""
+    toml, words = run(START + body, log=log, cand=CANDIDATE)
+    assert parse_policy(toml).segments.pairs is True
+    assert "combination" in words
+
+
+def test_the_fast_and_the_careful_reader_agree_wherever_the_text_is_cut() -> None:
+    body = """
+      const read = (text, size) => {
+        const rows = [], p = splitter((r) => rows.push(r));
+        for (let i = 0; i < text.length; i += size) p.push(text.slice(i, i + size));
+        p.end();
+        return JSON.stringify(rows);
+      };
+      return v.texts.map((t) => [...Array(t.length).keys()].every((n) =>
+        read(t, n + 1) === JSON.stringify(v.rows)));
+    """
+    plain = "\ufeffa,b,c\r\n\r\n1,,3\n,,\nx y,5,\r\n7,8,9"
+    quoted = '\ufeffa,"b",c\r\n\r\n"1","",3\n"",,\n"x y",5,\r\n7,8,"9"\n'
+    rows = [["a", "b", "c"], ["1", "", "3"], ["", "", ""], ["x y", "5", ""], ["7", "8", "9"]]
+    assert run(body, texts=[plain, quoted], rows=rows) == [True, True]

@@ -2,7 +2,7 @@
 
 import { id } from "./api.js";
 import { miniInterval, miniScales, splitBar } from "./charts.js";
-import { busy, el, rowVerdict, state, status, when } from "./dom.js";
+import { busy, el, rowVerdict, state, status, table, when } from "./dom.js";
 import { isNum, percent, reader } from "./format.js";
 
 export const reportHref = (run) => `#/evaluations/${id(run)}`;
@@ -11,20 +11,34 @@ export const rolloutHref = (rollout) => `#/rollouts/${id(rollout)}`;
 /** A list of evaluations. `extra(row)` may put a control in front of each. */
 export function evaluationList(rows, { projects = [], extra } = {}) {
   const scales = miniScales(rows);
-  return el("ul", { class: "list" }, rows.map((r) => {
+  return listOf("evaluations", ["Name", "Verdict", "Main metric", "Change", "Likely range", "Against its limit", "Created"], rows.map((r) => {
     const p = r.primary, read = p && reader(p, [p.estimate, p.low, p.high]);
     const where = projects.length > 1 ? `${projects.find((x) => x.slug === r.project)?.name ?? r.project} · ` : "";
     return el("li", { class: "item" }, extra?.(r),
-      el("div", { class: "name" }, el("a", { href: reportHref(r.id) }, r.name),
-        el("div", { class: "sub" }, `${where}${r.id.slice(0, 8)}`)),
+      el("div", { class: "name" }, el("a", { href: reportHref(r.id), title: r.name, "data-key": `run-${r.id}` }, r.name),
+        el("div", { class: "sub mono" }, `${where}${r.id.slice(0, 8)}`)),
       el("div", { class: "state" }, rowVerdict(r)),
-      p ? el("div", { class: "effect" }, miniInterval(p, scales(r), r.verdict === "insufficient_evidence"),
-        el("div", {}, el("strong", {}, read.effect(p.estimate)), el("span", { class: "muted" }, ` ${p.name}`),
-          el("div", { class: "sub" }, `likely ${read.range(p.low, p.high)}`)))
-        : el("div", { class: "effect muted" }, r.status === "running" ? "Being judged now" : "No result"),
+      ...(p ? [el("div", { class: "metric", title: p.name }, p.name), el("div", { class: "effect", "data-metric": p.name }, read.effect(p.estimate)),
+        el("div", { class: "span" }, read.range(p.low, p.high)), miniInterval(p, scales(r), r.verdict === "insufficient_evidence", 140, 18)]
+        : [el("div", { class: "metric muted" }, r.status === "running" ? "Evaluating" : "No result")]),
       el("div", { class: "when" }, when(r.created_at)));
   }));
 }
+
+/** Rows with headings above them. The headings only help the eye: every cell also makes sense alone. */
+const listOf = (kind, heads, items) => el("div", { class: `list ${kind}` },
+  el("div", { class: "list-head", "aria-hidden": "true" }, heads.map((h) => el("span", {}, h))), el("ul", {}, items));
+
+/** The columns every table of results ends with: the change, its range drawn and written, the limit and the result. */
+export const EFFECT = [{ label: "Change", num: true }, { label: "Likely range" }, { label: "Requirement" }, { label: "Result" }];
+export const effect = (say, p, scale, muted) => [el("strong", {}, say.effect(p.estimate)),
+  el("div", { class: "drawn" }, miniInterval(p, scale, muted, 180, 18), el("div", { class: "sub" }, say.range(p.low, p.high))),
+  el("span", { class: "asked" }, say.asks(p.min_improvement))];
+export const results = (caption, columns, rows) => {
+  const node = table(caption, columns, rows, { stack: true });
+  node.classList.add("results");
+  return node;
+};
 
 export const HOURS = 3600e3;
 /** A running rollout that stopped reporting looks calm, so it has to be named. */
@@ -47,16 +61,14 @@ export function advice(r) {
     hold: ["neutral", "Collecting evidence"] }[r.decision?.action] ?? ["info", "Waiting for traffic"];
 }
 
-export const rolloutList = (rows, projects = []) => el("ul", { class: "list" }, rows.map((r) => {
+export const rolloutList = (rows, projects = []) => listOf("rollouts", ["Name", "State", "Traffic", "Status", "Updated"], rows.map((r) => {
   const now = advice(r);
   return el("li", { class: "item" },
-    el("div", { class: "name" }, el("a", { href: rolloutHref(r.id) }, r.name),
-      el("div", { class: "sub" }, `${projects.length > 1 ? `${r.project} · ` : ""}${r.id.slice(0, 8)}`)),
+    el("div", { class: "name" }, el("a", { href: rolloutHref(r.id), title: r.name, "data-key": `rollout-${r.id}` }, r.name),
+      el("div", { class: "sub mono" }, `${projects.length > 1 ? `${r.project} · ` : ""}${r.id.slice(0, 8)}`)),
     el("div", { class: "state" }, state(r.state)),
-    r.state === "running"
-      ? el("div", { class: "share stack tight" }, now ? status(...now) : null, splitBar(r.traffic_share),
-        el("div", { class: "sub" }, `${percent(r.traffic_share)} of traffic`))
-      : el("div", { class: "says" }, rolloutReason(r, "")),
+    el("div", { class: "share" }, el("span", {}, percent(r.traffic_share)), splitBar(r.traffic_share)),
+    el("div", { class: "says" }, now ? status(...now) : rolloutReason(r, "")),
     el("div", { class: "when" }, when(r.updated_at)));
 }));
 

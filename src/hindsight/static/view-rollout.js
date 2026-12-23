@@ -1,9 +1,9 @@
 import { id } from "./api.js";
-import { bandChart, miniInterval, miniScales } from "./charts.js";
+import { bandChart, miniScales } from "./charts.js";
 import { action, bigState, busy, confirmDialog, crumbs, el, errorBox, facts, outcome, outcomeWord, roleText, section,
-  stateTone, status, swap, toast, when } from "./dom.js";
-import { ago, count, dateTime, isNum, percent, reader, unitName } from "./format.js";
-import { advice, failedNames, plain, reportHref, rolloutReason, silent, weakSpots } from "./shared.js";
+  stateTone, stateWord, status, swap, toast, when } from "./dom.js";
+import { ago, count, dateTime, isNum, percent, plural, reader, unitName, dated, listed } from "./format.js";
+import { EFFECT, advice, effect, failedNames, plain, results, reportHref, rolloutReason, silent, weakSpots } from "./shared.js";
 
 const POLL_MS = 5000;
 
@@ -18,10 +18,10 @@ export async function rolloutView(ctx) {
     const text = JSON.stringify(r) + ago(r.updated_at); // the age moves on even when nothing else does
     if (text === seen) return;
     seen = text;
-    const now = `${r.state}. ${r.decision?.action ?? ""}. ${r.decision?.reason ?? ""}`;
+    const now = `${stateWord(r.state)}. ${plain(r.decision?.reason ?? "")}`;
     if (summary && now !== summary) {
       announce.textContent = r.state === "rolled_back"
-        ? `Rolled back. Your router should now send the new model no traffic. ${r.decision?.reason ?? ""}`
+        ? `Rolled back. Your router should now send the new model no traffic. ${plain(r.decision?.reason ?? "")}`
         : `Rollout update: ${now}`;
     }
     summary = now;
@@ -80,9 +80,7 @@ const people = (r) => unitName(r.unit ?? "user_id");
 
 /** Live results are totals per user, so rates read "per 100 users", never percentage points. */
 const reads = (r, m, values) => reader({ ...m, scale: r.scales?.[m.name] }, values,
-  r.scales?.[m.name] === "rate" ? ` per 100 ${people(r)}s` : ` per ${people(r)}`);
-
-const listed = (names) => new Intl.ListFormat("en").format(names);
+  r.scales?.[m.name] === "rate" ? ` per 100 ${plural(people(r))}` : ` per ${people(r)}`);
 
 /** The change of some metrics in one phrase, such as "converted −1.0 and complained +2.9 per 100 users". */
 const figures = (r, names) => listed(names.map((n) => {
@@ -126,13 +124,12 @@ function story(r) {
       el("p", {}, "Your router should send everyone to the current model. This rollout cannot restart.")];
   }
   if (r.state === "completed") {
-    return [r.decision?.reason ?? "Every requirement held on live traffic.",
+    return [plain(r.decision?.reason ?? "Every requirement held on live traffic."),
       el("p", {}, "Your router can send everyone to the new model.")];
   }
-  if (!r.decision) return [`Waiting for the first live results. Your router should send ${percent(at)} of ${one}s to the new model.`];
+  if (!r.decision) return [`Waiting for the first live results. Your router should send ${percent(at)} of ${plural(one)} to the new model.`];
   if (r.decision.split_mismatch) {
-    return ["The groups are not the size they should be, so users are being lost or sent to the wrong model. The comparison " +
-      "cannot be trusted.", el("p", {}, "Stop this rollout, fix the router or the logging, and start again.")];
+    return ["The traffic split is wrong: users are being lost or sent to the wrong model. The comparison cannot be trusted.", el("p", {}, "Stop this rollout, fix the router or the logging, and start again.")];
   }
   if (silent(r)) {
     return [`The last results came ${ago(r.updated_at)}. Check the job that reports live results before you go any further. ` +
@@ -142,14 +139,14 @@ function story(r) {
   const weak = weakSpots(r).map((m) => m.name);
   if (r.decision.action === "advance" && weak.length) {
     return [`Nothing is proven harmful, but this does not look good: ${figures(r, weak)}.`,
-      el("p", {}, el("strong", {}, "Better: "), `stay at ${percent(at)} until more ${one}s have been seen.`)];
+      el("p", {}, el("strong", {}, "Better: "), `stay at ${percent(at)} until more ${plural(one)} have been seen.`)];
   }
   if (r.decision.action === "advance") {
-    return [`Enough ${one}s so far, and no metric is confidently worse than its limit.`];
+    return [`Enough ${plural(one)} so far, and no metric is confidently worse than its limit.`];
   }
   if (fewest < need) {
     const small = r.units.candidate <= r.units.control ? "new model" : "current model";
-    return [`${count(fewest)} of ${count(need)} ${one}s so far in the ${small} group. Nothing looks harmful.`];
+    return [`${count(fewest)} of ${count(need)} ${plural(one)} so far in the ${small} group. Nothing looks harmful.`];
   }
   return ["Nothing looks harmful, but the gain is not proven yet. Keep collecting results."];
 }
@@ -176,8 +173,8 @@ function view(ctx, r, controls) {
 function settings(r) {
   const times = r.plan.decisions_per_unit ?? 1, one = people(r);
   return el("div", { class: "stack" },
-    facts([[`Fewest ${one}s per group and step`, count(r.plan.min_units_per_stage)],
-      ["Accepted chance of a false rollback", percent(r.plan.alpha)], ["Project", r.project]]),
+    facts([[`Fewest ${plural(one)} per group and step`, count(r.plan.min_units_per_stage)],
+      ["Risk of stopping a good model", percent(r.plan.alpha)], ["Project", r.project]]),
     times !== 1 ? el("p", { class: "sub" }, `The policy sets limits per decision. One ${one} makes ${times} decisions during this ` +
       `rollout, so the limits here are ${times} times those in the evaluation report.`) : null);
 }
@@ -189,6 +186,15 @@ function control(key, label, cls, run) {
     if (node.getAttribute("aria-disabled") !== "true") run(node);
   });
   return node;
+}
+
+/** The page may already warn against going further. The last question before doing it must not hide that. */
+function caution(r) {
+  const weak = weakSpots(r).map((m) => m.name);
+  return [
+    silent(r) ? status("warn", `The last results came ${ago(r.updated_at)}. Harm since then would not show here.`) : null,
+    weak.length ? status("warn", `This does not look good yet: ${figures(r, weak)}.`) : null,
+  ].filter(Boolean).map((s) => el("div", {}, s));
 }
 
 function buttons(ctx, r, controls) {
@@ -203,6 +209,7 @@ function buttons(ctx, r, controls) {
   const last = r.stage + 1 >= r.plan.stages.length, ready = r.decision?.action === "advance";
   const advance = control("advance", `Go to ${next}`, silent(r) || weakSpots(r).length ? "" : "primary", async (node) => {
     const answer = await confirmDialog({ title: `Raise the new model from ${from} to ${next}?`, confirm: `Go to ${next}`, body: [
+      ...caution(r),
       `A router that reads Hindsight changes by itself. Otherwise change it yourself to ${next}.`,
       `Results still missing from the ${from} step will no longer be accepted. You can stop later, but not go back to ${from}.`] });
     if (answer != null) await controls.send(node, "advance", undefined, `Now at ${next}.`);
@@ -221,7 +228,7 @@ function simulation(ctx, r, controls) {
   if (!r.simulatable || r.state !== "running" || !ctx.can("submitter")) return null;
   const simulate = (effect, label) =>
     control(`simulate-${effect}`, label, "small", (node) => controls.send(node, "simulate", { effect }));
-  return section("Try it: simulated traffic", "This rollout comes from a demo, so you can invent its live results.",
+  return section("Simulated traffic", "This rollout comes from a demo, so you can invent its live results.",
     el("div", { class: "actions" }, simulate("good", "Add good traffic"), simulate("harmful", "Add harmful traffic")));
 }
 
@@ -237,14 +244,18 @@ function metrics(r) {
   return section("Live results", `Change per ${people(r)} compared with the current model. You can look as often as you like without ` +
     "raising the chance of a false alarm." + (times > 1 && r.metrics.some((m) => m.min_improvement) ? ` One ${people(r)} makes ${times} ` +
       `decisions here, so limits are ${times} times those in the report.` : ""),
-  el("div", { class: "columns" }, r.metrics.map((m, i) => {
+  results("Live results", [{ label: "Metric", row: true }, ...EFFECT], r.metrics.map((m) => {
+    const latest = metricOf(r.decision, m.name), name = el("div", {}, m.name, el("div", { class: "sub" }, roleText(m)));
+    if (!latest) return [name, "–", el("span", { class: "muted" }, "No results yet"), el("span", { class: "asked" }, reads(r, m, []).asks()), "–"];
+    const p = { name: m.name, ...latest, min_improvement: m.min_improvement };
+    return [name, ...effect(reads(r, m, [latest.estimate, latest.low, latest.high]), p, miniScales([{ primary: p }])({ primary: p })), liveOutcome(r, m, latest)];
+  })),
+  entries.length < 2 ? null : el("details", { "data-key": "trend", open: innerWidth >= 760 }, el("summary", {}, "Over time"), el("div", { class: "columns" }, r.metrics.map((m, i) => {
     const latest = metricOf(r.decision, m.name);
     const points = entries.map((h, n) => ({ h, n, value: metricOf(h.decision, m.name) })).filter((p) => p.value);
-    const title = el("div", {}, el("h3", {}, m.name), el("p", { class: "sub" }, roleText(m)));
-    if (!points.length || !latest) return el("div", { class: "stack" }, title, el("p", { class: "muted" }, "No results yet."));
+    if (points.length < 2 || !latest) return null;
     const read = reads(r, m, [latest.estimate, latest.low, latest.high]);
-    const p = { name: m.name, ...latest, min_improvement: m.min_improvement };
-    const chart = bandChart({
+    return el("div", { class: "stack tight" }, el("h3", {}, m.name), bandChart({
       label: `${m.name}, ${outcomeWord(latest.outcome, m.min_improvement)}, over time`, key: `live-${i}`, read,
       limit: m.min_improvement, centre: true,
       points: points.map((q) => ({ x: q.n + 1, estimate: q.value.estimate, low: q.value.low, high: q.value.high,
@@ -252,17 +263,11 @@ function metrics(r) {
       xTick: () => [[points[0].n + 1, clock(points[0].h.at)], ...(points.length > 1 ? [[points.at(-1).n + 1, clock(points.at(-1).h.at)]] : [])],
       columns: [{ label: "Time", row: true }, { label: "Traffic", num: true }, { label: "Change", num: true }, { label: "Likely range", num: true }],
       tableRows: points.map((q) => [dateTime(q.h.at), percent(q.h.share), read.effect(q.value.estimate), read.range(q.value.low, q.value.high)]),
-    });
-    return el("div", { class: "stack" }, el("div", { class: "row-between" }, title, liveOutcome(r, m, latest)),
-      el("div", {}, el("p", { class: "value small" }, read.effect(latest.estimate)),
-        el("p", { class: "sub" }, `Likely ${read.range(latest.low, latest.high)}; ${read.need()}`)),
-      miniInterval(p, miniScales([{ primary: p }])({ primary: p }), false, 320, 24),
-      isNum(latest.estimate) && points.length > 1
-        ? el("details", { "data-key": `trend-${i}`, open: innerWidth >= 760 }, el("summary", {}, "Over time"), chart) : null);
-  })));
+    }));
+  }))));
 }
 
-const clock = (iso) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const clock = (iso) => dated(new Date(iso), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 function history(r) {
   // The same finding twice in a row says nothing new, so only its latest entry is listed.
@@ -271,7 +276,7 @@ function history(r) {
   if (!entries.length) return null;
   const row = (h) => el("li", {}, el("div", {}, el("p", {}, rolloutReason({ state: h.decision?.action === "rollback" ? "rolled_back" : "running", decision: h.decision }, "–")),
     el("p", { class: "sub" }, `${dateTime(h.at)} · ${percent(h.share)} of traffic`)), h.decision ? action(h.decision.action) : null);
-  return section("What happened", null, el("ul", { class: "rows" }, entries.slice(0, 3).map(row)),
+  return section("History", null, el("ul", { class: "rows" }, entries.slice(0, 3).map(row)),
     entries.length > 3 ? el("details", { "data-key": "history" }, el("summary", {}, `Show ${entries.length - 3} earlier`),
       el("ul", { class: "rows" }, entries.slice(3).map(row))) : null);
 }

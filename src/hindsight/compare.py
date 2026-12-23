@@ -13,11 +13,11 @@ from itertools import combinations
 from typing import Any
 
 import numpy as np
-from scipy import stats
 
 from .engine import Interval, _jackknife, _leave_one_out
 from .errors import ContractError
 from .gate import Report, Verdict
+from .quantiles import t_ppf
 
 MAX_CANDIDATES = 20
 
@@ -72,7 +72,7 @@ def compare(named: Sequence[tuple[str, Report]]) -> Comparison:
     j = next(i for i, m in enumerate(policy.metrics) if m.role == "primary")
     metric, buckets = policy.metrics[j], len(first.count)
     tests = len(named) * (len(named) - 1) // 2
-    critical = float(stats.t.ppf(1 - policy.statistics.alpha / (2 * tests), buckets - 1))
+    critical = float(t_ppf(1 - policy.statistics.alpha / (2 * tests), buckets - 1))
     left_out = _leave_one_out(first.count)
     pairs = []
     for a, b in combinations(range(len(named)), 2):

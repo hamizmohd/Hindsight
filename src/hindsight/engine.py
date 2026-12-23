@@ -13,13 +13,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import stats
 
 from .config import Evidence, ReleasePolicy
 from .data import Batch, Float, Int, Source
 from .drift import TemporalDrift, TemporalReport
 from .errors import ContractError
 from .majority import Majority
+from .quantiles import t_ppf
 from .segments import Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
 
@@ -244,7 +244,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     count, weight = count[used], weight[used]
     reward, ips_sum, dr_sum, inverse = reward[used], ips_sum[used], dr_sum[used], inverse[used]
     n, buckets = float(count.sum()), len(count)
-    critical = float(stats.t.ppf(1 - cfg.effective_alpha, buckets - 1))
+    critical = float(t_ppf(1 - cfg.effective_alpha, buckets - 1))
     n_loo, w_loo = _leave_one_out(count), _leave_one_out(weight)
 
     def interval(point: float, replicates: Float) -> Interval:
@@ -336,7 +336,7 @@ def _calibration(
     g = len(reps)
     se = np.sqrt((g - 1) / g * ((reps - reps.mean(axis=0)) ** 2).sum(axis=0))
     testable = taken >= 50
-    limit = stats.t.ppf(1 - 0.0005 / max(int(testable.sum()), 1), g - 1)
+    limit = t_ppf(1 - 0.0005 / max(int(testable.sum()), 1), g - 1)
     off = ratio - 1 if evidence.restricted_actions else np.abs(ratio - 1)
     bad = np.flatnonzero(testable & (off > evidence.max_calibration_error) & (off > limit * se))
     worst = bad[np.argsort(-off[bad])][:10]

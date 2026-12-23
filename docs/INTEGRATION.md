@@ -102,6 +102,12 @@ Check `report.orphaned` (outcomes for ids never logged, usually a bug) and
 Parquet works. Export reads everything into memory: for tens of millions of rows, export a month at
 a time from separate folders.
 
+Before you build a model, ask whether this log could judge one. It uses none of the log's attempts:
+
+```
+hindsight check --logs log.parquet --policy policy.toml
+```
+
 ## 4. Ask the new model about the same decisions
 
 ```python
@@ -137,10 +143,10 @@ looking. A log allows three candidates by default, so do not spend them on exper
 ### In GitHub Actions
 
 ```yaml
-- uses: actions/cache@v4            # keeps the candidate budget and fixed rules between runs
+- uses: actions/cache/restore@v4    # brings back the candidate budget and the fixed rules
   with:
     path: hindsight.db
-    key: hindsight-${{ github.run_id }}
+    key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
     restore-keys: hindsight-
 - uses: hamizmohd/Hindsight@main     # or a path to a checkout of this repository
   with:
@@ -148,7 +154,15 @@ looking. A log allows three candidates by default, so do not spend them on exper
     candidate: candidate.parquet
     policy: policy.toml
     report: report.html
+- uses: actions/cache/save@v4
+  if: always()                      # a blocked model must be remembered too
+  with:
+    path: hindsight.db
+    key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
 ```
+
+Keep the last step. The usual `actions/cache` saves only when the job succeeds, so every blocked
+model would be forgotten and people could retry until one passes.
 
 The step passes only on approve, and sets the `verdict` output. A cache can be evicted and two
 runs at once can each start from the same copy; for a gate people cannot reset, run a Hindsight
@@ -193,8 +207,9 @@ reporter.add(user.id, {"converted": 1})  # zero or more times
 reporter.flush()  # every few minutes; safe to repeat after errors
 ```
 
-- `flush` raises `ReportError` when the server is unreachable. Nothing is lost: call it again and
-  the same numbers go with the same key, so they cannot count twice.
+- `flush` raises `ReportError` when the server is unreachable. Call it again: the
+  same numbers go with the same key, so nothing is lost and nothing counts twice. Only when the
+  rollout has ended or moved to its next step are those numbers dropped, which the result reports.
 - When the stage changes, users still inside their window are discarded, because they were split at
   the old share. Advance when most of the stage's data has been sent.
 - The reporter keeps its state in memory. After a restart, users not yet sent are lost, and users
@@ -214,6 +229,7 @@ reporter.flush()  # every few minutes; safe to repeat after errors
 | Leaving out users who did nothing during a rollout | Averages inflated in one or both arms |
 | Changing the salt during a rollout | Users switch arms |
 | A proxy in front of a server that has no `HINDSIGHT_TOKEN` | Visitors can look like local admins |
+| A proxy that changes the `Host` header | Every change is refused as "cross-origin". In nginx, set `proxy_set_header Host $host;` and add the public name to `HINDSIGHT_ALLOWED_HOSTS` |
 | A fresh audit database in every CI run | The retry limit does nothing |
 
 Hindsight checks for some wrong propensities (actions taken more or less often than logged), but it

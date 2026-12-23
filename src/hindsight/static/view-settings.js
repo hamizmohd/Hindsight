@@ -47,7 +47,7 @@ function projectSection(ctx, initial, admin) {
   const list = el("div");
   const draw = (projects) => list.replaceChildren(table("Projects",
     [{ label: "Project", row: true }, { label: "Short name" }, { label: "Evaluations", num: true },
-      { label: "Approved", num: true }, { label: "Blocked", num: true }, { label: "No clear answer", num: true },
+      { label: "Approved", num: true }, { label: "Blocked", num: true }, { label: "Not enough evidence", num: true },
       { label: "Created" }],
     projects.map((p) => [el("a", { href: `#/evaluations?project=${id(p.slug)}` }, p.name), p.slug,
       count(p.evaluations), count(p.approved), count(p.blocked), count(p.refused), dateTime(p.created_at)]),

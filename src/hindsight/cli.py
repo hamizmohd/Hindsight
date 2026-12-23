@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import io
 import json
 import os
 import socket
@@ -13,15 +14,24 @@ from typing import Any
 
 from . import __version__, service
 from .auth import LOOPBACK, ROLES, create_key
+from .config import parse_policy
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
+from .preflight import check_log
+from .replay import replay
 from .service import execute, prepare
 from .store import DatabaseInUse, Store
 
 EXIT = {"approve": 0, "block": 1, "insufficient_evidence": 2}
 EXIT_ERROR = 3
 NO_IPV6 = {errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL, 10047, 10049}  # the numbers are Windows'
+READINESS = {
+    "good": (0, "READY  This log can judge a new model."),
+    "weak": (2, "USABLE, WITH LIMITS  This log can judge some models, but read the notes."),
+    "bad": (1, "NOT READY  This log cannot judge a new model yet."),
+}
+MARKS = {"good": "ok  ", "weak": "note", "bad": "FAIL"}
 REPORTS = {".html": report_html, ".md": report_markdown}
 
 
@@ -64,6 +74,22 @@ def _parser() -> argparse.ArgumentParser:
     e.add_argument("--db", type=Path, default=default_db)
     e.add_argument("--project", default="default")
     e.add_argument("--report", type=Path, help="also write a .html or .md report")
+
+    log = sub.add_parser(
+        "check", help="is a log good enough? exit 0 yes, 1 no, 2 only for large effects, 3 error"
+    )
+    log.add_argument("--logs", type=Path, required=True)
+    log.add_argument("--policy", type=Path, required=True)
+    log.add_argument("--json", action="store_true")
+
+    again = sub.add_parser(
+        "replay", help="recompute a saved verdict; exit 0 same result, 1 different, 3 error"
+    )
+    again.add_argument("record", type=Path, help="the JSON download of a finished evaluation")
+    again.add_argument("--logs", type=Path, required=True)
+    again.add_argument("--candidate", type=Path, required=True)
+    again.add_argument("--recent", type=Path)
+    again.add_argument("--json", action="store_true")
 
     c = sub.add_parser(
         "compare", help="exit 0 if a candidate is recommended, 1 if all are blocked, else 2"
@@ -218,6 +244,43 @@ def _compare(args: argparse.Namespace) -> int:
     return 1 if all(c["verdict"] == "block" for c in result["candidates"]) else 2
 
 
+def _check(args: argparse.Namespace) -> int:
+    result = check_log(args.logs, parse_policy(args.policy.read_text(encoding="utf-8-sig")))
+    if args.json:
+        print(json.dumps(result, indent=2))
+        return READINESS[result["level"]][0]
+    print(f"\n{READINESS[result['level']][1]}\n")
+    for f in result["findings"]:
+        print(f"  {MARKS[f['level']]} {f['title']}: {f['detail']}")
+    if result["metrics"]:
+        shares = [d["share"] for d in result["metrics"][0]["detectable"]]
+        print("\nSmallest change it could prove, if the new model changes this share of decisions")
+        print(f"  {'':<20}" + "".join(f"{s:>11.0%}" for s in shares))
+        for m in result["metrics"]:
+            print(f"  {m['name']:<20}" + "".join(f"{d['effect']:>11.5f}" for d in m["detectable"]))
+    print("\nNothing was recorded, and no candidate of this log's budget was used.")
+    return READINESS[result["level"]][0]
+
+
+def _replay(args: argparse.Namespace) -> int:
+    try:
+        record = json.loads(args.record.read_text(encoding="utf-8-sig"))
+    except ValueError as exc:
+        raise ContractError(f"{args.record.name} is not JSON") from exc
+    result = replay(record, args.logs, args.candidate, args.recent)
+    if args.json:
+        print(json.dumps(result, indent=2))
+    elif not result["differences"]:
+        print(f"Same result: {result['recorded'].replace('_', ' ')}. Every number was reproduced.")
+    else:
+        print(f"Different: recorded {result['recorded']}, recomputed {result['recomputed']}.")
+        for line in result["differences"][:10]:
+            print(f"  {line}")
+        if result["version"] != result["recorded_version"]:
+            print(f"Recorded by version {result['recorded_version']}, this is {result['version']}.")
+    return 1 if result["differences"] else 0
+
+
 def _improve(args: argparse.Namespace) -> int:
     policy = args.policy.read_text(encoding="utf-8-sig")
     result = service.suggest(
@@ -282,6 +345,8 @@ def _serve(host: str, port: int, db: Path) -> int:
         webhook=os.environ.get("HINDSIGHT_WEBHOOK_URL") or None,
         webhook_secret=os.environ.get("HINDSIGHT_WEBHOOK_SECRET") or None,
     )
+    if host in LOOPBACK:
+        print(f"Open http://localhost:{port} in your browser.", file=sys.stderr, flush=True)
     config = uvicorn.Config(app, host=host, port=port)
     uvicorn.Server(config).run(sockets=_loopback_sockets(port) if host in LOOPBACK else None)
     return 0
@@ -306,7 +371,19 @@ def _loopback_sockets(port: int) -> list[socket.socket] | None:
     return found
 
 
+def _speak_utf8() -> None:
+    """Names hold any character, but a Windows pipe or an old terminal may not. A name that cannot
+    be printed must not turn a recorded approval into an error, or lose a key shown only once."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            if stream.isatty():
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _speak_utf8()
     args = _parser().parse_args(argv)
     try:
         if args.command == "serve":
@@ -315,6 +392,10 @@ def main(argv: list[str] | None = None) -> int:
             paths = write_demo(args.scenario, args.out, fmt=args.format)
             print("Wrote " + ", ".join(map(str, paths)))
             return 0
+        if args.command == "check":
+            return _check(args)
+        if args.command == "replay":
+            return _replay(args)
         if args.command == "compare":
             return _compare(args)
         if args.command == "improve":

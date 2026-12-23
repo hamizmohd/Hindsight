@@ -1,0 +1,40 @@
+# Changelog
+
+## 1.1.0 (23 December 2026)
+
+### New
+
+- `hindsight check` and a "Check the log only" button: find out what a log could prove before you have a
+  model. Records nothing and uses no attempt.
+- `hindsight replay`: recompute a saved verdict from the original files, without the server.
+- `pairs = true` under `[segments]`: also check every combination of two groups.
+- A demo for language-model routing: is the cheaper router just as good?
+- Rollouts page loads older rollouts; the overview and running evaluations refresh by themselves.
+- A new interface: lists and results are tables with headings, every metric shows today, the new model, the
+  change, its likely range, the requirement and the result, and colour only marks a decision.
+
+### Faster
+
+- The server answers sooner after a start, because the statistics library loads in the background.
+- The interface's files are kept by the browser until they change.
+- Large files no longer freeze the form while it reads them.
+
+### Fixed
+
+- A guardrail that nobody ever triggered could never pass, so its rollout could not finish.
+- One mistyped number, such as a price of 10,000, could change a verdict about numeric choices.
+- Decisions logged by several processes were exported out of time order, which confused the freshness check.
+- On Windows, some characters in a name could lose a newly created key, or turn an approval into an error.
+- A run whose result could not be saved stayed "running" forever. It is now closed as soon as possible.
+- Uploaded files of a server that was killed are removed when it starts again.
+- The form took a count for a yes/no outcome if only the first rows were 0 and 1. It now reads the whole file.
+- The form could keep the old name after you chose another model file, and could send the same files twice.
+- `allowed` in the client kit accepts any iterable; absurdly large totals are refused before sending.
+- The GitHub Action no longer changes the Python of later steps.
+- Clearer wording throughout, correct plurals, and no "100%" for something that is only almost certain.
+
+Reports saved by version 1.0 still open. They cannot be replayed, because they lack the needed details.
+
+## 1.0.0 (23 December 2026)
+
+First public version.

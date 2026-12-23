@@ -4,23 +4,78 @@ const PREFIX = "p_";
 const BLANK = /^\s*$/;
 const isNumber = (v) => !BLANK.test(v) && Number.isFinite(Number(v));
 
+/** Cuts CSV text into rows. The text may arrive in pieces that end anywhere. */
+function splitter(onRow) {
+  let row = [], cell = "", quoted = false, started = false, closed = false, first = true;
+  const endRow = () => { row.push(cell); onRow(row); row = []; cell = ""; started = false; };
+  return {
+    push(text) {
+      const body = first ? text.replace(/^\uFEFF/, "") : text;
+      first = false;
+      if (!quoted && !body.includes('"')) { // nearly every file, and many times faster
+        closed = false;
+        const lines = (body.includes("\r") ? body.replaceAll("\r", "") : body).split("\n"), rest = lines.pop();
+        for (const line of lines) {
+          if (!started && !row.length && !cell && !line) continue;
+          const cells = line.split(",");
+          cells[0] = cell + cells[0];
+          onRow(row.length ? row.concat(cells) : cells);
+          row = []; cell = ""; started = false;
+        }
+        if (rest) {
+          const cells = rest.split(",");
+          cells[0] = cell + cells[0];
+          cell = cells.pop();
+          row.push(...cells);
+          started = true;
+        }
+        return;
+      }
+      for (const c of body) {
+        const twice = closed && c === '"'; // a doubled quote inside quotes stands for one
+        closed = false;
+        if (twice) { cell += '"'; quoted = true; }
+        else if (quoted) { if (c === '"') { quoted = false; closed = true; } else cell += c; }
+        else if (c === '"' && !cell) { quoted = started = true; }
+        else if (c === ",") { row.push(cell); cell = ""; started = true; }
+        else if (c === "\n") { if (started || cell || row.length) endRow(); }
+        else if (c !== "\r") { cell += c; started = true; }
+      }
+    },
+    end() { if (started || cell || row.length) endRow(); },
+  };
+}
+
+/**
+ * The form reads only the start of a large file. A column that holds 0 and 1 there may count
+ * higher further down, and its limits would then be 100 times too small. Reads the whole file and
+ * returns the names in `wanted` that hold anything else. `chunks` gives the text piece by piece.
+ */
+export async function notYesNo(chunks, log, wanted) {
+  const at = wanted.map((name) => [name, log.names.indexOf(name)]), wrong = new Set();
+  let header = true;
+  const parser = splitter((row) => {
+    if (header) { header = false; return; }
+    if (row.length !== log.names.length) return;
+    for (const [name, i] of at) if (row[i] !== "0" && row[i] !== "1" && ![0, 1].includes(BLANK.test(row[i]) ? NaN : Number(row[i]))) wrong.add(name);
+  });
+  let since = performance.now();
+  for await (const text of chunks) {
+    parser.push(text);
+    if (performance.now() - since > 10) { // let the page draw and answer clicks
+      await new Promise((go) => { setTimeout(go); });
+      since = performance.now();
+    }
+  }
+  parser.end();
+  return [...wrong];
+}
+
 /** Reads the first rows of a CSV file. `whole` says whether the text is the complete file. */
 export function readCsv(text, whole = true) {
-  const rows = [];
-  let row = [], cell = "", quoted = false, started = false;
-  const body = text.replace(/^\uFEFF/, "");
-  const endRow = () => { row.push(cell); rows.push(row); row = []; cell = ""; started = false; };
-  for (let i = 0; i < body.length; i++) {
-    const c = body[i];
-    if (quoted) {
-      if (c !== '"') cell += c;
-      else if (body[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
-    } else if (c === '"' && !cell) { quoted = started = true; }
-    else if (c === ",") { row.push(cell); cell = ""; started = true; }
-    else if (c === "\n") { if (started || cell || row.length) endRow(); }
-    else if (c !== "\r") { cell += c; started = true; }
-  }
-  if (whole && (started || cell || row.length)) endRow(); // a cut-off last row would mislead
+  const rows = [], parser = splitter((row) => rows.push(row));
+  parser.push(text);
+  if (whole) parser.end(); // a cut-off last row would mislead
   const [names = [], ...data] = rows;
   const same = data.filter((r) => r.length === names.length);
   return { names, rows: same.length, columns: names.map((name, i) => describe(name, same.map((r) => r[i]))) };
@@ -30,7 +85,17 @@ function describe(name, values) {
   const numeric = values.length > 0 && values.every(isNumber);
   const distinct = [...new Set(values)];
   return { name, numeric, yesNo: numeric && distinct.every((v) => Number(v) === 0 || Number(v) === 1),
-    unique: distinct.length === values.length, distinct: distinct.length, values: distinct.slice(0, 200) };
+    unique: distinct.length === values.length, distinct: distinct.length, values: distinct.slice(0, 200),
+    flaw: numeric ? null : flawOf(values) };
+}
+
+/** Why a column that looks like an outcome cannot be used as one, or null. */
+function flawOf(values) {
+  if (!values.length) return null;
+  const words = values.every((v) => /^\s*(true|false|yes|no|)\s*$/i.test(v)) && values.some((v) => !BLANK.test(v));
+  if (!words && values.filter(isNumber).length < values.length / 2) return null;
+  const at = values.findIndex((v) => !isNumber(v));
+  return words ? "holds words. Write 1 and 0 instead" : BLANK.test(values[at]) ? `is empty in row ${at + 1}` : `holds “${values[at]}” in row ${at + 1}`;
 }
 
 /** What is wrong with a file before anything else can be asked about it. */
@@ -73,13 +138,15 @@ export const emptyDraft = () => ({
   name: "", id: "", action: "", propensity: "", cluster: "",
   goal: { name: "", direction: "increase", limit: "0", group: "" },
   guards: Object.create(null), // a column may be called "constructor": name -> {direction, limit, group}
-  groups: [], features: [], ordered: "", restricted: false, budget: "3", error: "5",
+  groups: [], pairs: false, features: [], ordered: "", restricted: false, budget: "3", error: "5",
 });
 
 /** Columns that by their name tell what happened afterwards. As a group or as known-before they would mislead. */
 const result = (c) => c.yesNo && /(^|_)(convert|convers|click|purchas|bought|complain|churn|refund|cancel|unsubscri|success|reward|fraud|default)/i.test(c.name);
 export const likelyOutcome = (c) => c.yesNo || /(^|_)(revenue|sales|profit|cost|spend|reward|value|amount|minutes|seconds|latency)/i.test(c.name);
 
+export const spoilt = (log, d) => log.columns.filter((c) => c.flaw && !reserved(d).has(c.name) && !d.groups.includes(c.name));
+export const canPair = (d) => d.groups.length >= 2 && d.groups.length <= 5;
 const reserved = (d) => new Set([d.id, d.action, d.propensity, d.cluster]);
 /** Columns that can be an outcome: numbers that do not already have another job. */
 export const outcomes = (log, d) => log.columns.filter((c) => c.numeric && !reserved(d).has(c.name));
@@ -133,7 +200,7 @@ export function problems(d, log, candidate) {
   if (!(Number.isInteger(number(d.budget)) && number(d.budget) >= 1 && number(d.budget) <= 1000)) {
     out.push("The number of models must be a whole number from 1 to 1000.");
   }
-  if (!(number(d.error) > 0 && number(d.error) < 50)) out.push("The accepted chance of a wrong approval must be above 0% and below 50%.");
+  if (!(number(d.error) > 0 && number(d.error) < 50)) out.push("The risk of approving a bad model must be above 0% and below 50%.");
   if (1 + Object.keys(d.guards).length > 20) out.push("Choose at most 20 outcomes.");
   if (d.groups.length > 10) out.push("Choose at most 10 group columns.");
   if (d.features.length > 64) out.push("Choose at most 64 describing columns.");
@@ -155,7 +222,7 @@ export function toToml(d, log) {
     ...(d.features.length ? [`features = ${list(d.features, log)}`] : []),
     ...metric(d.goal.name, "primary", d.goal, number(d.goal.limit)),
     ...log.names.filter((n) => n in d.guards).flatMap((n) => metric(n, "guardrail", d.guards[n], -number(d.guards[n].limit))),
-    ...(d.groups.length ? ["", "[segments]", `columns = ${list(d.groups, log)}`] : []),
+    ...(d.groups.length ? ["", "[segments]", `columns = ${list(d.groups, log)}`, ...(d.pairs && canPair(d) ? ["pairs = true"] : [])] : []),
     "", "[statistics]", `alpha = ${Number((number(d.error) / 100).toPrecision(12))}`, `candidate_budget = ${number(d.budget)}`,
     ...(d.restricted ? ["", "[evidence]", "restricted_actions = true"] : []),
     ...(d.ordered === "yes" ? ["", "[drift]", "blocks = 8"] : []),
@@ -184,6 +251,7 @@ export function inWords(d, log) {
     for (const [n, m] of [[d.goal.name, d.goal], ...Object.entries(d.guards)]) {
       if (String(m.group).trim()) out.push(`In no ${d.groups.join(" or ")} group may ${n} ${worse(m)} by more than ${number(m.group)}${unit(n)(number(m.group))}.`);
     }
+    if (d.pairs && canPair(d)) out.push("The same holds for every combination of two of these groups.");
   }
   return out;
 }
