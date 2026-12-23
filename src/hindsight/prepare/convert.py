@@ -20,12 +20,13 @@ import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
 from ..errors import ContractError
-from .columns import Kind, Kinds
+from .columns import NAMES, Kinds
 from .read import Reading, files_of, format_of, read
 from .shape import Recipe, Shaper
 from .vowpal import is_vowpal, read_vowpal
 
 OUTPUTS = (".parquet", ".csv")
+MAX_COLUMNS = 2000  # where a limit is set
 
 
 @dataclass(frozen=True)
@@ -37,9 +38,14 @@ class Summary:
 
 
 def parts(files: Sequence[Path], how: Reading) -> Iterator[pa.Table]:
+    size = 0
     for path in files:
         vowpal = format_of(path) == "json" and is_vowpal(path, how)
-        yield from (read_vowpal if vowpal else read)(path, how)
+        for table in (read_vowpal if vowpal else read)(path, how):
+            size += table.nbytes
+            if how.limit is not None and (size > how.limit or table.num_columns > MAX_COLUMNS):
+                raise ContractError("This log is too large to prepare here. Use 'hindsight import'")
+            yield table
 
 
 def check_output(out: Path, inputs: Sequence[Path], force: bool) -> None:
@@ -124,5 +130,4 @@ def convert(
     written = write(out, kinds.schema, _sorted(made, sort) if sort else made)
     if written != rows:
         raise ContractError("The input changed while it was read. Convert a copy of it")
-    names = {Kind.WHOLE: "whole", Kind.NUMBER: "number", Kind.TEXT: "text", Kind.EMPTY: "empty"}
-    return Summary(rows, len(files), {n: names[k] for n, k in kinds.found.items()}, skipped)
+    return Summary(rows, len(files), {n: NAMES[k] for n, k in kinds.found.items()}, skipped)

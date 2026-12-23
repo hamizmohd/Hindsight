@@ -11,18 +11,19 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -35,6 +36,11 @@ from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
 from .preflight import check_log
+from .prepare.align import align
+from .prepare.convert import convert
+from .prepare.inspect import inspect
+from .prepare.read import FORMATS, PACKED, Reading
+from .prepare.shape import Recipe
 from .service import Job, execute, prepare
 from .store import MAX_APPROVALS, Conflict, NotFound, Store
 
@@ -58,6 +64,14 @@ MIME = {
     ".txt": "text/plain; charset=utf-8",
 }
 MAX_PENDING = 8
+MAX_FILES = 100  # of one log, such as one a day
+UPLOADS = {
+    "/api/evaluations",
+    "/api/check",
+    "/api/import",
+    "/api/import/inspect",
+    "/api/import/align",
+}
 MAX_UPLOADS = 4
 BODY_IDLE = 30.0  # seconds without a byte before a request is dropped
 BODY_GRACE, BODY_RATE = 60.0, 50_000  # then a body must have averaged this many bytes a second
@@ -119,7 +133,7 @@ class GuardMiddleware:
             return
         started, exceeded, stalled, seen = False, False, False, 0
         began = time.monotonic()
-        upload = scope["method"] == "POST" and scope["path"] in ("/api/evaluations", "/api/check")
+        upload = scope["method"] == "POST" and scope["path"] in UPLOADS
         limit = self.max_bytes if upload else min(self.max_bytes, MAX_JSON)
 
         async def bounded() -> Message:  # chunked uploads have no content-length
@@ -190,6 +204,8 @@ def require(role: str) -> Callable[..., Principal]:
 # Log, candidate, policy text and, optionally, recent traffic.
 Files = tuple[Path, Path, str, Path | None]
 
+Many = Annotated[list[UploadFile], File(min_length=1, max_length=MAX_FILES)]
+
 Viewer = Annotated[Principal, Depends(require("viewer"))]
 Submitter = Annotated[Principal, Depends(require("submitter"))]
 Admin = Annotated[Principal, Depends(require("admin"))]
@@ -232,6 +248,48 @@ class NewPolicy(_Body):
     name: str
     policy: str
     note: str = ""
+
+
+class HowToRead(_Body):
+    encoding: Literal["utf-8", "windows-1252", "utf-16"] = "utf-8"
+    table: str | None = None
+    skip_bad: bool = False
+
+
+class HowToImport(HowToRead):
+    rename: dict[str, str] = {}
+    probabilities: str | None = None
+    yes_no: list[str] = []
+    one_hot: list[str] = []
+    only: list[str] = []
+    sort: str | None = None
+
+
+Told = TypeVar("Told", bound=_Body)
+
+
+def told(kind: type[Told], text: str) -> Told:
+    """Settings that travel as JSON in a form, next to files."""
+    try:
+        return kind.model_validate_json(text)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(map(str, first["loc"])) or "how"
+        raise ContractError(f"{where}: {first['msg']}") from exc
+
+
+class Passing(FileResponse):
+    """A file made for one answer. Its folder goes away even if the reader does so first."""
+
+    def __init__(self, path: Path, folder: Path):
+        super().__init__(path, media_type="text/csv; charset=utf-8")
+        self.folder = folder
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await asyncio.to_thread(shutil.rmtree, self.folder, ignore_errors=True)
 
 
 class ProjectRules(_Body):
@@ -529,15 +587,22 @@ def create_app(
     def html_report(run_id: str, _: Viewer) -> Response:
         return download(run_id, "html", "text/html; charset=utf-8", report_html)
 
-    async def known_fields(request: Request) -> None:
-        # A misspelt optional field must not be dropped: it would file the run in the wrong
-        # project, or skip the comparison with recent traffic.
-        allowed = {"logs", "candidate", "policy", "project", "recent"}
-        unknown = sorted(set(await request.form()) - allowed)
-        if unknown:
-            raise HTTPException(422, f"Unknown form fields: {', '.join(unknown[:5])}")
+    def known_fields(*allowed: str) -> Any:
+        """A misspelt optional field must not be dropped: it would file the run in the wrong
+        project, or skip the comparison with recent traffic."""
 
-    @app.post("/api/evaluations", status_code=202, dependencies=[Depends(known_fields)])
+        async def check(request: Request) -> None:
+            unknown = sorted(set(await request.form()) - set(allowed))
+            if unknown:
+                raise HTTPException(422, f"Unknown form fields: {', '.join(unknown[:5])}")
+
+        return Depends(check)
+
+    @app.post(
+        "/api/evaluations",
+        status_code=202,
+        dependencies=[known_fields("logs", "candidate", "policy", "project", "recent")],
+    )
     def create(
         logs: UploadFile,
         candidate: UploadFile,
@@ -595,6 +660,87 @@ def create_app(
                 return check_log(path, rules)
         finally:
             slots.release()
+
+    @contextmanager
+    def received(files: list[UploadFile]) -> Iterator[tuple[Path, list[Path]]]:
+        """The files on disk, in the order of their names, until the work is done."""
+        if not slots.acquire(blocking=False):
+            raise HTTPException(429, "Too many evaluations are waiting. Try again shortly.")
+        folder, named = None, {}
+        try:
+            uploads.mkdir(mode=0o700, exist_ok=True)
+            folder = Path(tempfile.mkdtemp(dir=uploads))
+            for i, upload in enumerate(sorted(files, key=lambda f: f.filename or "")):
+                given = upload.filename or ""
+                ending = [s.lower() for s in Path(given).suffixes[-2:]]
+                if ending[-1:] and ending[-1] not in PACKED:
+                    ending = ending[-1:]
+                if not ending or any(s not in FORMATS and s not in PACKED for s in ending):
+                    raise ContractError(
+                        f"{given[:100] or 'This file'}: use CSV, TSV, JSON lines, Parquet or "
+                        "SQLite, with the usual file ending"
+                    )
+                path = folder / f"in-{i:03d}{''.join(ending)}"  # never the client's file name
+                named[path.name] = given[:100]
+                with path.open("wb") as out:
+                    shutil.copyfileobj(upload.file, out, 1 << 20)
+            yield folder, [folder / name for name in named]
+        except ContractError as exc:
+            message = str(exc)
+            for ours, theirs in named.items():
+                message = message.replace(ours, theirs)
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise ContractError(message) from exc
+        except BaseException:
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise
+        finally:
+            slots.release()
+
+    def reading(how: HowToRead) -> Reading:
+        # Unpacked text is several times larger than its archive, but not a thousand times.
+        return Reading(how.encoding, how.table, how.skip_bad, views=False, limit=4 * max_upload)
+
+    @app.post("/api/import/inspect", dependencies=[known_fields("files", "how")])
+    def inspect_log(
+        files: Many, _: Submitter, how: Annotated[str, Form()] = "{}"
+    ) -> dict[str, Any]:
+        """What a log in any readable format holds. Unreadable lines are counted. Keeps nothing."""
+        wanted = told(HowToRead, how)
+        with received(files) as (folder, paths):
+            found = inspect(paths, replace(reading(wanted), skip_bad=True))
+            shutil.rmtree(folder, ignore_errors=True)
+            return found
+
+    @app.post("/api/import", response_class=Passing, dependencies=[known_fields("files", "how")])
+    def import_log(files: Many, _: Submitter, how: Annotated[str, Form()] = "{}") -> Passing:
+        """The same log as one clean CSV file. Keeps nothing."""
+        wanted = told(HowToImport, how)
+        recipe = Recipe(
+            wanted.rename, wanted.probabilities, wanted.yes_no, wanted.one_hot, wanted.only
+        )
+        with received(files) as (folder, paths):
+            convert(paths, folder / "clean.csv", recipe, how=reading(wanted), sort=wanted.sort)
+            return Passing(folder / "clean.csv", folder)
+
+    @app.post(
+        "/api/import/align",
+        response_class=Passing,
+        dependencies=[known_fields("logs", "candidate", "column")],
+    )
+    def align_files(
+        logs: UploadFile,
+        candidate: UploadFile,
+        _: Submitter,
+        column: Annotated[str, Form()] = "decision_id",
+    ) -> Passing:
+        """The candidate file in the order of the log. A missing decision is an error."""
+        with received([logs]) as (one, (log_path,)), received([candidate]) as (folder, (path,)):
+            align(log_path, path, folder / "clean.csv", column)
+            shutil.rmtree(one, ignore_errors=True)
+            return Passing(folder / "clean.csv", folder)
 
     @app.post("/api/demo/{scenario}", status_code=202)
     def demo(
