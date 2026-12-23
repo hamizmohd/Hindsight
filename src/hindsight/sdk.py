@@ -770,6 +770,79 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a redirect could carry the access key to another host
 
 
+class Connection:
+    """Requests to one Hindsight server, which never leak the access key."""
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        key: str | None = None,
+        timeout: float = 10.0,
+        retries: int = 3,
+        backoff: float = 0.5,
+        allow_http: bool = False,
+    ):
+        parts = urlsplit(base_url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
+            raise ContractError("base_url must look like https://host[:port]")
+        local = parts.hostname in ("127.0.0.1", "localhost", "::1")
+        if key is not None and (not key or not all("!" <= c <= "~" for c in key)):
+            raise ContractError("The access key has spaces, line breaks or non-ASCII characters")
+        if key and parts.scheme == "http" and not local and not allow_http:
+            raise ContractError(
+                "Refusing to send the access key over plain http; use https or allow_http=True"
+            )
+        self.timeout = _number(timeout, "timeout")
+        if self.timeout <= 0 or retries < 0 or backoff < 0:
+            raise ContractError("retries and backoff must be >= 0, and timeout > 0")
+        self.retries, self.backoff = retries, backoff
+        self._key, self._base = key, base_url.rstrip("/")
+        handlers: list[urllib.request.BaseHandler] = [_NoRedirect()]
+        if local:  # never hand the key to a system proxy on the way to this machine
+            handlers.append(urllib.request.ProxyHandler({}))
+        self._opener = urllib.request.build_opener(*handlers)
+
+    def rollout_url(self, rollout_id: str) -> str:
+        return f"{self._base}/api/rollouts/{quote(_text(rollout_id, 'id'), safe='')}"
+
+    def _scrub(self, message: str) -> str:
+        if self._key:
+            for secret in (self._key, self._key.rsplit("_", 1)[-1]):
+                if len(secret) >= 4:
+                    message = message.replace(secret, "***")
+        return message
+
+    def request(self, url: str, body: bytes | None = None) -> dict[str, Any]:
+        problem, status = "", None
+        for attempt in range(self.retries + 1):
+            if attempt:
+                time.sleep(self.backoff * 2 ** (attempt - 1))
+            request = urllib.request.Request(url, data=body)  # noqa: S310 - scheme checked
+            request.add_header("Content-Type", "application/json")
+            if self._key:
+                request.add_unredirected_header("Authorization", f"Bearer {self._key}")
+            try:
+                with self._opener.open(request, timeout=self.timeout) as response:
+                    result = json.loads(response.read())
+                if not isinstance(result, dict):
+                    raise ValueError("not a JSON object")
+                return result
+            except urllib.error.HTTPError as exc:
+                status = exc.code
+                try:
+                    detail = str(json.loads(exc.read(4000))["detail"])[:300]
+                except (ValueError, KeyError, TypeError, OSError, http.client.HTTPException):
+                    detail = str(exc.reason)
+                problem = f"the server answered {status}: {detail}"
+                if status not in (408, 425, 429) and status < 500:
+                    break  # asking again would get the same answer
+            except (OSError, ValueError, http.client.HTTPException) as exc:
+                status = None
+                problem = f"{type(exc).__name__}: {getattr(exc, 'reason', exc)}"
+        raise ReportError(self._scrub(f"Rollout request failed, {problem}"), status) from None
+
+
 class RolloutReporter:
     """Adds up what each unit did in each arm and posts it to a running rollout.
 
@@ -792,30 +865,21 @@ class RolloutReporter:
         backoff: float = 0.5,
         allow_http: bool = False,
     ):
-        parts = urlsplit(base_url)
-        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
-            raise ContractError("base_url must look like https://host[:port]")
-        local = parts.hostname in ("127.0.0.1", "localhost", "::1")
-        if key is not None and (not key or not all("!" <= c <= "~" for c in key)):
-            raise ContractError("The access key has spaces, line breaks or non-ASCII characters")
-        if key and parts.scheme == "http" and not local and not allow_http:
-            raise ContractError(
-                "Refusing to send the access key over plain http; use https or allow_http=True"
-            )
         if isinstance(metrics, str) or not metrics or len(set(metrics)) != len(metrics):
             raise ContractError("metrics must list the rollout's metric names, each once")
         self.metrics = tuple(_text(m, "A metric name") for m in metrics)
         self.window = _number(window, "window")
-        self.timeout = _number(timeout, "timeout")
-        if self.window < 0 or self.timeout <= 0 or retries < 0 or backoff < 0:
-            raise ContractError("window, retries and backoff must be >= 0, and timeout > 0")
-        self.retries, self.backoff = retries, backoff
-        self._key = key
-        self._url = f"{base_url.rstrip('/')}/api/rollouts/{quote(_text(rollout_id, 'id'), safe='')}"
-        handlers: list[urllib.request.BaseHandler] = [_NoRedirect()]
-        if local:  # never hand the key to a system proxy on the way to this machine
-            handlers.append(urllib.request.ProxyHandler({}))
-        self._opener = urllib.request.build_opener(*handlers)
+        if self.window < 0:
+            raise ContractError("window must be >= 0")
+        self._server = Connection(
+            base_url,
+            key=key,
+            timeout=timeout,
+            retries=retries,
+            backoff=backoff,
+            allow_http=allow_http,
+        )
+        self._url = self._server.rollout_url(rollout_id)
         self._lock = threading.Lock()  # guards the units; never held during network calls
         self._flushing = threading.Lock()
         self._pending: dict[str, _Unit] = {}
@@ -865,42 +929,6 @@ class RolloutReporter:
                 raise ContractError(f"A unit's total may be at most {LARGEST_TOTAL:g}")
             unit.totals.update(sums)
 
-    def _scrub(self, message: str) -> str:
-        if self._key:
-            for secret in (self._key, self._key.rsplit("_", 1)[-1]):
-                if len(secret) >= 4:
-                    message = message.replace(secret, "***")
-        return message
-
-    def _request(self, url: str, body: bytes | None = None) -> dict[str, Any]:
-        problem, status = "", None
-        for attempt in range(self.retries + 1):
-            if attempt:
-                time.sleep(self.backoff * 2 ** (attempt - 1))
-            request = urllib.request.Request(url, data=body)  # noqa: S310 - scheme checked
-            request.add_header("Content-Type", "application/json")
-            if self._key:
-                request.add_unredirected_header("Authorization", f"Bearer {self._key}")
-            try:
-                with self._opener.open(request, timeout=self.timeout) as response:
-                    result = json.loads(response.read())
-                if not isinstance(result, dict):
-                    raise ValueError("not a JSON object")
-                return result
-            except urllib.error.HTTPError as exc:
-                status = exc.code
-                try:
-                    detail = str(json.loads(exc.read(4000))["detail"])[:300]
-                except (ValueError, KeyError, TypeError, OSError, http.client.HTTPException):
-                    detail = str(exc.reason)
-                problem = f"the server answered {status}: {detail}"
-                if status not in (408, 425, 429) and status < 500:
-                    break  # asking again would get the same answer
-            except (OSError, ValueError, http.client.HTTPException) as exc:
-                status = None
-                problem = f"{type(exc).__name__}: {getattr(exc, 'reason', exc)}"
-        raise ReportError(self._scrub(f"Rollout request failed, {problem}"), status) from None
-
     def _discard(self) -> int:
         with self._lock:
             count = len(self._pending)
@@ -941,7 +969,7 @@ class RolloutReporter:
         Call once at start-up too, so that a later stage change is noticed.
         """
         with self._flushing:
-            view = self._request(self._url)
+            view = self._server.request(self._url)
             try:
                 state, stage = str(view["state"]), int(view["stage"])
                 order = [str(m["name"]) for m in view["metrics"]]
@@ -963,7 +991,10 @@ class RolloutReporter:
                     if self._outbox is None:
                         break
                 try:
-                    view = {**view, **self._request(f"{self._url}/observations", self._outbox.body)}
+                    view = {
+                        **view,
+                        **self._server.request(f"{self._url}/observations", self._outbox.body),
+                    }
                 except ReportError as exc:
                     if exc.status == 409:  # the rollout closed or moved on; this cannot be sent
                         self._discarded += self._discard()  # reported by the next flush
