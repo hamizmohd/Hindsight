@@ -77,7 +77,8 @@ def test_other_formats_and_several_files(client):
     both = send(client, "", packed, ("a.csv", semi)).text
     assert both.replace('"', "").splitlines() == ["id,x", "1,0.5", "2,0.7"]
     old = ("c.csv", "id,city\n1,Köln\n".encode("cp1252"))
-    assert send(client, "/inspect", old).status_code == 422
+    refused = send(client, "/inspect", old)
+    assert refused.status_code == 422 and "c.csv is not UTF-8" in refused.json()["detail"]
     assert "Köln" in send(client, "", old, encoding="windows-1252").text
 
 

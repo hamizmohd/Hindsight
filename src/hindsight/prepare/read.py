@@ -232,4 +232,6 @@ def read(path: Path, how: Reading) -> Iterator[pa.Table]:
     try:
         yield from READERS[format_of(path)](path, how)
     except (pa.ArrowException, sqlite3.Error, OSError, UnicodeError) as exc:
+        if "invalid UTF8" in str(exc):
+            raise ContractError(f"{path.name} is not UTF-8 text. Give its encoding") from exc
         raise ContractError(f"Cannot read {path.name}: {exc}") from exc

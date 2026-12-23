@@ -716,7 +716,9 @@ def create_app(
             shutil.rmtree(folder, ignore_errors=True)
             return found
 
-    @app.post("/api/import", response_class=Passing, dependencies=[known_fields("files", "how")])
+    @app.post(
+        "/api/import", response_class=FileResponse, dependencies=[known_fields("files", "how")]
+    )
     def import_log(files: Many, _: Submitter, how: Annotated[str, Form()] = "{}") -> Passing:
         """The same log as one clean CSV file. Keeps nothing."""
         wanted = told(HowToImport, how)
@@ -729,7 +731,7 @@ def create_app(
 
     @app.post(
         "/api/import/align",
-        response_class=Passing,
+        response_class=FileResponse,
         dependencies=[known_fields("logs", "candidate", "column")],
     )
     def align_files(
