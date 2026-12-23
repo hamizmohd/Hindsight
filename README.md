@@ -50,6 +50,7 @@ approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instea
 | Which of these five candidates should ship? | `hindsight compare` |
 | Is there a better policy hiding in the log? | `hindsight improve` |
 | Is it going well in production? May I look every hour? | `hindsight rollout`, Rollouts page |
+| Did the traffic really stop? | The rollout page, from what each router reports |
 | Who sends the users to the right model? | `hindsight route`, or `hindsight.router` in Python |
 | Can someone else confirm the verdict from the files alone? | `hindsight replay` |
 | Did our team really issue this verdict? | `hindsight verify`, with the public key alone |
@@ -279,6 +280,7 @@ pytest -n auto && ruff check . && mypy
 | `compare.py`, `improve.py` | several candidates; learning a better one |
 | `rollout.py` | live decisions that stay valid however often you look |
 | `router.py`, `proxy.py`, `upstream.py` | sending each user to the current or the new model |
+| `following.py` | whether the routers followed a stop |
 | `store.py`, `audit.py`, `auth.py` | history, budget, audit trail, keys |
 | `alerts.py` | messages to a webhook, sent at least once |
 | `service.py`, `cli.py`, `api.py`, `static/`, `sdk.py` | ways to use it |

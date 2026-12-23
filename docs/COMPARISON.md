@@ -51,7 +51,7 @@ Azure Personalizer, which could also evaluate from past data, was
 ## Where the others are stronger
 
 - They **move traffic** everywhere: many flags, many languages, many regions. Hindsight has one small router. If you use your own and it ignores a stop,
-  the bad model stays live.
+  the bad model stays live and Hindsight cannot see it.
 - They have run in **many companies for years**. Hindsight has not been used by a company yet.
 - They scale out. Hindsight is **one server with one database file**.
 - Open Bandit Pipeline has **more estimators** to choose from. Hindsight shows seven, and one decides.

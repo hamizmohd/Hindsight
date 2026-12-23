@@ -228,7 +228,7 @@ from hindsight.router import Router
 router = Router(
     "https://hindsight.example.com",
     rollout_id,
-    key=os.environ["HINDSIGHT_KEY"],  # hindsight keys create --name router --role viewer
+    key=os.environ["HINDSIGHT_KEY"],  # hindsight keys create --name shop --role router
 )  # once, when the service starts
 
 route = router.route(user.id)  # never waits for the network and never raises
@@ -256,6 +256,22 @@ model. Report exactly the requests that have this header. `--user-cookie` reads 
 | Request without a user id, or with two | The current model; not part of the comparison |
 | New model cannot be reached (`hindsight route`) | The current model answers. The request still counts for the new one |
 | New model fails after it was reached | The visitor sees the error. Sending the request again could act twice |
+
+**Did the traffic really move?** The router also tells Hindsight how many requests it sent to each model, so the
+rollout page can say it. It needs a key with the role `router`, which can read, send these counts and nothing
+else. No user ids are sent. With a `viewer` key the router works the same, but Hindsight cannot check it. Call
+`router.close()` when your service ends, so that nobody waits for it; `hindsight route` does so by itself.
+
+| After a stop, the page says | Meaning |
+|---|---|
+| Confirmed by 2 routers | Every router that reports took the stop, and sent the new model nothing since |
+| Not confirmed yet | A router has not answered since the stop. Usually a few seconds |
+| Silent | It did not report for longer than its `max_age`. It may have crashed, or lost its connection. Look yourself |
+| Ignores the stop | It was told at least three times and still does not follow. Take the new model out of service |
+
+The last two also send an alert if you set one up, once per rollout. Hindsight sees only routers that report to it. If
+traffic can reach the new model in another way, no message here covers it. With a router of your own, confirm a
+stop by hand on the rollout page.
 
 Your own service must set the user header. If visitors can set it themselves, they can choose their model.
 `hindsight route` listens on this machine only, unless you give `--host`; it speaks plain HTTP and has no

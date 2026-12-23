@@ -40,7 +40,7 @@ Hindsight says what the share should be. Something has to send the users.
 
 - [x] A small router that assigns users, follows the rollout and fails safe
 - [ ] Ready settings for common proxies and feature-flag tools
-- [ ] A check that the router really followed
+- [x] A check that the router really followed
 
 ## 5. Other languages
 
