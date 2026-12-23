@@ -116,3 +116,16 @@ def test_batches_do_not_matter(make_policy):
         assert a.estimate == pytest.approx(
             b.estimate, abs=1e-4
         )  # features are scaled by the first part
+
+
+def test_they_reach_the_terminal_and_the_downloads(tmp_path, monkeypatch, capsys):
+    from hindsight.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    assert main(["demo", "better", "--out", "."]) == 0
+    files = ["--logs", "logs.csv", "--candidate", "candidate.csv", "--policy", "policy.toml"]
+    assert main(["evaluate", *files, "--db", "h.db", "--report", "r.md"]) == 0
+    shown = capsys.readouterr().out
+    assert "Second opinions on converted: " in shown and "Weighting, normalised" in shown
+    page = (tmp_path / "r.md").read_text(encoding="utf-8")
+    assert "Second opinions" in page and "Outcome model alone" in page

@@ -18,6 +18,7 @@ from .config import parse_policy
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
+from .opinions import METHODS
 from .preflight import check_log
 from .prepare.align import align
 from .prepare.convert import convert
@@ -56,6 +57,11 @@ def _print(report: dict[str, Any]) -> None:
             f"  {m['name']:<20} {e['estimate']:+.5f}  [{e['low']:+.5f}, {e['high']:+.5f}]"
             f"  needs > {m['min_improvement']:+g}  {m['outcome']}"
         )
+    views = report.get("opinions")
+    if views:
+        print(f"\nSecond opinions on {views['metric']}: {views['finding']}")
+        for o in views["opinions"][1:]:
+            print(f"  {METHODS[o['method']]:<26} {o['estimate']:+.5f}{'  differs' * o['differs']}")
     print("\nEvidence checks")
     for c in report["checks"]:
         print(f"  {'ok  ' if c['passed'] else 'FAIL'} {c['name']}: {c['detail']}")

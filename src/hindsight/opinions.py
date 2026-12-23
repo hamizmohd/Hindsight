@@ -23,6 +23,15 @@ FAMILIES = ("clipped", "switch", "shrinkage")
 # In simulations their 90% intervals held the truth in 0% to 88% of the logs, because an interval
 # does not include the bias they accept. They are shown as points.
 BIASED = frozenset({*FAMILIES, "outcome_model"})
+METHODS = {
+    "doubly_robust": "Doubly robust (decides)",
+    "clipped": "Weighting, limited",
+    "switch": "Switching to the model",
+    "shrinkage": "Doubly robust, limited",
+    "snips": "Weighting, normalised",
+    "ips": "Weighting",
+    "outcome_model": "Outcome model alone",
+}
 DISAGREE = 0.001  # chance of calling one opinion different when it is not, over all opinions
 
 
