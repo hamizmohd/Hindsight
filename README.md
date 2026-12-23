@@ -46,6 +46,7 @@ approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instea
 | Does it hurt one group while the average improves? | segments in the policy, also combined (`pairs = true`) |
 | Is the log still like today's traffic? | freshness check, `--recent` |
 | How wrong may the logged probabilities be before the answer flips? | every report |
+| Would another method say the same? | second opinions, every report on single choices |
 | Which of these five candidates should ship? | `hindsight compare` |
 | Is there a better policy hiding in the log? | `hindsight improve` |
 | Is it going well in production? May I look every hour? | `hindsight rollout`, Rollouts page |

@@ -20,6 +20,30 @@ With weight `w = c(a|x) / p`:
 cross-fitted: each decision is scored by a model that never saw its fold. A poor `q` makes DR less
 precise, not wrong, provided the propensities are right.
 
+## Second opinions
+
+Every report on single choices also shows the primary metric by six other methods: IPS, SNIPS, the outcome
+model alone, IPS with cut weights, switching to the model where a weight is too large, and DR with shrunken
+weights. The weight limit is the one with the smallest estimated error on the log.
+
+They never change the verdict, because a vote among methods has no known error rate. In 400 simulated logs
+each, with 6,000 decisions and 90% ranges:
+
+| Method | Typical error, good overlap | Weak overlap | Range holds the truth |
+|---|---|---|---|
+| DR (decides) | 0.0031 | 0.0196 | 88.0%, 90.8% |
+| SNIPS | 0.0030 | 0.0196 | 86.5%, 89.8% |
+| IPS | 0.0034 | 0.0226 | 86.2%, 93.0% |
+| Switching | 0.0031 | 0.0214 | no range |
+| DR with shrunken weights | 0.0034 | 0.0198 | no range |
+| IPS with cut weights | 0.0035 | 0.0222 | no range |
+| Outcome model alone | 0.0064 | 0.0465 | no range |
+
+The last four are biased on purpose. In a first version their ranges held the truth in 0% to 88% of the logs,
+so they are shown without one. None of them beat DR clearly here. Their use is to disagree: with wrong logged
+probabilities the report said so in 97.5% of the logs, and in none of the 800 sound ones
+(`benchmarks/opinions_calibration.py`).
+
 ## Uncertainty
 
 Decisions by one user are correlated, so users are hashed into 200 buckets and the standard error

@@ -21,10 +21,11 @@ Today both files must be clean, comma-separated, with number features and rows i
 
 One estimator can be wrong in a way it cannot see.
 
-- [ ] Clipped, switching and shrinking estimators, and the outcome model alone, next to the doubly robust one
-- [ ] A command that shows where they disagree, and what that means
-- [ ] Published error rates for each, on data with a known answer
-- [ ] A chart of all opinions in the report
+- [x] Clipped, switching and shrinking estimators, and the outcome model alone, next to the doubly robust one
+- [x] Where they disagree, and what that means. In the report rather than a command of its own, which would let
+  people look at a candidate without using one of the log's attempts
+- [x] Published error rates for each, on data with a known answer
+- [x] A chart of all opinions in the report
 
 ## 3. Verdicts that prove who issued them
 

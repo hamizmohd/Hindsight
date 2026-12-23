@@ -5,6 +5,8 @@
 - `hindsight import`: turn JSON lines, SQLite, compressed files, folders and the logs of Vowpal Wabbit or Azure
   Personalizer into one clean file, with new names and with text as numbers.
 - `hindsight align`: put a candidate file in the order of the log.
+- Second opinions: every report on single choices compares the verdict's estimate with six other methods and
+  says what a disagreement means.
 
 ## 1.1.0 (23 December 2026)
 

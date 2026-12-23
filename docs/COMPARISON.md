@@ -53,7 +53,7 @@ Azure Personalizer, which could also evaluate from past data, was
   the bad model stays live.
 - They have run in **many companies for years**. Hindsight has not been used by a company yet.
 - They scale out. Hindsight is **one server with one database file**.
-- Open Bandit Pipeline has **more estimators** to choose from.
+- Open Bandit Pipeline has **more estimators** to choose from. Hindsight shows seven, and one decides.
 - ai-decision-system **signs** its records with a key. Hindsight chains hashes and recomputes verdicts, which
   shows that a result is right, but not who issued it.
 - skdr-eval also gives a verdict from logs and fits scikit-learn workflows closely.
