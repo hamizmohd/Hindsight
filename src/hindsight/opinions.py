@@ -80,7 +80,7 @@ class OpinionSums:
         size = len(self.count)
 
         def total(values: Float) -> Float:
-            out: Float = np.bincount(bucket, values, size)
+            out: Float = np.bincount(bucket, values, size).astype(np.float64)
             return out
 
         rest = y - q
