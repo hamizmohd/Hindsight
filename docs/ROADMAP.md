@@ -36,9 +36,9 @@ One estimator can be wrong in a way it cannot see.
 
 ## 4. Moving the traffic
 
-Today Hindsight says what the share should be, and your router must follow.
+Hindsight says what the share should be. Something has to send the users.
 
-- [ ] A small router that assigns users, follows the rollout and fails safe
+- [x] A small router that assigns users, follows the rollout and fails safe
 - [ ] Ready settings for common proxies and feature-flag tools
 - [ ] A check that the router really followed
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A router that moves the traffic: `hindsight.router.Router` inside a Python service, or `hindsight route` in front
+  of two models in any language. It follows the rollout, and when Hindsight is silent everyone gets the current model.
 - The New evaluation page accepts every format that `hindsight import` reads, one file or several. It shows what
   each column holds, suggests what it should become, and never leaves out an unreadable line without your yes.
 - The same page notices when the new model's file is not in the order of the log, and can put it right.

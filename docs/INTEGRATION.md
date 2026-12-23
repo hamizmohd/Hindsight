@@ -216,17 +216,52 @@ interface or `hindsight rollout start <id>`). If any limit is not 0, add `--deci
 many decisions one user will meet inside the reporter's `window`. Limits are per decision and live
 results are per user, so this number converts them. Measure it. Too high makes a tolerated loss larger;
 too low makes a required gain smaller. It must be from 1 to four times what the log shows.
-Then route users with `assign`:
+Then let the router send each user to a model. It reads the share from Hindsight every 10 seconds, so a
+rollback reaches your traffic by itself. A user keeps their model, and a larger share only moves users from
+the current model (`control`) to the new one (`candidate`).
+
+**In a Python service:**
 
 ```python
-from hindsight.sdk import assign
+from hindsight.router import Router
 
-arm = assign(user.id, salt=rollout_id, share=traffic_share)  # "candidate" or "control"
+router = Router(
+    "https://hindsight.example.com",
+    rollout_id,
+    key=os.environ["HINDSIGHT_KEY"],  # hindsight keys create --name router --role viewer
+)  # once, when the service starts
+
+route = router.route(user.id)  # never waits for the network and never raises
+model = new_model if route.arm == "candidate" else current_model
+if route.counts:  # not for visitors without an id, or while Hindsight is silent
+    reporter.expose(user.id, route.arm)
 ```
 
-A user keeps their arm, and raising the share only moves users from control to candidate. Read
-`traffic_share` from `GET /api/rollouts/{id}` regularly: it drops to 0 on rollback, and your router
-is what actually moves traffic. If you cannot reach the server for long, send everyone to control.
+**In any other language**, run both models and put this in front of them. The key is read from
+`HINDSIGHT_KEY`:
+
+```
+hindsight route <rollout id> --server https://hindsight.example.com --control http://10.0.0.5:9000 --candidate http://10.0.0.6:9000 --user-header X-User-Id
+```
+
+It passes requests and answers on unchanged, also streamed ones, and adds the header `X-Hindsight-Arm` for the
+model. Report exactly the requests that have this header. `--user-cookie` reads the id from a cookie instead.
+
+| What happens | What the router does |
+|---|---|
+| Rollout rolled back or aborted | Everyone gets the current model, for good |
+| Rollout completed | Everyone gets the new model, also without Hindsight |
+| No usable answer from Hindsight for 60 seconds (`--max-age`) | Everyone gets the current model until it answers again |
+| Started while Hindsight is down | The same |
+| Request without a user id, or with two | The current model; not part of the comparison |
+| New model cannot be reached (`hindsight route`) | The current model answers. The request still counts for the new one |
+| New model fails after it was reached | The visitor sees the error. Sending the request again could act twice |
+
+Your own service must set the user header. If visitors can set it themselves, they can choose their model.
+`hindsight route` listens on this machine only, unless you give `--host`; it speaks plain HTTP and has no
+WebSockets, so keep your usual web server in front of it. Do not cache answers there without looking at the
+user. One process passes on some hundred requests a second. For more, run several: they all send a user to the
+same model. `/_hindsight/healthz` answers as long as it runs.
 
 Report what happened with **one** reporter per rollout, for example in a single job that reads your
 event stream:

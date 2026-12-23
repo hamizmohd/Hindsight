@@ -23,7 +23,7 @@ read does not mention it, not that it is impossible. "Not checked" means that we
 | Blocks a model that hurts one group | Yes | Not stated | Not stated | Not checked | Not checked | Not stated |
 | Stops people from retrying until something passes | Yes | Not stated | Not stated | Does not apply | Does not apply | Does not apply |
 | Watches the live rollout and says stop | Yes | No | No | Yes | Yes | Yes |
-| **Moves the live traffic itself** | **No**, your router must follow | No | No | Yes | Yes | Yes |
+| **Moves the live traffic itself** | For one rollout, with its own router | No | No | Yes | Yes | Yes |
 | Web dashboard | Yes | Not stated, HTML reports | Not stated | Yes | Yes | Yes |
 | Ready-made kits for many languages | No, Python and a web API | Python | Python | Yes | Yes | Does not apply |
 | Company sign-in, support contracts | No | No | No | Yes | Yes | Not stated |
@@ -50,7 +50,7 @@ Azure Personalizer, which could also evaluate from past data, was
 
 ## Where the others are stronger
 
-- They **move traffic**. Hindsight only says what the share should be. If your router ignores a stop,
+- They **move traffic** everywhere: many flags, many languages, many regions. Hindsight has one small router. If you use your own and it ignores a stop,
   the bad model stays live.
 - They have run in **many companies for years**. Hindsight has not been used by a company yet.
 - They scale out. Hindsight is **one server with one database file**.
