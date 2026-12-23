@@ -1,0 +1,64 @@
+# Roadmap to version 2
+
+Version 1 answers one question well: may this model go live? Version 2 removes the reasons why a team could
+not use it. Each milestone closes a gap named in [COMPARISON.md](COMPARISON.md) or found while preparing real
+logs.
+
+Two rules hold throughout: everything stays free and runs on your own computer, and nothing ships without a
+test that fails when it breaks.
+
+## 1. Any log, not only a perfect one
+
+Today both files must be clean, comma-separated, with number features and rows in the same order.
+
+- [ ] Read JSON lines, tab and semicolon files, compressed files, folders and SQLite
+- [ ] Read the decision logs of Vowpal Wabbit and Azure Personalizer, which was retired in 2026
+- [ ] Turn text features into numbers, yes/no into 1/0, and nested probabilities into columns
+- [ ] Put a candidate file in the order of the log
+- [ ] The same in the dashboard's form
+
+## 2. More than one opinion
+
+One estimator can be wrong in a way it cannot see.
+
+- [ ] Clipped, switching and shrinking estimators, and the outcome model alone, next to the doubly robust one
+- [ ] A command that shows where they disagree, and what that means
+- [ ] Published error rates for each, on data with a known answer
+- [ ] A chart of all opinions in the report
+
+## 3. Verdicts that prove who issued them
+
+- [ ] Signed reports, and a check that needs only the public key
+- [ ] Two people must approve before a rollout starts, if the policy says so
+- [ ] Policies kept as numbered versions, with what changed between them
+
+## 4. Moving the traffic
+
+Today Hindsight says what the share should be, and your router must follow.
+
+- [ ] A small router that assigns users, follows the rollout and fails safe
+- [ ] Ready settings for common proxies and feature-flag tools
+- [ ] A check that the router really followed
+
+## 5. Other languages
+
+- [ ] The logging and rollout kit for TypeScript
+- [ ] The same for Go and Java
+- [ ] One set of test cases that every kit must pass
+
+## 6. After the rollout
+
+- [ ] Keep watching a finished rollout, and say when the model has aged
+- [ ] Judge the same model again on a schedule, as new logs arrive
+- [ ] A page per model: every verdict, rollout and limit it ever had
+
+## 7. More than one server
+
+- [ ] PostgreSQL as a second store, with the same tests
+- [ ] Several servers that share the work
+- [ ] Sign-in through a company account (OpenID Connect)
+
+## Not planned
+
+- Anything that needs a paid service or an outside key.
+- A verdict without a stated error rate.
