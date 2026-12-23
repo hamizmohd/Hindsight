@@ -58,11 +58,13 @@ def _decision(line: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("two actions have the same name")
     if len(order) != len(chances):
         raise ValueError("the actions and probabilities do not match")
-    chosen = names[int(line.get("_label_Action", order[0])) - 1]
+    chosen = int(line.get("_label_Action", order[0]))
+    if any(not 1 <= int(a) <= len(names) for a in (chosen, *order)):
+        raise ValueError("it names an action that was not offered")
     return {
         "decision_id": str(line["EventId"]),
         "time": line.get("Timestamp"),
-        "action": chosen,
+        "action": names[chosen - 1],
         "propensity": float(line["_label_probability"]),
         "reward": -float(line["_label_cost"]),
         **_shared(context),

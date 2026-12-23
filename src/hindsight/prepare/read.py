@@ -184,7 +184,7 @@ def _sqlite(path: Path, how: Reading) -> Iterator[pa.Table]:
         query = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE "
         tables = sorted(r[0] for r in db.execute(query + "'sqlite_%'"))
         table = how.table or (tables[0] if len(tables) == 1 else None)
-        if table not in tables:
+        if table is None or table not in tables:
             choices = ", ".join(tables[:20]) or "it has none"
             raise ContractError(f"{path.name}: name one table with --table: {choices}")
         quoted = '"' + table.replace('"', '""') + '"'

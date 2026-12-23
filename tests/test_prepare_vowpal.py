@@ -75,7 +75,8 @@ def test_a_changing_sample_is_refused(tmp_path):
     [
         ({"c": {"_multi": [{"id": 1}, {"id": 1}]}}, "same name"),
         ({"p": [1.0]}, "do not match"),
-        ({"_label_Action": 9}, "cannot be used"),
+        ({"_label_Action": 9}, "not offered"),
+        ({"_label_Action": 0}, "not offered"),  # Python would take the last one
         ({"c": {}}, "missing '_multi'"),
     ],
 )
