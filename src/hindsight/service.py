@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from . import signing, slates
+from . import approvals, signing, slates
 from .audit import decision_digest, finished_event, migrated_rows, scales_of, verdict_problem
 from .compare import MAX_CANDIDATES, Comparison, compare
 from .config import ReleasePolicy, parse_policy, rules_id
@@ -363,6 +363,7 @@ def start_rollout(
             "SELECT 1 FROM rollouts WHERE evaluation_id = ?", (evaluation_id,)
         ).fetchone():
             raise Conflict("This evaluation already has a rollout. Each approval is used once.")
+        approvers = approvals.require(db, evaluation)
         report = json.loads(evaluation["report"])
         factor = _decisions_per_unit(plan, report)
         scales = scales_of(report)
@@ -404,7 +405,12 @@ def start_rollout(
             actor,
             "rollout.started",
             rollout_id,
-            {"evaluation_id": evaluation_id, "plan": settings, "metrics": metrics},
+            {
+                "evaluation_id": evaluation_id,
+                "plan": settings,
+                "metrics": metrics,
+                **({"approved_by": approvers} if approvers else {}),
+            },
         )
         return _view(db, _row(db, rollout_id))
 
