@@ -111,7 +111,7 @@ class Accumulator:
         bucket = (unit % np.uint64(g)).astype(np.int64)
 
         def total(values: npt.NDArray[Any]) -> Float:
-            out: Float = np.bincount(bucket, values, g)
+            out: Float = np.asarray(np.bincount(bucket, values, g), dtype=np.float64)
             return out
 
         self.count += total(np.ones(n))
