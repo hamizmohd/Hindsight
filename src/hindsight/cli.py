@@ -6,6 +6,7 @@ import argparse
 import errno
 import io
 import json
+import logging
 import os
 import socket
 import sys
@@ -185,6 +186,28 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8321)
     s.add_argument("--db", type=Path, default=default_db)
+
+    w = sub.add_parser("route", help="send each user to the current or the new model")
+    w.add_argument("rollout")
+    w.add_argument("--server", required=True, help="the Hindsight server that has the rollout")
+    w.add_argument("--control", required=True, help="address of the current model")
+    w.add_argument("--candidate", required=True, help="address of the new model")
+    who = w.add_mutually_exclusive_group(required=True)
+    who.add_argument("--user-header", help="request header that holds the user's id")
+    who.add_argument("--user-cookie", help="cookie that holds the user's id")
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--port", type=int, default=8322)
+    w.add_argument("--refresh", type=float, default=10.0, help="seconds between looks")
+    w.add_argument(
+        "--max-age",
+        type=float,
+        default=60.0,
+        help="seconds without an answer until everyone gets the current model",
+    )
+    w.add_argument("--timeout", type=float, default=300.0, help="seconds a model may be silent")
+    w.add_argument(
+        "--allow-http", action="store_true", help="send the key over a network without encryption"
+    )
 
     def group(name: str, text: str) -> Any:
         return sub.add_parser(name, help=text).add_subparsers(dest="action", required=True)
@@ -553,6 +576,50 @@ def _serve(host: str, port: int, db: Path) -> int:
     return 0
 
 
+def _route(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from .proxy import Proxy
+    from .router import Router
+    from .upstream import origin
+
+    # A typing mistake stops the start. A silent server does not: the current model must go on.
+    control, candidate = origin(args.control, "--control"), origin(args.candidate, "--candidate")
+    if control == candidate:
+        raise ContractError("--control and --candidate are the same address")
+    logging.basicConfig(format="%(asctime)s %(message)s", level=logging.WARNING)
+    router = Router(
+        args.server,
+        args.rollout,
+        key=os.environ.get("HINDSIGHT_KEY") or None,
+        refresh=args.refresh,
+        max_age=args.max_age,
+        allow_http=args.allow_http,
+    )
+    app = Proxy(
+        router,
+        control=args.control,
+        candidate=args.candidate,
+        header=args.user_header,
+        cookie=args.user_cookie,
+        timeout=args.timeout,
+    )
+    print(f"Routing on http://{args.host}:{args.port}", file=sys.stderr, flush=True)
+    uvicorn.run(
+        app,
+        host=args.host,
+        port=args.port,
+        log_level="warning",
+        access_log=False,  # it would keep every visitor's address
+        ws="none",
+        lifespan="on",
+        proxy_headers=False,
+        server_header=False,
+        date_header=False,
+    )
+    return 0
+
+
 def _loopback_sockets(port: int) -> list[socket.socket] | None:
     """Listen on both local addresses. Browsers try ::1 first for "localhost", and on Windows
     each new connection waits 0.2 seconds before it falls back to 127.0.0.1."""
@@ -589,6 +656,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "serve":
             return _serve(args.host, args.port, args.db)
+        if args.command == "route":
+            return _route(args)
         if args.command == "demo":
             paths = write_demo(args.scenario, args.out, fmt=args.format)
             print("Wrote " + ", ".join(map(str, paths)))

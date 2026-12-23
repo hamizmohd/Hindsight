@@ -18,6 +18,7 @@ dependencies = [
   "fastapi>=0.110",
   "uvicorn>=0.28",
   "python-multipart>=0.0.18",
+  "h11>=0.14",
 ]
 
 [project.optional-dependencies]
