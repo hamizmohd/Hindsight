@@ -44,22 +44,38 @@ function alertSection(ctx, initial) {
 }
 
 function projectSection(ctx, initial, admin) {
-  const list = el("div");
+  const list = el("div"), problem = el("div");
+  const words = (n) => (n ? `${n} other ${n === 1 ? "person" : "people"}` : "None");
+  const needed = (p) => {
+    if (!admin) return words(p.approvals_needed);
+    const pick = select([0, 1, 2, 3, 4, 5].map((n) => [String(n), words(n)]), String(p.approvals_needed));
+    pick.setAttribute("aria-label", `Approvals needed in ${p.name}`);
+    pick.addEventListener("change", () => busy(pick, problem, async () => {
+      try {
+        await ctx.api(`/api/projects/${id(p.slug)}`, { method: "PATCH", json: { approvals_needed: Number(pick.value) } });
+        p.approvals_needed = Number(pick.value);
+        toast(`Saved for ${p.name}.`);
+      } finally {
+        pick.value = String(p.approvals_needed); // never show a setting that was refused
+      }
+    }));
+    return pick;
+  };
+  const about = "Approvals needed: how many people besides the submitter must agree before a model's rollout can start.";
   const draw = (projects) => list.replaceChildren(table("Projects",
     [{ label: "Project", row: true }, { label: "Short name" }, { label: "Evaluations", num: true },
       { label: "Approved", num: true }, { label: "Blocked", num: true }, { label: "Not enough evidence", num: true },
-      { label: "Created" }],
+      { label: "Approvals needed" }, { label: "Created" }],
     projects.map((p) => [el("a", { href: `#/evaluations?project=${id(p.slug)}` }, p.name), p.slug,
-      count(p.evaluations), count(p.approved), count(p.blocked), count(p.refused), dateTime(p.created_at)]),
+      count(p.evaluations), count(p.approved), count(p.blocked), count(p.refused), needed(p), dateTime(p.created_at)]),
     { stack: true }));
   draw(initial);
-  if (!admin) return section("Projects", null, list);
+  if (!admin) return section("Projects", about, list);
 
   const slug = el("input", { type: "text", required: true, maxlength: 63, pattern: "[a-z0-9][a-z0-9\\-]*",
     autocomplete: "off" });
   const name = el("input", { type: "text", required: true, maxlength: 100, autocomplete: "off" });
   const add = el("button", { class: "button" }, "Add project");
-  const problem = el("div");
   const form = el("form", { class: "filters wrap rule" },
     field("project-name", "Name", name), field("project-slug", "Short name for addresses", slug), add);
   let typed = false;
@@ -77,7 +93,7 @@ function projectSection(ctx, initial, admin) {
       draw(await ctx.api("/api/projects"));
     });
   });
-  return section("Projects", null, list, form, problem);
+  return section("Projects", about, problem, list, form);
 }
 
 function keySection(ctx, initial) {

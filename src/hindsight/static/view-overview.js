@@ -1,10 +1,11 @@
 import { el, empty, pageHead, section, status, swap, when } from "./dom.js";
 import { count, percent } from "./format.js";
-import { advice, demoButtons, evaluationList, rolloutHref, rolloutList, silent } from "./shared.js";
+import { advice, approvalCount, demoButtons, evaluationList, reportHref, rolloutHref, rolloutList, silent } from "./shared.js";
 
 /** Rollouts that wait for a person, most urgent first. */
-function urgent(rollouts) {
-  const found = [];
+function urgent(rollouts, waiting) {
+  const found = waiting.map((e) => [4, { id: e.id, name: e.name, updated_at: e.created_at }, "warn", "Waiting for approval",
+    `${approvalCount(e)}. ${e.refusal ?? "You can approve it."}`, "Review", reportHref(e.id)]);
   for (const r of rollouts) {
     if (r.state === "rolled_back" && !r.router_checked) {
       found.push([0, r, "bad", "Rolled back", `Stopped at ${percent(r.plan.stages[r.stage])}. Check that your router sends the new model no traffic.`, "Open and confirm"]);
@@ -34,28 +35,29 @@ export async function overviewView(ctx) {
 
 /** Draws the page unless nothing changed since `before`. Returns what it shows, or null on the first run. */
 async function draw(ctx, before) {
-  const [projects, recent, running, stopped] = await Promise.all([
+  const [projects, recent, running, stopped, waiting] = await Promise.all([
     ctx.api("/api/projects"), ctx.api("/api/evaluations?limit=6"),
     ctx.api("/api/rollouts?state=running&limit=200"), ctx.api("/api/rollouts?state=rolled_back&limit=200"),
+    ctx.api("/api/approvals"),
   ]);
   if (!recent.length) {
     if (!before) await firstRun(ctx);
     return null;
   }
-  const now = JSON.stringify([projects, recent, running, stopped, new Date().getHours()]);
+  const now = JSON.stringify([projects, recent, running, stopped, waiting, new Date().getHours()]);
   if (now === before) return now;
   const sum = (key) => projects.reduce((total, p) => total + (p[key] ?? 0), 0);
-  const needs = urgent([...stopped, ...running]);
+  const needs = urgent([...stopped, ...running], waiting);
   const calm = running.filter((r) => !needs.some(([, n]) => n.id === r.id));
   const stat = (tone, word, key, verdict) => el("li", {},
     el("a", { href: `#/evaluations?verdict=${verdict}` }, el("b", {}, count(sum(key))), status(tone, word)));
   swap(ctx.main, ...[
     pageHead("Overview", null, ...(ctx.can("submitter") ? [el("a", { class: "button", href: "#/tour" }, "Take the tour")] : [])),
     needs.length ? el("section", { class: "stack" }, el("h2", {}, "Needs attention"),
-      el("ul", { class: "needs" }, needs.slice(0, 5).map(([, r, tone, title, text, go]) => el("li", { class: tone },
+      el("ul", { class: "needs" }, needs.slice(0, 5).map(([, r, tone, title, text, go, href = rolloutHref(r.id)]) => el("li", { class: tone },
         status(tone, title), el("div", {}, el("div", { class: "needs-name" }, el("strong", {}, r.name), el("span", { class: "sub mono" }, r.id.slice(0, 8)),
           el("span", { class: "sub" }, when(r.updated_at))), el("p", { class: "muted" }, text)),
-        el("a", { class: "button small", href: rolloutHref(r.id), "data-key": `need-${r.id}`, "aria-label": `${go}: ${r.name}` }, go)))),
+        el("a", { class: "button small", href, "data-key": `need-${r.id}`, "aria-label": `${go}: ${r.name}` }, go)))),
       needs.length > 5 ? el("a", { href: "#/rollouts" }, `and ${needs.length - 5} more`) : null) : null,
     el("section", { class: "stack" }, el("h2", {}, "Verdicts"),
       el("ul", { class: "stats" }, stat("good", "Approved", "approved", "approve"),

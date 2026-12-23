@@ -2,10 +2,10 @@ import { download, id, saveBlob } from "./api.js";
 import { checkTitle, nextSteps } from "./advice.js";
 import { miniInterval, miniScales, weightChart } from "./charts.js";
 import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, loading, outcome, pageHead, roleText, section,
-  status, table, tabs, verdictTone, verdictWord } from "./dom.js";
+  status, table, tabs, toast, verdictTone, verdictWord, when } from "./dom.js";
 import { count, counted, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
 import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection } from "./report-parts.js";
-import { EFFECT, effect, results, rolloutHref } from "./shared.js";
+import { approvalCount, EFFECT, effect, results, rolloutHref } from "./shared.js";
 
 export async function reportView(ctx) {
   const path = `/api/evaluations/${id(ctx.parts[1])}`;
@@ -70,7 +70,7 @@ function head(item) {
   const save = (label, kind) => {
     const button = el("button", { type: "button", class: "button small" }, label);
     button.addEventListener("click", () => busy(button, problem, () => (kind === "json"
-      ? saveBlob(new Blob([JSON.stringify(item, null, 2)], { type: "application/json" }), `hindsight-${short}.json`)
+      ? saveBlob(new Blob([JSON.stringify({ ...item, release: undefined }, null, 2)], { type: "application/json" }), `hindsight-${short}.json`)
       : download(`/api/evaluations/${id(item.id)}/report.${kind}`, `hindsight-${short}.${kind}`))));
     return button;
   };
@@ -213,6 +213,7 @@ function launch(ctx, item) {
     return el("div", { class: "actions" }, el("a", { class: "button primary", href: rolloutHref(item.rollout_id) }, "Open its rollout"));
   }
   if (item.report.verdict !== "approve") return null;
+  if (item.release && !item.release.ready) return approval(ctx, item);
   if (!ctx.can("submitter")) return el("p", { class: "muted" }, "A submitter or admin can start the rollout.");
   const r = item.report, d = r.diagnostics;
   const cluster = r.policy.columns.cluster, unit = unitName(cluster ?? "user_id");
@@ -274,7 +275,32 @@ function launch(ctx, item) {
       location.hash = rolloutHref(made.id);
     });
   });
-  return el("div", { class: "stack" }, form, problem);
+  return el("div", { class: "stack" }, item.release ? approval(ctx, item) : null, form, problem);
+}
+
+/** Who agreed to the rollout, and who still has to. */
+function approval(ctx, item) {
+  const { release: state } = item, problem = el("div");
+  const act = (label, method, done, primary) => {
+    const button = el("button", { type: "button", class: primary ? "button primary" : "button small" }, label);
+    button.addEventListener("click", () => busy(button, problem, async () => {
+      await ctx.api(`/api/evaluations/${id(item.id)}/approval`, { method });
+      draw(ctx, await ctx.api(`/api/evaluations/${id(item.id)}`));
+      ctx.main.focus({ preventScroll: true });
+      toast(done);
+    }));
+    return button;
+  };
+  const may = ctx.can("submitter");
+  return el("div", { class: "stack tight" },
+    status(state.ready ? "good" : "warn", `${state.ready ? "Approved for rollout" : "Waiting for approval"}: ${approvalCount(state)}`),
+    state.given.length ? el("p", { class: "sub" }, "Approved by ", state.given.map((g, i) => [i ? ", " : "", g.by, " ", when(g.at)]).flat(), ".") : null,
+    state.submitter_unknown ? el("p", { class: "sub" }, "One more than usual is needed, because it is not known who submitted this model.") : null,
+    state.mine ? el("div", {}, act("Withdraw my approval", "DELETE", "Approval withdrawn."))
+      : state.ready ? null
+        : state.refusal || !may ? el("p", {}, `${may ? state.refusal : "A submitter or admin has to approve it"}.`)
+          : el("div", {}, act("Approve for rollout", "POST", "Approved.", true)),
+    problem);
 }
 
 const checkRows = (list) => el("ul", { class: "rows checks" }, list.map((c) => el("li", {},

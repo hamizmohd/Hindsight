@@ -197,6 +197,11 @@ def _parser() -> argparse.ArgumentParser:
     leaf(keys, "list")
     leaf(keys, "revoke").add_argument("id")
 
+    projects = group("project", "settings of a project")
+    q = leaf(projects, "approvals", "how many other people must approve before a rollout")
+    q.add_argument("project")
+    q.add_argument("needed", type=int, help="0 turns it off")
+
     signs = group("signing", "sign verdicts, to prove who issued them")
     signs.add_parser("new", help="make a key pair").add_argument("path", type=Path)
 
@@ -438,6 +443,10 @@ def _admin(args: argparse.Namespace) -> int:
         result = store.verify_events()
         print(result["message"])
         return 0 if result["ok"] else 1
+    if args.command == "project":
+        store.set_approvals(args.project, args.needed, "cli")
+        print(f"Approvals needed by other people in '{args.project}': {args.needed}")
+        return 0
     if args.action == "create":
         made = create_key(store, args.name, args.role, "cli")
         print(f"Key {made['id']} ({made['role']}) for {made['name']}. It is shown only once:")

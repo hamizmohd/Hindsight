@@ -12,13 +12,15 @@ const WORDS = {
   "rollout.rolled_back": "Rolled back", "rollout.completed": "Rollout completed", "rollout.aborted": "Rollout stopped",
   "rollout.split_mismatch": "Wrong traffic split found",
   "key.created": "Access key created", "key.revoked": "Access key revoked", "project.created": "Project created",
+  "project.approvals_changed": "Approvals needed changed", "release.approved": "Approved for rollout",
+  "release.withdrawn": "Approval withdrawn",
   "log.derived": "Log derived from another", "database.migrated": "Database upgraded",
 };
 const VERDICTS = { approve: ": approved", block: ": blocked", insufficient_evidence: ": not enough evidence" };
 
 function subject(e) {
   const [kind] = e.action.split("."), text = String(e.subject ?? "–");
-  if (kind === "evaluation") return el("a", { href: reportHref(text) }, `Evaluation ${text.slice(0, 8)}`);
+  if (kind === "evaluation" || kind === "release") return el("a", { href: reportHref(text) }, `Evaluation ${text.slice(0, 8)}`);
   if (kind === "rollout") return el("a", { href: rolloutHref(text) }, `Rollout ${text.slice(0, 8)}`);
   return el("span", {}, text.length > 20 ? `${text.slice(0, 8)}…` : text);
 }

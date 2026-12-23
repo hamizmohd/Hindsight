@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, quantiles, service
+from . import __version__, approvals, quantiles, service
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
@@ -36,7 +36,7 @@ from .errors import ContractError
 from .export import report_html, report_markdown
 from .preflight import check_log
 from .service import Job, execute, prepare
-from .store import Conflict, NotFound, Store
+from .store import MAX_APPROVALS, Conflict, NotFound, Store
 
 log = logging.getLogger("hindsight")
 STATIC = Path(__file__).parent / "static"
@@ -225,6 +225,10 @@ ERRORS: dict[int | str, dict[str, Any]] = {
 class NewProject(_Body):
     slug: str
     name: str
+
+
+class ProjectRules(_Body):
+    approvals_needed: int = Field(strict=True, ge=0, le=MAX_APPROVALS)
 
 
 class NewKey(_Body):
@@ -424,6 +428,25 @@ def create_app(
     def new_project(body: NewProject, who: Admin) -> dict[str, Any]:
         return store.add_project(body.slug, body.name, who.name)
 
+    @app.patch("/api/projects/{slug}")
+    def change_project(slug: str, body: ProjectRules, who: Admin) -> dict[str, Any]:
+        """How many people besides the submitter must approve a model before its rollout."""
+        store.set_approvals(slug, body.approvals_needed, who.name)
+        return next(p for p in store.projects() if p["slug"] == slug)
+
+    @app.get("/api/approvals")
+    def waiting(who: Viewer) -> list[dict[str, Any]]:
+        """Models that passed and still need approvals."""
+        return approvals.waiting(store, who.name)
+
+    @app.post("/api/evaluations/{run_id}/approval", status_code=201)
+    def approve(run_id: str, who: Submitter) -> dict[str, Any]:
+        return approvals.approve(store, run_id, who.name)
+
+    @app.delete("/api/evaluations/{run_id}/approval")
+    def withdraw(run_id: str, who: Submitter) -> dict[str, Any]:
+        return approvals.withdraw(store, run_id, who.name)
+
     @app.get("/api/evaluations")
     def recent(
         _: Viewer,
@@ -442,10 +465,11 @@ def create_app(
         return item
 
     @app.get("/api/evaluations/{run_id}")
-    def one(run_id: str, _: Viewer) -> dict[str, Any]:
+    def one(run_id: str, who: Viewer) -> dict[str, Any]:
         close_runs()
         item = found(run_id)
-        return {**item, "scales": scales_of(item["report"] or {})}
+        release = approvals.view(store, item["id"], who.name)
+        return {**item, "scales": scales_of(item["report"] or {}), "release": release}
 
     def download(run_id: str, kind: str, media: str, make: Callable[[dict[str, Any]], str]
     ) -> Response:  # fmt: skip

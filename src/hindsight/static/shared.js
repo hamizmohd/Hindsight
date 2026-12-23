@@ -5,6 +5,7 @@ import { miniInterval, miniScales, splitBar } from "./charts.js";
 import { busy, el, rowVerdict, state, status, table, when } from "./dom.js";
 import { isNum, percent, reader } from "./format.js";
 
+export const approvalCount = (r) => `${r.given.length} of ${r.needed} approvals`;
 export const reportHref = (run) => `#/evaluations/${id(run)}`;
 export const rolloutHref = (rollout) => `#/rollouts/${id(rollout)}`;
 
