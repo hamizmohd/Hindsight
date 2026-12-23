@@ -274,6 +274,11 @@ def _print_rollout(r: dict[str, Any]) -> None:
     print(f"Candidate traffic {r['traffic_share'] * 100:g}%, stage {r['stage'] + 1}")
     if r["decision"]:
         print(f"{r['decision']['action']}: {r['decision']['reason']}")
+    for router in r["routers"]:
+        print(
+            f"Router {router['name']}: {router['status']}, {router['candidate']:,} requests to the "
+            f"candidate and {router['control']:,} to control since its last change"
+        )
 
 
 def _rollout(args: argparse.Namespace, store: Store) -> int:

@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, approvals, policies, quantiles, service
+from . import __version__, approvals, following, policies, quantiles, service
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
@@ -64,6 +64,7 @@ MIME = {
     ".txt": "text/plain; charset=utf-8",
 }
 MAX_PENDING = 8
+WATCH_SECONDS = 5.0  # between looks for routers that went silent
 MAX_FILES = 100  # of one log, such as one a day
 UPLOADS = {
     "/api/evaluations",
@@ -207,6 +208,7 @@ Files = tuple[Path, Path, str, Path | None]
 Many = Annotated[list[UploadFile], File(min_length=1, max_length=MAX_FILES)]
 
 Viewer = Annotated[Principal, Depends(require("viewer"))]
+RouterRole = Annotated[Principal, Depends(require("router"))]
 Submitter = Annotated[Principal, Depends(require("submitter"))]
 Admin = Annotated[Principal, Depends(require("admin"))]
 
@@ -300,7 +302,7 @@ class ProjectRules(_Body):
 
 class NewKey(_Body):
     name: str
-    role: Literal["viewer", "submitter", "admin"]
+    role: Literal["viewer", "router", "submitter", "admin"]
 
 
 class NewRollout(_Body):
@@ -315,6 +317,21 @@ class Arm(_Body):
     count: int = Field(strict=True, ge=0)
     total: list[Number] = Field(max_length=20)
     total_squares: list[Number] = Field(max_length=20)
+
+
+Count = Annotated[int, Field(ge=0, le=2**53)]
+
+
+class RouterReport(_Body):
+    router: str = Field(pattern=r"^[0-9a-f]{32}$")
+    state: Literal["running", "completed", "rolled_back", "aborted", "unknown"]
+    share: float = Field(ge=0, le=1)
+    candidate: Count
+    control: Count
+    without_id: Count = 0
+    max_age: float = Field(gt=0, le=86400)
+    name: str | None = Field(None, pattern=r"^[^\x00-\x1f\x7f]{1,100}$")
+    leaving: bool = False
 
 
 class Observation(_Body):
@@ -348,6 +365,13 @@ def create_app(
     uploads = db.with_name(db.name + "-uploads")
     unclosed: set[str] = set()  # runs that ended while the database could not be written
 
+    def watch(leaving: threading.Event) -> None:
+        while not leaving.wait(WATCH_SECONDS):
+            try:
+                following.watch(store)
+            except Exception:  # a busy database now must not end the watch for good
+                log.exception("Could not look for silent routers")
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         lock = store.claim_server()
@@ -358,7 +382,10 @@ def create_app(
                 await asyncio.to_thread(alerts.start)
             # The first evaluation should not wait for it, and neither should the first page.
             threading.Thread(target=quantiles.load, name="load", daemon=True).start()
+            leaving = threading.Event()
+            threading.Thread(target=watch, args=(leaving,), name="routers", daemon=True).start()
             yield
+            leaving.set()
             await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
             if alerts:
                 await asyncio.to_thread(alerts.stop)
@@ -799,6 +826,12 @@ def create_app(
     @app.post("/api/rollouts/{rollout_id}/abort")
     def abort(rollout_id: str, body: Abort, who: Submitter) -> dict[str, Any]:
         return service.abort(store, rollout_id, body.reason, who.name)
+
+    @app.post("/api/rollouts/{rollout_id}/routers")
+    def report(rollout_id: str, body: RouterReport, who: RouterRole) -> dict[str, Any]:
+        """A router says what it did, and is told what to do. Repeating a report is harmless."""
+        given = following.Report(**body.model_dump())
+        return service.report_router(store, rollout_id, given, who.name)
 
     @app.post("/api/rollouts/{rollout_id}/router-checked")
     def router_checked(rollout_id: str, who: Submitter) -> dict[str, Any]:

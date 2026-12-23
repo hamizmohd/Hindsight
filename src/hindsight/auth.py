@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from .store import Store
 
-ROLES = ("viewer", "submitter", "admin")
+ROLES = ("viewer", "router", "submitter", "admin")  # each may do what those before it may
 LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 
 

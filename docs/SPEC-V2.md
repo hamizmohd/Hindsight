@@ -112,7 +112,7 @@ stays below alpha where repeated t-tests do not, and that real harm is caught.
 Projects: every evaluation and rollout belongs to one (`default` always exists). Candidate budget and
 fixed rules still apply per log across all projects.
 
-Access: roles `viewer < submitter < admin`. Keys look like `hsk_<id>_<secret>`; store only a SHA-256
+Access: roles `viewer < router < submitter < admin`. Keys look like `hsk_<id>_<secret>`; store only a SHA-256
 of the secret, compare in constant time, show it once. `HINDSIGHT_TOKEN` stays valid as a bootstrap
 admin. With no token configured and a loopback host, requests act as local admin, as in v1.
 Viewers read; submitters also evaluate and operate rollouts; admins also manage projects and keys.
@@ -138,6 +138,7 @@ v1 databases must open and migrate (`PRAGMA user_version`).
 | POST /api/rollouts/{id}/observations | submitter | `{"key","stage"?,"candidate":{"count","total":[],"total_squares":[]},"control":{...}}`: an increment for the current stage. `key` makes retries safe; an optional `stage` refuses data gathered for a stage that has ended |
 | POST /api/rollouts/{id}/advance | submitter | 409 unless the latest decision is `advance` |
 | POST /api/rollouts/{id}/abort | submitter | `{"reason"}` |
+| POST /api/rollouts/{id}/routers | router | `{"router","state","share","candidate","control","without_id","max_age","name","leaving"}`, requests since its last change; answers `{"id","state","stage","traffic_share"}` |
 | POST /api/rollouts/{id}/router-checked | submitter | none; a person confirms that a stopped model gets no traffic |
 | POST /api/rollouts/{id}/simulate | submitter | demo evaluations only: `{"effect":"good"|"harmful"}` adds one realistic increment |
 | GET /api/keys, POST /api/keys, DELETE /api/keys/{id} | admin | POST returns `secret` once |
