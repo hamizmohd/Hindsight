@@ -126,9 +126,10 @@ number comes from a script in [benchmarks/](benchmarks).
 [docs/INTEGRATION.md](docs/INTEGRATION.md) shows how to add logging to a live service with
 `hindsight.sdk`, and [examples/offers.py](examples/offers.py) runs the whole journey offline.
 
-In the dashboard, **New evaluation** asks for two CSV files, recognises their columns, and turns your
-answers into the rules. It names every problem before you send anything. For the command line, or for
-Parquet files, you need three files; the first two hold the same decisions in the same order.
+In the dashboard, **New evaluation** asks for two files, recognises their columns, and turns your
+answers into the rules. JSON lines, SQLite, Parquet, compressed files and other CSV styles are prepared
+there first, column by column. It names every problem before you send anything. For the command line you
+need three files; the first two hold the same decisions in the same order.
 
 **Decision log:** what happened.
 

@@ -45,7 +45,7 @@ def test_inspect_then_import(client):
     assert columns["user.age"]["kind"] == "whole" and not columns["arm"]["yes_no"]
     made = send(
         client, "", log, rename={"req": "decision_id"}, probabilities="probs", yes_no=["won"],
-        only=["decision_id", "won", "t"], sort="t",
+        drop=["arm", "user.age"], sort="t",
     )  # fmt: skip
     assert made.status_code == 200, made.text
     head, first, *_ = made.text.replace('"', "").splitlines()
@@ -113,7 +113,7 @@ def test_other_files_are_refused(client, name):
 
 def test_unclear_settings_are_refused(client):
     log = ("a.csv", b"id\n1\n")
-    for how in ({"sorted": "id"}, {"encoding": "rot13"}, {"only": ["nope"]}):
+    for how in ({"sorted": "id"}, {"encoding": "rot13"}, {"drop": ["nope"]}):
         assert send(client, "", log, **how).status_code == 422
     files = [("files", log)]
     assert client.post("/api/import", files=files, data={"how": "x"}).status_code == 422
@@ -128,6 +128,7 @@ def test_align(client):
     }
     made = client.post("/api/import/align", files=files, data={"column": "id"})
     assert made.text.replace('"', "").splitlines()[1:] == ["a,0.1", "b,0.2"]
+    assert made.headers["x-left-out"] == "1"
     files["candidate"] = ("new.csv", b"id,p_x\na,0.1\n")
     refused = client.post("/api/import/align", files=files, data={"column": "id"})
     assert refused.status_code == 422 and "new.csv lacks 1 of" in refused.json()["detail"]

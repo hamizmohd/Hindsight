@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The New evaluation page accepts every format that `hindsight import` reads, one file or several. It shows what
+  each column holds, suggests what it should become, and never leaves out an unreadable line without your yes.
+- The same page notices when the new model's file is not in the order of the log, and can put it right.
+
 ## 2.0.0 (23 December 2026)
 
 **Before you upgrade, copy your database file.** It is upgraded when 2.0.0 first opens it, and 1.1.0 cannot open it

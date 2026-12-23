@@ -261,7 +261,7 @@ class HowToImport(HowToRead):
     probabilities: str | None = None
     yes_no: list[str] = []
     one_hot: list[str] = []
-    only: list[str] = []
+    drop: list[str] = []
     sort: str | None = None
 
 
@@ -281,8 +281,10 @@ def told(kind: type[Told], text: str) -> Told:
 class Passing(FileResponse):
     """A file made for one answer. Its folder goes away even if the reader does so first."""
 
-    def __init__(self, path: Path, folder: Path):
-        super().__init__(path, media_type="text/csv; charset=utf-8")
+    def __init__(self, path: Path, folder: Path, left_out: int = 0):
+        super().__init__(
+            path, media_type="text/csv; charset=utf-8", headers={"X-Left-Out": str(left_out)}
+        )
         self.folder = folder
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -719,7 +721,7 @@ def create_app(
         """The same log as one clean CSV file. Keeps nothing."""
         wanted = told(HowToImport, how)
         recipe = Recipe(
-            wanted.rename, wanted.probabilities, wanted.yes_no, wanted.one_hot, wanted.only
+            wanted.rename, wanted.probabilities, wanted.yes_no, wanted.one_hot, drop=wanted.drop
         )
         with received(files) as (folder, paths):
             convert(paths, folder / "clean.csv", recipe, how=reading(wanted), sort=wanted.sort)
@@ -738,9 +740,9 @@ def create_app(
     ) -> Passing:
         """The candidate file in the order of the log. A missing decision is an error."""
         with received([logs]) as (one, (log_path,)), received([candidate]) as (folder, (path,)):
-            align(log_path, path, folder / "clean.csv", column)
+            made = align(log_path, path, folder / "clean.csv", column)
             shutil.rmtree(one, ignore_errors=True)
-            return Passing(folder / "clean.csv", folder)
+            return Passing(folder / "clean.csv", folder, made.extra)
 
     @app.post("/api/demo/{scenario}", status_code=202)
     def demo(

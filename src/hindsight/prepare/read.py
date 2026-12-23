@@ -205,8 +205,10 @@ def _sqlite(path: Path, how: Reading) -> Iterator[pa.Table]:
     with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
         tables = _tables(db, how)
         table = how.table or (tables[0] if len(tables) == 1 else None)
+        if not tables:
+            raise ContractError(f"{path.name} holds no table")
         if table is None or table not in tables:
-            choices = ", ".join(tables[:20]) or "it has none"
+            choices = ", ".join(tables[:20])
             raise ContractError(f"{path.name}: name one table with --table: {choices}")
         quoted = '"' + table.replace('"', '""') + '"'
         cursor = db.execute(f"SELECT * FROM {quoted}")  # noqa: S608 - a known name, quoted

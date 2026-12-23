@@ -15,7 +15,7 @@ Today both files must be clean, comma-separated, with number features and rows i
 - [x] Read the decision logs of Vowpal Wabbit and Azure Personalizer, which was retired in 2026
 - [x] Turn text features into numbers, yes/no into 1/0, and nested probabilities into columns
 - [x] Put a candidate file in the order of the log
-- [ ] The same in the dashboard's form
+- [x] The same in the dashboard's form
 
 ## 2. More than one opinion
 

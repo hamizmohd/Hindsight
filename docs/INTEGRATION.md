@@ -104,7 +104,11 @@ a time from separate folders.
 
 ### If you already have logs
 
-You do not need the logger above. `hindsight import` turns existing logs into one clean file:
+You do not need the logger above. In the dashboard, choose your files under **New evaluation**: it shows what every
+column holds and prepares a clean file, and puts the new model's file in the order of the log. Save a copy of
+what it made, because repeating the evaluation needs the same file.
+
+On the command line, `hindsight import` turns existing logs into one clean file:
 
 ```
 hindsight import logs/ --out log.parquet --rename req=decision_id --yes-no bought --one-hot device
