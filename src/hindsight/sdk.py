@@ -245,6 +245,7 @@ class DecisionLogger:
         self._fsync = fsync
         self._lock = threading.Lock()
         self._segments: dict[str, _Segment] = {}
+        self._started = 0  # nanoseconds, in the name of the newest file
 
     def __enter__(self) -> DecisionLogger:
         return self
@@ -271,7 +272,9 @@ class DecisionLogger:
                 self._drop(kind)
                 segment = None
             if segment is None:
-                name = f"{kind}-{time.time_ns():020d}-{os.getpid()}-{uuid.uuid4().hex[:8]}.jsonl"
+                # Names sort in the order of writing, even if the clock stands still or goes back.
+                self._started = max(time.time_ns(), self._started + 1)
+                name = f"{kind}-{self._started:020d}-{os.getpid()}-{uuid.uuid4().hex[:8]}.jsonl"
                 flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND
                 flags |= getattr(os, "O_BINARY", 0)
                 fd = os.open(self.directory / name, flags, 0o600)

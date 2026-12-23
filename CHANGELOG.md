@@ -14,6 +14,7 @@
   makes approval easier, and judge a model with one, in the dashboard or with `hindsight policy`.
 - `evaluate --report x.json` saves the record that `replay` and `verify` read.
 
+- Fixed: after a failed write, decisions logged within the same clock tick could be exported in the wrong order.
 - Fixed: in windows 1,280 to 1,350 or about 780 pixels wide, the list of evaluations was cut off at the right.
 
 ## 1.1.0 (23 December 2026)
