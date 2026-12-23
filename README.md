@@ -40,15 +40,18 @@ approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instea
 
 | Question | Where |
 |---|---|
+| Can it read the logs I already have? | `hindsight import`: JSON lines, SQLite, folders, Vowpal Wabbit, Azure Personalizer |
 | Is my log good enough, before I build a model? | `hindsight check` |
 | Is the new model better, on every metric that matters? | `hindsight evaluate` |
 | Does it hurt one group while the average improves? | segments in the policy, also combined (`pairs = true`) |
 | Is the log still like today's traffic? | freshness check, `--recent` |
 | How wrong may the logged probabilities be before the answer flips? | every report |
+| Would another method say the same? | second opinions, every report on single choices |
 | Which of these five candidates should ship? | `hindsight compare` |
 | Is there a better policy hiding in the log? | `hindsight improve` |
 | Is it going well in production? May I look every hour? | `hindsight rollout`, Rollouts page |
 | Can someone else confirm the verdict from the files alone? | `hindsight replay` |
+| Did our team really issue this verdict? | `hindsight verify`, with the public key alone |
 | Who approved what, and was it changed later? | `hindsight audit verify`, Audit page |
 
 It handles single choices, ranked lists and numbers such as prices. That includes routers that choose a
@@ -202,6 +205,50 @@ server or its database. Exit code 0 means every number was reproduced, 1 means s
 ```
 hindsight replay hindsight-1a2b3c4d.json --logs demo/logs.csv --candidate demo/candidate.csv
 ```
+
+## Let someone else agree first
+
+An admin can require that one to five people besides the submitter approve a model before its rollout starts, in
+Settings or with:
+
+```
+hindsight project approvals default 1
+```
+
+Models that wait appear on the Overview. An approval needs a personal access key, nobody can approve a model they
+submitted, and every approval and change of the setting is in the audit trail.
+
+## Keep your release rules in versions
+
+Save a policy under a name. Every change becomes the next version, and each version says in words what it changed and
+whether that makes approval easier:
+
+```
+hindsight policy save offers policy.toml --note "Finance accepts a little more"
+hindsight policy changes offers
+hindsight evaluate --logs log.csv --candidate model.csv --saved-policy offers@2
+```
+
+Without `@2` the newest version is used. The dashboard has the same under Settings, and a report's Record tab names
+the version whose rules it used.
+
+## Prove who issued a verdict
+
+Make a key once, and give the `.pub` file to everyone who checks your verdicts:
+
+```
+hindsight signing new team-key
+```
+
+Set `HINDSIGHT_SIGNING_KEY` to the path of the secret file `team-key`. From then on the server and the command
+line sign every verdict. Whoever receives a report as JSON can check it:
+
+```
+hindsight verify hindsight-1a2b3c4d.json --public-key team-key.pub
+```
+
+Exit code 0 means that your key signed it and nothing was changed, 1 means it is not genuine. Signing uses
+`ssh-keygen`, which comes with Windows and macOS and is in the `openssh-client` package on Linux.
 
 ## Limits
 

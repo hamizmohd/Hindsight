@@ -31,6 +31,7 @@ read does not mention it, not that it is impossible. "Not checked" means that we
 
 Azure Personalizer, which could also evaluate from past data, was
 [retired on 25 August 2026](https://learn.microsoft.com/en-us/azure/ai-services/personalizer/).
+`hindsight import` reads the logs it left behind.
 
 ## Where Hindsight is stronger
 
@@ -41,7 +42,8 @@ Azure Personalizer, which could also evaluate from past data, was
 3. **Groups count.** A good average does not hide a group that loses.
 4. **It tells you early.** `hindsight check` says what a log could prove before a model exists, and what is
    missing if the answer is nothing.
-5. **Verdicts can be recomputed** by someone else from the files alone, with `hindsight replay`.
+5. **Verdicts can be recomputed** by someone else from the files alone, with `hindsight replay`, and **signed**, so
+   that anyone with the public key can tell who issued them.
 6. **Its error rate is published and repeatable.** Scripts in [benchmarks/](../benchmarks) measure how
    often it approves a model that is exactly on the limit: 4.8%, with 5% allowed.
 7. **Nothing leaves your computer** unless you switch on alerts. No account, no key, no upload.
@@ -52,9 +54,7 @@ Azure Personalizer, which could also evaluate from past data, was
   the bad model stays live.
 - They have run in **many companies for years**. Hindsight has not been used by a company yet.
 - They scale out. Hindsight is **one server with one database file**.
-- Open Bandit Pipeline has **more estimators** to choose from.
-- ai-decision-system **signs** its records with a key. Hindsight chains hashes and recomputes verdicts, which
-  shows that a result is right, but not who issued it.
+- Open Bandit Pipeline has **more estimators** to choose from. Hindsight shows seven, and one decides.
 - skdr-eval also gives a verdict from logs and fits scikit-learn workflows closely.
 
 ## They also work together

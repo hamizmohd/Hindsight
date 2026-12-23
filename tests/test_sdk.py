@@ -277,6 +277,19 @@ def test_failed_write_does_not_spoil_the_next(tmp_path, monkeypatch):
     logger.close()
 
 
+def test_files_keep_their_order_when_the_clock_stands_still(tmp_path, monkeypatch):
+    """The Windows clock can tick every 15 ms only, and any clock can be set back."""
+    ticks = iter([5, 5, 5, 3, 3, 9, 9, 9])
+    monkeypatch.setattr("hindsight.sdk.time.time_ns", lambda: next(ticks))
+    logger = DecisionLogger(tmp_path)
+    names = [str(n) for n in range(8)]
+    for name in names:
+        logger.log_decision("none", 0.5, decision_id=name, at=1.0)
+        logger.close()  # the next record starts a new file
+    report = _export(logger, tmp_path / "out.csv", metrics=["c"], missing={"c": 0})
+    assert list(map(str, pacsv.read_csv(report.path)["decision_id"].to_pylist())) == names
+
+
 def test_window_late_and_missing_rules(tmp_path):
     logger = DecisionLogger(tmp_path)
     for key, at in [("ok", 0), ("late", 0), ("silent", 0), ("young", 95)]:

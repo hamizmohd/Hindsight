@@ -9,16 +9,23 @@ import json
 import os
 import socket
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import __version__, service
+from . import __version__, policies, service, signing
 from .auth import LOOPBACK, ROLES, create_key
 from .config import parse_policy
+from .data import file_sha256
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
+from .opinions import METHODS
 from .preflight import check_log
+from .prepare.align import align
+from .prepare.convert import convert
+from .prepare.read import Reading
+from .prepare.shape import Recipe
 from .replay import replay
 from .service import execute, prepare
 from .store import DatabaseInUse, Store
@@ -32,7 +39,11 @@ READINESS = {
     "bad": (1, "NOT READY  This log cannot judge a new model yet."),
 }
 MARKS = {"good": "ok  ", "weak": "note", "bad": "FAIL"}
-REPORTS = {".html": report_html, ".md": report_markdown}
+REPORTS: dict[str, Callable[[dict[str, Any]], str]] = {
+    ".html": report_html,
+    ".md": report_markdown,
+    ".json": lambda item: json.dumps(item, indent=2),
+}
 
 
 class _Parser(argparse.ArgumentParser):
@@ -52,6 +63,11 @@ def _print(report: dict[str, Any]) -> None:
             f"  {m['name']:<20} {e['estimate']:+.5f}  [{e['low']:+.5f}, {e['high']:+.5f}]"
             f"  needs > {m['min_improvement']:+g}  {m['outcome']}"
         )
+    views = report.get("opinions")
+    if views:
+        print(f"\nSecond opinions on {views['metric']}: {views['finding']}")
+        for o in views["opinions"][1:]:
+            print(f"  {METHODS[o['method']]:<26} {o['estimate']:+.5f}{'  differs' * o['differs']}")
     print("\nEvidence checks")
     for c in report["checks"]:
         print(f"  {'ok  ' if c['passed'] else 'FAIL'} {c['name']}: {c['detail']}")
@@ -66,14 +82,27 @@ def _parser() -> argparse.ArgumentParser:
     e = sub.add_parser("evaluate", help="exit 0 approve, 1 block, 2 insufficient evidence, 3 error")
     e.add_argument("--logs", type=Path, required=True)
     e.add_argument("--candidate", type=Path, required=True)
-    e.add_argument("--policy", type=Path, required=True)
+    rules = e.add_mutually_exclusive_group(required=True)
+    rules.add_argument("--policy", type=Path)
+    rules.add_argument(
+        "--saved-policy", metavar="NAME[@VERSION]", help="see 'hindsight policy'; newest if omitted"
+    )
     e.add_argument(
         "--recent", type=Path, help="recent contexts, to check the log still resembles traffic"
     )
     e.add_argument("--json", action="store_true", help="print the full report as JSON")
     e.add_argument("--db", type=Path, default=default_db)
     e.add_argument("--project", default="default")
-    e.add_argument("--report", type=Path, help="also write a .html or .md report")
+    e.add_argument("--report", type=Path, help="also write a .html, .md or .json report")
+
+    proof = sub.add_parser(
+        "verify", help="who issued this verdict? exit 0 genuine, 1 not genuine, 3 error"
+    )
+    proof.add_argument("record", type=Path, help="the JSON download of a finished evaluation")
+    proof.add_argument("--public-key", type=Path, required=True, help="from the people you trust")
+    proof.add_argument("--logs", type=Path, help="also check that this is the log it judged")
+    proof.add_argument("--candidate", type=Path, help="also check the candidate file")
+    proof.add_argument("--json", action="store_true")
 
     log = sub.add_parser(
         "check", help="is a log good enough? exit 0 yes, 1 no, 2 only for large effects, 3 error"
@@ -118,6 +147,35 @@ def _parser() -> argparse.ArgumentParser:
     i.add_argument("--json", action="store_true")
     i.add_argument("--db", type=Path, default=default_db)
 
+    m = sub.add_parser(
+        "import", help="turn JSON lines, SQLite, folders and other logs into one clean file"
+    )
+    m.add_argument("sources", type=Path, nargs="+", metavar="FILE", help="files or folders")
+    m.add_argument("--out", type=Path, required=True, help="a .parquet or .csv file")
+    m.add_argument(
+        "--rename", action="append", default=[], metavar="OLD=NEW", help="repeat for each column"
+    )
+    m.add_argument("--probabilities", metavar="NAME", help="turn NAME.a, NAME.b into p_a, p_b")
+    for option, text in (
+        ("--yes-no", "a column of yes/no or true/false that becomes 1/0"),
+        ("--one-hot", "a text column that becomes one 0/1 column per value"),
+        ("--text", "keep as text even if it looks like a number"),
+        ("--only", "write only this column, and the probabilities"),
+    ):
+        m.add_argument(option, action="append", default=[], metavar="COLUMN", help=text)
+    m.add_argument("--sort", metavar="COLUMN", help="put rows in this order, such as a time")
+    m.add_argument("--table", help="the table to read from a SQLite file")
+    m.add_argument("--encoding", default="utf-8")
+    m.add_argument("--skip-bad", action="store_true", help="count unreadable lines, do not stop")
+    m.add_argument("--force", action="store_true", help="replace an existing file")
+
+    o = sub.add_parser("align", help="put a candidate file in the order of the log")
+    o.add_argument("--logs", type=Path, required=True)
+    o.add_argument("--candidate", type=Path, required=True)
+    o.add_argument("--out", type=Path, required=True, help="a .parquet or .csv file")
+    o.add_argument("--id", default="decision_id", help="the column with the decision's id")
+    o.add_argument("--force", action="store_true", help="replace an existing file")
+
     d = sub.add_parser("demo", help="write simulated input files")
     d.add_argument("scenario", choices=sorted(SCENARIOS))
     d.add_argument("--out", type=Path, default=Path("demo"))
@@ -142,6 +200,29 @@ def _parser() -> argparse.ArgumentParser:
     k.add_argument("--role", choices=ROLES, required=True)
     leaf(keys, "list")
     leaf(keys, "revoke").add_argument("id")
+
+    projects = group("project", "settings of a project")
+    q = leaf(projects, "approvals", "how many other people must approve before a rollout")
+    q.add_argument("project")
+    q.add_argument("needed", type=int, help="0 turns it off")
+
+    saved = group("policy", "release policies as numbered versions")
+    q = leaf(saved, "save", "add the next version")
+    q.add_argument("name")
+    q.add_argument("file", type=Path)
+    q.add_argument("--note", default="", help="why it changed")
+    r = leaf(saved, "show", "print the policy file of a version")
+    r.add_argument("name")
+    r.add_argument("--version", type=int, help="the newest if omitted")
+    t = leaf(saved, "changes", "what changed between two versions, or since the start")
+    t.add_argument("name")
+    t.add_argument("old", type=int, nargs="?")
+    t.add_argument("new", type=int, nargs="?")
+    for command in (leaf(saved, "list"), q, r, t):
+        command.add_argument("--project", default="default")
+
+    signs = group("signing", "sign verdicts, to prove who issued them")
+    signs.add_parser("new", help="make a key pair").add_argument("path", type=Path)
 
     leaf(group("audit", "check the audit trail"), "verify", "exit 0 intact, 1 broken")
 
@@ -262,11 +343,83 @@ def _check(args: argparse.Namespace) -> int:
     return READINESS[result["level"]][0]
 
 
-def _replay(args: argparse.Namespace) -> int:
+def _import(args: argparse.Namespace) -> int:
+    renames = {}
+    for pair in args.rename:
+        old, equals, new = pair.rpartition("=")
+        if not (old and equals and new):
+            raise ContractError(f"--rename needs OLD=NEW, not '{pair}'")
+        renames[old] = new
+    recipe = Recipe(renames, args.probabilities, args.yes_no, args.one_hot, args.only)
+    how = Reading(encoding=args.encoding, table=args.table, skip_bad=args.skip_bad)
+    made = convert(
+        args.sources, args.out, recipe, how=how, text=args.text, sort=args.sort, force=args.force
+    )
+    print(f"Wrote {made.rows:,} rows from {made.files} file(s) to {args.out}")
+    for name, kind in list(made.columns.items())[:40]:
+        print(f"  {kind:<7} {name}")
+    if len(made.columns) > 40:
+        print(f"  and {len(made.columns) - 40} more columns")
+    for why, lines in made.skipped.items():
+        print(f"Left out {lines:,}: {why}")
+    return 0
+
+
+def _align(args: argparse.Namespace) -> int:
+    made = align(args.logs, args.candidate, args.out, args.id, args.force)
+    print(f"Wrote {made.rows:,} rows to {args.out}. {made.moved:,} changed their place.")
+    if made.extra:
+        print(f"Left out {made.extra:,} that are not in the log.")
+    return 0
+
+
+def _record(path: Path) -> Any:
+    def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        # Programs disagree on which of two equal names counts, so one could hide the other.
+        if len({name for name, _ in pairs}) != len(pairs):
+            raise ContractError(f"{path.name} names something twice")
+        return dict(pairs)
+
     try:
-        record = json.loads(args.record.read_text(encoding="utf-8-sig"))
-    except ValueError as exc:
-        raise ContractError(f"{args.record.name} is not JSON") from exc
+        return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=once)
+    except ContractError:
+        raise
+    except (ValueError, RecursionError) as exc:
+        raise ContractError(f"{path.name} is not JSON") from exc
+
+
+def _new_signing_key(path: Path) -> int:
+    public = signing.new_key(path)
+    print(f"Secret key: {path}. Keep it private, and out of version control.")
+    print(f"Public key: {path}.pub. Give it to everyone who checks your verdicts.")
+    print(f"Fingerprint: {signing.fingerprint(public)}")
+    print(f"To sign every verdict, set {signing.KEY_VARIABLE} to the secret key's path.")
+    return 0
+
+
+def _verify(args: argparse.Namespace) -> int:
+    keys = signing.parse_public(args.public_key.read_text(encoding="utf-8-sig"))
+    result = signing.verify(_record(args.record), keys)
+    if result["genuine"]:
+        signed = result["statement"]
+        for kind, path in (("logs", args.logs), ("candidate", args.candidate)):
+            if path and file_sha256(path) != signed[f"{kind}_sha256"]:
+                result = {"genuine": False, "problem": f"{path.name} is not the file it judged"}
+    if args.json:
+        print(json.dumps(result, indent=2))
+    elif not result["genuine"]:
+        print(f"NOT GENUINE  {result['problem']}.")
+    else:
+        print(f"GENUINE  {signed['verdict'].replace('_', ' ')}  {signed['name']}")
+        print(f"Issued by {signed['actor']} in project {signed['project']}, {signed['signed_at']}")
+        print(f"Signed with {result['key']}")
+        if signed["origin"] == "demo":
+            print("This is a demo on simulated data, not a verdict about a real model.")
+    return 0 if result["genuine"] else 1
+
+
+def _replay(args: argparse.Namespace) -> int:
+    record = _record(args.record)
     result = replay(record, args.logs, args.candidate, args.recent)
     if args.json:
         print(json.dumps(result, indent=2))
@@ -297,9 +450,49 @@ def _improve(args: argparse.Namespace) -> int:
     return EXIT[report["verdict"]] if report else EXIT["insufficient_evidence"]
 
 
+def _say_changes(found: list[dict[str, str]]) -> None:
+    for c in found:
+        effect = "" if c["effect"] == "other" else f"  ({c['effect']})"
+        print(f"  {c['what']}: {c['old']} -> {c['new']}{effect}")
+
+
+def _policy(args: argparse.Namespace, store: Store) -> int:
+    where = (store, args.project)
+    if args.action == "save":
+        text = args.file.read_text(encoding="utf-8-sig")
+        made = policies.save(*where, args.name, text, "cli", args.note)
+        print(f"Saved {made['name']}, version {made['version']}")
+        _say_changes(made["changes"])
+    elif args.action == "list":
+        for p in policies.listed(*where):
+            print(f"{p['name']}  version {p['version']}  {p['created_at']}  {p['note']}".rstrip())
+    elif args.action == "show":
+        print(policies.get(*where, args.name, args.version)["policy_toml"], end="")
+    elif args.old is None:
+        for v in policies.history(*where, args.name):
+            note = f": {v['note']}" if v["note"] else ""
+            print(f"Version {v['version']}, {v['created_at']}, {v['actor']}{note}")
+            _say_changes(v["changes"])
+    else:
+        new = args.new or policies.get(*where, args.name)["version"]
+        found = policies.compare(*where, args.name, args.old, new)
+        _say_changes(found)
+        if not found:
+            print("Nothing changed")
+    return 0
+
+
+def _saved_policy(store: Store, project: str, wanted: str) -> str:
+    name, at, version = wanted.partition("@")
+    if at and not (version.isascii() and version.isdigit() and len(version) < 10):
+        raise ContractError("--saved-policy takes a name, or a name and version such as offers@3")
+    text: str = policies.get(store, project, name, int(version) if at else None)["policy_toml"]
+    return text
+
+
 def _admin(args: argparse.Namespace) -> int:
     # A mistyped path must not create an empty database that then "verifies".
-    creates = args.command == "keys" and args.action == "create"
+    creates = (args.command, args.action) in {("keys", "create"), ("policy", "save")}
     if not creates and not args.db.is_file():
         raise ContractError(f"No database at {args.db}. Point --db or HINDSIGHT_DB at it.")
     store = Store(args.db)
@@ -309,6 +502,12 @@ def _admin(args: argparse.Namespace) -> int:
         result = store.verify_events()
         print(result["message"])
         return 0 if result["ok"] else 1
+    if args.command == "policy":
+        return _policy(args, store)
+    if args.command == "project":
+        store.set_approvals(args.project, args.needed, "cli")
+        print(f"Approvals needed by other people in '{args.project}': {args.needed}")
+        return 0
     if args.action == "create":
         made = create_key(store, args.name, args.role, "cli")
         print(f"Key {made['id']} ({made['role']}) for {made['name']}. It is shown only once:")
@@ -338,6 +537,8 @@ def _serve(host: str, port: int, db: Path) -> int:
     except DatabaseInUse as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    if key := signing.configured_key():
+        print(f"Signing with {signing.fingerprint(signing.public_key(key))}", file=sys.stderr)
     app = create_app(
         db,
         token=token,
@@ -394,6 +595,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "check":
             return _check(args)
+        if args.command == "import":
+            return _import(args)
+        if args.command == "align":
+            return _align(args)
+        if args.command == "verify":
+            return _verify(args)
+        if args.command == "signing":
+            return _new_signing_key(args.path)
         if args.command == "replay":
             return _replay(args)
         if args.command == "compare":
@@ -403,11 +612,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command != "evaluate":
             return _admin(args)
         if args.report and args.report.suffix.lower() not in REPORTS:
-            raise ContractError("--report must end in .html or .md")
+            raise ContractError("--report must end in .html, .md or .json")
         if args.report:  # if this run fails, an earlier verdict must not stay in its place
             args.report.unlink(missing_ok=True)
-        policy = args.policy.read_text(encoding="utf-8-sig")
         store = Store(args.db)
+        if args.policy:
+            policy = args.policy.read_text(encoding="utf-8-sig")
+        else:
+            policy = _saved_policy(store, args.project, args.saved_policy)
         job = prepare(
             store,
             args.logs,
@@ -418,9 +630,9 @@ def main(argv: list[str] | None = None) -> int:
             recent=args.recent,
         )
         report = execute(store, job)
+        item = store.get(job.run)
+        assert item is not None  # noqa: S101 - it was just written
         if args.report:
-            item = store.get(job.run)
-            assert item is not None  # noqa: S101 - it was just written
             args.report.parent.mkdir(parents=True, exist_ok=True)
             render = REPORTS[args.report.suffix.lower()]
             args.report.write_text(render(item), encoding="utf-8")
@@ -428,6 +640,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(report, indent=2))
         else:
             _print(report)
+            if item["signature"]:
+                print(f"\nSigned with {item['signature']['fingerprint']}")
         return EXIT[report["verdict"]]
     except (ContractError, OSError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

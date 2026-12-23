@@ -20,6 +20,30 @@ With weight `w = c(a|x) / p`:
 cross-fitted: each decision is scored by a model that never saw its fold. A poor `q` makes DR less
 precise, not wrong, provided the propensities are right.
 
+## Second opinions
+
+Every report on single choices also shows the primary metric by six other methods: IPS, SNIPS, the outcome
+model alone, IPS with cut weights, switching to the model where a weight is too large, and DR with shrunken
+weights. The weight limit is the one with the smallest estimated error on the log.
+
+They never change the verdict, because a vote among methods has no known error rate. In 400 simulated logs
+each, with 6,000 decisions and 90% ranges:
+
+| Method | Typical error, good overlap | Weak overlap | Range holds the truth |
+|---|---|---|---|
+| DR (decides) | 0.0031 | 0.0196 | 88.0%, 90.8% |
+| SNIPS | 0.0030 | 0.0196 | 86.5%, 89.8% |
+| IPS | 0.0034 | 0.0226 | 86.2%, 93.0% |
+| Switching | 0.0031 | 0.0214 | no range |
+| DR with shrunken weights | 0.0034 | 0.0198 | no range |
+| IPS with cut weights | 0.0035 | 0.0222 | no range |
+| Outcome model alone | 0.0064 | 0.0465 | no range |
+
+The last four are biased on purpose. In a first version their ranges held the truth in 0% to 88% of the logs,
+so they are shown without one. None of them beat DR clearly here. Their use is to disagree: with wrong logged
+probabilities the report said so in 97.5% of the logs, and in none of the 800 sound ones
+(`benchmarks/opinions_calibration.py`).
+
 ## Uncertainty
 
 Decisions by one user are correlated, so users are hashed into 200 buckets and the standard error
@@ -138,6 +162,66 @@ Every event stores a hash of itself and of the event before it. `hindsight audit
 insertions and deletions, and also compares saved verdicts, reports, keys and rollouts with what the
 events recorded. Rollout totals are recalculated from the recorded observations. It cannot detect
 someone who rewrites the whole database consistently: for that, copy the latest hash somewhere else.
+
+## Approvals
+
+A verdict says that the numbers are good enough. Whether to act on them can need a second person.
+
+- The number is a setting of the project, which only admins change. It applies to every model that has not started
+  its rollout yet.
+- Only a personal access key counts. `local`, `cli` and the shared token are open to several people.
+- If a model was submitted under one of those names, one more approval is needed, since an approver may have been the
+  submitter.
+- Approvals of a revoked key do not count. The check, the start of the rollout and its audit event are one
+  transaction, and the event names the approvers.
+- The setting is refused if too few people have keys to ever meet it. Demos are exempt, as they move no traffic.
+
+What it cannot stop: one person who holds two keys, an admin who turns the setting off (the audit trail shows it), a
+model submitted to a project that asks for less, or someone who can write to the database file. On a computer
+without `HINDSIGHT_TOKEN`, every local user is an admin, so set a token first.
+
+## Saved policies
+
+- A version is never changed or removed. The audit trail holds its fingerprint, so an edit in the database shows.
+- Saving the rules of the newest version again is refused. Going back to older rules makes a new version.
+- An evaluation is matched to a version by its rules, within its project. So a policy file kept in Git counts as the
+  same version, and a policy saved after an evaluation can match it too. The match says which rules were used, not
+  that they had been saved before.
+- Every setting is compared. "Easier to approve" is said only where the direction is certain, such as a larger
+  tolerated loss. A change like a different column is only called different.
+- A new version is no way around the first rules of a log. If a log was judged before under other rules, the verdict
+  is still "not enough evidence".
+
+Any submitter can save a version, and nobody is forced to use one: an evaluation may bring its own policy file.
+
+## Signatures
+
+| Question | Answered by |
+|---|---|
+| Was something in this database edited? | `hindsight audit verify` |
+| Do the numbers follow from the files? | `hindsight replay` |
+| Did our team issue this, unchanged? | `hindsight verify` |
+
+A signed verdict carries a statement: the run's id, name, project, origin, person and time, the digests of both
+files, the policy and the report, and the verdict. `ssh-keygen` signs that text under the name
+`hindsight-verdict`, so a signature made for another purpose, such as a Git commit, is not accepted. The check
+repeats every digest and compares every field.
+
+- The key is given by whoever checks. The one inside the record is ignored, because a forger would put in their own.
+- If a key is set and cannot be used, no verdict is recorded and the server does not start.
+- Signatures are part of the audit trail. Removing one shows, and blocks the rollout.
+- To replace a key, list the old and the new public key in one file, one per line. If a key was stolen, remove it:
+  its older verdicts then no longer count, because the time in a statement is the signer's own claim.
+- The secret key has no passphrase, because a server cannot type one. Anyone who can read the file can sign, and
+  so can anyone who controls the server.
+- HTML and Markdown reports name the key but prove nothing. Only the JSON download can be checked.
+
+Without Hindsight, save `statement` and `signature` from the record as they are, put `hindsight` and the public
+key on one line in `allowed`, and run:
+
+```
+ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature < statement
+```
 
 ## Known limits
 

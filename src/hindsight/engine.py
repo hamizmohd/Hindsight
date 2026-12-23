@@ -19,6 +19,7 @@ from .data import Batch, Float, Int, Source
 from .drift import TemporalDrift, TemporalReport
 from .errors import ContractError
 from .majority import Majority
+from .opinions import Opinions, OpinionSums
 from .quantiles import t_ppf
 from .segments import Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
@@ -79,6 +80,7 @@ class Estimates:
     segments: tuple[Group, ...]
     sensitivity: Sensitivity  # of the primary metric
     temporal: TemporalReport | None = None
+    opinions: Opinions | None = None  # on the primary metric
     sums: BucketSums | None = None  # internal; never part of a report
 
 
@@ -199,6 +201,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     model.fit()
     groups.seal(g, m)
     outcomes = OutcomeHistogram(float(low[primary]), float(high[primary]))
+    others = OpinionSums(g)
 
     count, weight, weight_sq = np.zeros(g), np.zeros(g), 0.0
     reward, ips_sum, dr_sum = np.zeros((g, m)), np.zeros((g, m)), np.zeros((g, m))
@@ -220,7 +223,8 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         below += (batch.outcomes != high).sum(axis=0)
         seen[(batch.unit >> np.uint64(42)).astype(np.int64)] = True
         direct = np.einsum("nk,nkm->nm", batch.candidate, q)
-        dr = direct + w[:, None] * (batch.outcomes - q[rows, batch.action])
+        taken_q = q[rows, batch.action]
+        dr = direct + w[:, None] * (batch.outcomes - taken_q)
         _add(count, bucket, np.ones(len(w)))
         _add(weight, bucket, w)
         _add(reward, bucket, batch.outcomes)
@@ -230,6 +234,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         if temporal:
             temporal.add(bucket, w, dr - batch.outcomes)
         outcomes.add(w, batch.outcomes[:, primary])
+        others.add(bucket, w, batch.outcomes[:, primary], direct[:, primary], taken_q[:, primary])
         cell = bucket * k + batch.action
         inverse += np.bincount(cell, 1 / batch.propensity, g * k).reshape(g, k)
         taken += np.bincount(batch.action, minlength=k)
@@ -285,6 +290,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         metrics=tuple(results),
         confidence=1 - 2 * cfg.effective_alpha,
         temporal=temporal.result() if temporal else None,
+        opinions=others.result(main.name, main.sign, main.min_improvement, cfg.effective_alpha),
         sums=BucketSums(count, dr_sum),
         segments=groups.results(),
         sensitivity=analyse(

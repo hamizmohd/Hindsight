@@ -1,0 +1,148 @@
+"""Other people must agree before a model goes live, if its project asks for it.
+
+The number is a setting of the project that only admins change. In the release policy it would be up
+to the person who submits the model.
+
+An approval counts only if it says who gave it. That needs a personal access key: `local`, `cli` and
+the shared token are open to several people. For the same reason, a model submitted under one of
+those names needs one approval more, since one of the approvers may have submitted it.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from .audit import finished_event, migrated_rows, verdict_problem
+from .store import RESERVED_NAMES, Conflict, NotFound, Store, add_event, now
+
+WAITING = timedelta(days=30)  # older ones are no longer brought to anyone's attention
+
+
+def standing(db: sqlite3.Connection, evaluation: sqlite3.Row) -> dict[str, Any]:
+    """How many approvals this evaluation needs, and who gave one."""
+    needed = db.execute(
+        "SELECT approvals_needed FROM projects WHERE slug = ?", (evaluation["project"],)
+    ).fetchone()[0]
+    if evaluation["origin"] == "demo":  # set by the server only; simulated data moves no traffic
+        needed = 0
+    unknown = evaluation["actor"] in RESERVED_NAMES or not evaluation["actor"]
+    given = db.execute(
+        "SELECT a.actor, a.at FROM approvals a JOIN keys k ON k.name = a.actor "
+        "WHERE a.evaluation_id = ? AND k.revoked_at IS NULL ORDER BY a.at, a.rowid",
+        (evaluation["id"],),
+    ).fetchall()
+    total = needed + unknown if needed else 0
+    return {
+        "needed": total,
+        "submitter_unknown": bool(needed and unknown),
+        "given": [{"by": r["actor"], "at": r["at"]} for r in given],
+        "ready": len(given) >= total,
+    }
+
+
+def _refusal(evaluation: sqlite3.Row, state: dict[str, Any], actor: str) -> str | None:
+    """Why this person cannot approve, or None."""
+    if not state["needed"]:
+        return "This project does not ask for approvals"
+    if actor in RESERVED_NAMES:
+        return "Sign in with your own access key to approve, so that the record says who did"
+    if actor == evaluation["actor"]:
+        return "You submitted this model, so other people must approve it"
+    if any(g["by"] == actor for g in state["given"]):
+        return "You already approved this"
+    return None
+
+
+def _open(db: sqlite3.Connection, run: str) -> sqlite3.Row:
+    """An evaluation that can still gain or lose approvals."""
+    row: sqlite3.Row | None = db.execute(
+        "SELECT * FROM evaluations WHERE id = ?", (run,)
+    ).fetchone()
+    if row is None:
+        raise NotFound("No such evaluation")
+    if row["status"] != "done" or row["verdict"] != "approve":
+        raise Conflict("Only a model that passed can be approved for a rollout")
+    if db.execute("SELECT 1 FROM rollouts WHERE evaluation_id = ?", (run,)).fetchone():
+        raise Conflict("The rollout of this model has already started")
+    recorded = finished_event(db, run)
+    problem = verdict_problem(row, recorded)
+    if problem and (recorded or row["seq"] > migrated_rows(db)):
+        raise Conflict(f"This evaluation {problem}. Evaluate the candidate again.")
+    return row
+
+
+def view(store: Store, run: str, actor: str) -> dict[str, Any] | None:
+    """What the report page shows. None when there is nothing to approve."""
+    with store.read() as db:
+        try:
+            row = _open(db, run)
+        except (Conflict, NotFound):
+            return None
+        state = standing(db, row)
+        if not state["needed"]:
+            return None
+        return {
+            **state,
+            "refusal": _refusal(row, state, actor),
+            "mine": any(g["by"] == actor for g in state["given"]),
+        }
+
+
+def approve(store: Store, run: str, actor: str) -> dict[str, Any]:
+    with store.write() as db:
+        row = _open(db, run)
+        if refusal := _refusal(row, standing(db, row), actor):
+            raise Conflict(refusal)
+        db.execute("INSERT INTO approvals VALUES (?, ?, ?)", (run, actor, now()))
+        add_event(db, actor, "release.approved", run, {"report_of": row["name"]})
+        return standing(db, row)
+
+
+def withdraw(store: Store, run: str, actor: str) -> dict[str, Any]:
+    with store.write() as db:
+        row = _open(db, run)
+        gone = db.execute(
+            "DELETE FROM approvals WHERE evaluation_id = ? AND actor = ?", (run, actor)
+        )
+        if not gone.rowcount:
+            raise Conflict("You have not approved this")
+        add_event(db, actor, "release.withdrawn", run, {"report_of": row["name"]})
+        return standing(db, row)
+
+
+def waiting(store: Store, actor: str, limit: int = 50) -> list[dict[str, Any]]:
+    """Models that passed and still need approvals, newest first."""
+    since = (datetime.now(UTC) - WAITING).isoformat(timespec="seconds")
+    with store.read() as db:
+        rows = db.execute(
+            "SELECT e.* FROM evaluations e JOIN projects p ON p.slug = e.project "
+            "LEFT JOIN rollouts r ON r.evaluation_id = e.id "
+            "WHERE p.approvals_needed > 0 AND e.verdict = 'approve' AND e.origin != 'demo' "
+            "AND r.id IS NULL AND e.created_at >= ? ORDER BY e.seq DESC LIMIT ?",
+            (since, limit),
+        ).fetchall()
+        found = []
+        for row in rows:
+            state = standing(db, row)
+            if not state["ready"]:
+                item = {k: row[k] for k in ("id", "name", "project", "actor", "created_at")}
+                found.append({**item, **state, "refusal": _refusal(row, state, actor)})
+        return found
+
+
+def require(db: sqlite3.Connection, evaluation: sqlite3.Row) -> list[str]:
+    """Refuse a rollout that lacks approvals. Returns who approved, for the record."""
+    state = standing(db, evaluation)
+    given = [g["by"] for g in state["given"]]
+    if not state["ready"]:
+        why = (
+            " One more than usual, because it is not known who submitted it."
+            if state["submitter_unknown"]
+            else ""
+        )
+        raise Conflict(
+            f"This model has {len(given)} of the {state['needed']} approvals it needs.{why}"
+        )
+    return given if state["needed"] else []

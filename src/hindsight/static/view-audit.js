@@ -1,7 +1,7 @@
 import { query } from "./api.js";
 import { busy, el, empty, loading, pageHead, status } from "./dom.js";
 import { counted, dated, dateTime } from "./format.js";
-import { reportHref, rolloutHref } from "./shared.js";
+import { policyHref, reportHref, rolloutHref } from "./shared.js";
 
 const PAGE = 50;
 const WORDS = {
@@ -12,13 +12,19 @@ const WORDS = {
   "rollout.rolled_back": "Rolled back", "rollout.completed": "Rollout completed", "rollout.aborted": "Rollout stopped",
   "rollout.split_mismatch": "Wrong traffic split found",
   "key.created": "Access key created", "key.revoked": "Access key revoked", "project.created": "Project created",
+  "project.approvals_changed": "Approvals needed changed", "policy.saved": "Policy saved", "release.approved": "Approved for rollout",
+  "release.withdrawn": "Approval withdrawn",
   "log.derived": "Log derived from another", "database.migrated": "Database upgraded",
 };
 const VERDICTS = { approve: ": approved", block: ": blocked", insufficient_evidence: ": not enough evidence" };
 
 function subject(e) {
   const [kind] = e.action.split("."), text = String(e.subject ?? "–");
-  if (kind === "evaluation") return el("a", { href: reportHref(text) }, `Evaluation ${text.slice(0, 8)}`);
+  if (kind === "evaluation" || kind === "release") return el("a", { href: reportHref(text) }, `Evaluation ${text.slice(0, 8)}`);
+  if (kind === "policy") {
+    const [project, name] = text.split("/");
+    return el("a", { href: policyHref({ project, name }) }, `Policy ${name}, version ${e.detail?.version ?? "?"}`);
+  }
   if (kind === "rollout") return el("a", { href: rolloutHref(text) }, `Rollout ${text.slice(0, 8)}`);
   return el("span", {}, text.length > 20 ? `${text.slice(0, 8)}…` : text);
 }

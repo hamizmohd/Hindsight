@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, quantiles, service
+from . import __version__, approvals, policies, quantiles, service
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
@@ -36,12 +36,12 @@ from .errors import ContractError
 from .export import report_html, report_markdown
 from .preflight import check_log
 from .service import Job, execute, prepare
-from .store import Conflict, NotFound, Store
+from .store import MAX_APPROVALS, Conflict, NotFound, Store
 
 log = logging.getLogger("hindsight")
 STATIC = Path(__file__).parent / "static"
 MAX_UPLOAD = 2 * 1024**3
-MAX_POLICY = 64 * 1024
+MAX_POLICY = policies.MAX_TEXT
 MAX_JSON = 1024**2  # every body except an upload is small and read into memory
 STATIC_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 # Fixed, because the operating system's table can map .js to something browsers refuse.
@@ -225,6 +225,17 @@ ERRORS: dict[int | str, dict[str, Any]] = {
 class NewProject(_Body):
     slug: str
     name: str
+
+
+class NewPolicy(_Body):
+    project: str = Field(default="default", max_length=63)
+    name: str
+    policy: str
+    note: str = ""
+
+
+class ProjectRules(_Body):
+    approvals_needed: int = Field(strict=True, ge=0, le=MAX_APPROVALS)
 
 
 class NewKey(_Body):
@@ -424,6 +435,51 @@ def create_app(
     def new_project(body: NewProject, who: Admin) -> dict[str, Any]:
         return store.add_project(body.slug, body.name, who.name)
 
+    @app.patch("/api/projects/{slug}")
+    def change_project(slug: str, body: ProjectRules, who: Admin) -> dict[str, Any]:
+        """How many people besides the submitter must approve a model before its rollout."""
+        store.set_approvals(slug, body.approvals_needed, who.name)
+        return next(p for p in store.projects() if p["slug"] == slug)
+
+    @app.get("/api/policies")
+    def saved_policies(
+        _: Viewer, project: Annotated[str | None, Query(max_length=63)] = None
+    ) -> list[dict[str, Any]]:
+        """The newest version of every saved policy."""
+        return policies.listed(store, project)
+
+    @app.post("/api/policies", status_code=201)
+    def save_policy(body: NewPolicy, who: Submitter) -> dict[str, Any]:
+        return policies.save(store, body.project, body.name, body.policy, who.name, body.note)
+
+    @app.get("/api/policies/{project}/{name}")
+    def policy_history(project: str, name: str, _: Viewer) -> list[dict[str, Any]]:
+        """Every version, newest first, with what each one changed."""
+        return policies.history(store, project, name)
+
+    @app.get("/api/policies/{project}/{name}/changes")
+    def policy_changes(
+        project: str,
+        name: str,
+        _: Viewer,
+        old: Annotated[int, Query(ge=1, le=10**9)],
+        new: Annotated[int, Query(ge=1, le=10**9)],
+    ) -> list[dict[str, str]]:
+        return policies.compare(store, project, name, old, new)
+
+    @app.get("/api/approvals")
+    def waiting(who: Viewer) -> list[dict[str, Any]]:
+        """Models that passed and still need approvals."""
+        return approvals.waiting(store, who.name)
+
+    @app.post("/api/evaluations/{run_id}/approval", status_code=201)
+    def approve(run_id: str, who: Submitter) -> dict[str, Any]:
+        return approvals.approve(store, run_id, who.name)
+
+    @app.delete("/api/evaluations/{run_id}/approval")
+    def withdraw(run_id: str, who: Submitter) -> dict[str, Any]:
+        return approvals.withdraw(store, run_id, who.name)
+
     @app.get("/api/evaluations")
     def recent(
         _: Viewer,
@@ -442,10 +498,16 @@ def create_app(
         return item
 
     @app.get("/api/evaluations/{run_id}")
-    def one(run_id: str, _: Viewer) -> dict[str, Any]:
+    def one(run_id: str, who: Viewer) -> dict[str, Any]:
         close_runs()
         item = found(run_id)
-        return {**item, "scales": scales_of(item["report"] or {})}
+        release = approvals.view(store, item["id"], who.name)
+        return {
+            **item,
+            "scales": scales_of(item["report"] or {}),
+            "release": release,
+            "saved_policy": policies.matching(store, item["id"]),
+        }
 
     def download(run_id: str, kind: str, media: str, make: Callable[[dict[str, Any]], str]
     ) -> Response:  # fmt: skip

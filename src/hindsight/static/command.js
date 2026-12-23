@@ -3,14 +3,14 @@
 import { query } from "./api.js";
 import { ago, counted } from "./format.js";
 import { el, stateWord, verdictWord } from "./dom.js";
-import { reportHref, rolloutHref } from "./shared.js";
+import { policyHref, reportHref, rolloutHref } from "./shared.js";
 
 export function openCommand(ctx) {
   if (document.querySelector("dialog[open]")) return;
   const places = [
     ...(ctx.can("submitter") ? [["New evaluation", "#/new", "Judge a model"], ["Take the tour", "#/tour", "Learn"]] : []),
     ["Overview", "#/", "Go to"], ["Evaluations", "#/evaluations", "Go to"], ["Rollouts", "#/rollouts", "Go to"],
-    ["Audit", "#/audit", "Go to"], ["Settings", "#/settings", "Go to", "projects access keys alerts"],
+    ["Audit", "#/audit", "Go to"], ["Settings", "#/settings", "Go to", "projects access keys alerts policies"],
     ["Approved evaluations", "#/evaluations?verdict=approve", "Go to"], ["Blocked evaluations", "#/evaluations?verdict=block", "Go to"],
     ["Rolled back rollouts", "#/rollouts?state=rolled_back", "Go to"], ["Running rollouts", "#/rollouts?state=running", "Go to"],
   ];
@@ -20,6 +20,7 @@ export function openCommand(ctx) {
   const list = el("ul", { id: "command-list", role: "listbox", "aria-label": "Results" });
   const said = el("p", { class: "sr", role: "status" });
   const dialog = el("dialog", { class: "command", "aria-label": "Search and commands" }, input, list, said);
+  const policies = ctx.api("/api/policies").catch(() => []);
   const rollouts = ctx.api("/api/rollouts?limit=200").catch(() => []); // once per search box, then filtered here
   let options = [], at = 0, timer = 0, request = 0;
 
@@ -51,11 +52,12 @@ export function openCommand(ctx) {
     show(matching, true);
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      const [runs, live] = await Promise.all([ctx.api(`/api/evaluations${query({ q: text, limit: 6 })}`).catch(() => []), rollouts]);
+      const [runs, live, saved] = await Promise.all([ctx.api(`/api/evaluations${query({ q: text, limit: 6 })}`).catch(() => []), rollouts, policies]);
       const word = (r) => stateWord(r.state), wanted = text.toLowerCase();
       const found = live.filter((r) => `${r.name} ${r.id} ${word(r)}`.toLowerCase().includes(wanted)).slice(0, 4);
       if (mine !== request || !dialog.open) return;
-      show([...matching, ...found.map((r) => [r.name, rolloutHref(r.id), `Rollout ${r.id.slice(0, 8)}: ${word(r)}, ${ago(r.updated_at)}`]), ...runs.map((r) => [r.name, reportHref(r.id),
+      show([...matching, ...saved.filter((p) => p.name.includes(wanted)).slice(0, 3).map((p) => [p.name, policyHref(p), `Policy, version ${p.version}`]),
+        ...found.map((r) => [r.name, rolloutHref(r.id), `Rollout ${r.id.slice(0, 8)}: ${word(r)}, ${ago(r.updated_at)}`]), ...runs.map((r) => [r.name, reportHref(r.id),
         `${r.id.slice(0, 8)}: ${r.status === "done" ? verdictWord(r.verdict) : r.status === "running" ? "Running" : "Error"}, ${ago(r.created_at)}`])]);
     }, 120);
     return undefined;

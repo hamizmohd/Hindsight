@@ -25,7 +25,10 @@ def verdict_problem(row: sqlite3.Row, finished: dict[str, Any] | None) -> str | 
     if row["verdict"] != finished.get("verdict") or row["status"] != "done":
         return "shows a different verdict from the one recorded"
     digest = hashlib.sha256((row["report"] or "").encode()).hexdigest()
-    return None if digest == finished.get("report_sha256") else "has an altered report"
+    if digest != finished.get("report_sha256"):
+        return "has an altered report"
+    seal = text_digest(row["signature"]) if row["signature"] else None
+    return None if seal == finished.get("signature_sha256") else "has an altered signature"
 
 
 def scales_of(report: dict[str, Any]) -> dict[str, str]:
@@ -144,6 +147,9 @@ def state_problem(db: sqlite3.Connection) -> str | None:
     recorded: dict[str, dict[str, Any]] = {}
     begun: dict[str, dict[str, Any]] = {}
     failed, created, revoked, projects, derived = set(), {}, set(), {}, {}
+    needed: dict[str, int] = {}
+    approved: set[tuple[str, str]] = set()
+    policies: dict[tuple[str, int], tuple[str, ...]] = {}
     rollouts: dict[str, _Rollout] = {}
     saved = {r["id"]: r["metrics"] for r in db.execute("SELECT id, metrics FROM rollouts")}
     for e in db.execute("SELECT actor, action, subject, detail FROM events ORDER BY seq"):
@@ -152,6 +158,15 @@ def state_problem(db: sqlite3.Connection) -> str | None:
             begun[subject] = {**detail, "actor": e["actor"]}
         elif action == "project.created":
             projects[subject] = detail["name"]
+        elif action == "project.approvals_changed":
+            needed[subject] = detail["approvals_needed"]
+        elif action == "policy.saved":
+            fields = (detail["rules_id"], detail["sha256"], detail["note"], e["actor"])
+            policies[subject, detail["version"]] = fields
+        elif action == "release.approved":
+            approved.add((subject, e["actor"]))
+        elif action == "release.withdrawn":
+            approved.discard((subject, e["actor"]))
         elif action == "log.derived":
             derived[subject] = detail["parent"]
         elif action == "evaluation.finished":
@@ -192,6 +207,21 @@ def state_problem(db: sqlite3.Connection) -> str | None:
             return f"Project {row['slug']} differs from its record"
     if projects:
         return f"Project {min(projects)} was removed"
+
+    for row in db.execute("SELECT slug, approvals_needed FROM projects"):
+        if row["approvals_needed"] != needed.get(row["slug"], 0):
+            return f"Project {row['slug']} asks for a different number of approvals than recorded"
+    if approved != {tuple(r) for r in db.execute("SELECT evaluation_id, actor FROM approvals")}:
+        return "An approval was added or removed without a record"
+
+    for row in db.execute("SELECT * FROM policies"):
+        text = hashlib.sha256(row["policy_toml"].encode()).hexdigest()
+        key = (f"{row['project']}/{row['name']}", row["version"])
+        if policies.pop(key, None) != (row["rules_id"], text, row["note"], row["actor"]):
+            return f"Policy {key[0]}, version {key[1]}, differs from its record"
+    if policies:
+        gone = min(policies)
+        return f"Policy {gone[0]}, version {gone[1]}, was removed"
 
     if derived != {r["fingerprint"]: r["parent"] for r in db.execute("SELECT * FROM derived_logs")}:
         return "The record of which logs were cut from others was altered"

@@ -11,6 +11,8 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from .opinions import METHODS
+
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]+")
 _MARKUP = re.compile(r"([\\`*_{}\[\]()#+\-.!|:~=$^\"])")
 _STYLE = (
@@ -69,7 +71,12 @@ def _sections(item: dict[str, Any]) -> list[tuple[str, str | Table]]:
                         ("Candidate SHA-256", "candidate_sha256"),
                         ("Rules id", "rules_id"),
                     )
-                ],
+                ]
+                + (
+                    [["Signed with", f"{seal.get('fingerprint')} (check the JSON report)"]]
+                    if (seal := item.get("signature"))
+                    else []
+                ),
             ),
         )
     )
@@ -123,6 +130,20 @@ def _sections(item: dict[str, Any]) -> list[tuple[str, str | Table]]:
         ]
         header = ("Column", "Group", "Decisions", "Metric", "Estimate", "Interval", "Limit")
         out.append(("Groups", ((*header, "Outcome"), rows)))
+    views = report.get("opinions")
+    if views:
+        rows = [
+            [
+                METHODS.get(o["method"], str(o["method"])),
+                _number(o.get("estimate")),
+                _interval(o) if o.get("low") is not None else "none",
+                "yes" if o.get("differs") else "no",
+            ]
+            for o in views["opinions"]
+        ]
+        titles = ("Method", "Estimate", "Interval", "Differs from the first")
+        out.append((f"Second opinions: {views['metric']}", (titles, rows)))
+        out.append(("What the second opinions say", str(views["finding"])))
     sens = report.get("sensitivity")
     if sens:
         flips = sens.get("flips_at")

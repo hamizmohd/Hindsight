@@ -22,7 +22,7 @@ from typing import Any
 from .audit import primary_of, state_problem, text_digest
 from .errors import ContractError
 
-VERSION = 5
+VERSION = 8
 ABANDONED = timedelta(days=1)  # no evaluation runs this long, so its process is gone
 
 _TABLES = (
@@ -119,6 +119,35 @@ _V4 = ("CREATE TABLE derived_logs (fingerprint TEXT PRIMARY KEY, parent TEXT NOT
 
 # The last event sent as an alert. Bookkeeping, not history, so it is outside the audit trail.
 _V5 = ("CREATE TABLE alert_position (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL)",)
+
+_V6 = ("ALTER TABLE evaluations ADD COLUMN signature TEXT",)
+
+# How many other people must approve a model before its rollout, and who did.
+_V7 = (
+    "ALTER TABLE projects ADD COLUMN approvals_needed INTEGER NOT NULL DEFAULT 0",
+    """CREATE TABLE approvals (
+  evaluation_id TEXT NOT NULL REFERENCES evaluations (id),
+  actor TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (evaluation_id, actor)
+)""",
+)
+MAX_APPROVALS = 5
+
+# Release policies by name. A version is never changed or removed, only followed by another.
+_V8 = (
+    """CREATE TABLE policies (
+  project TEXT NOT NULL REFERENCES projects (slug),
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  policy_toml TEXT NOT NULL,
+  rules_id TEXT NOT NULL,
+  note TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project, name, version)
+)""",
+)
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 KEY_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,100}")
@@ -248,7 +277,10 @@ class Store:
             for statement in (
                 *(_V3 if version < 3 else ()),
                 *(_V4 if version < 4 else ()),
-                *_V5,
+                *(_V5 if version < 5 else ()),
+                *(_V6 if version < 6 else ()),
+                *(_V7 if version < 7 else ()),
+                *_V8,
             ):
                 db.execute(statement)
             if version >= 2:  # _to_v2 has just written them otherwise
@@ -384,8 +416,11 @@ class Store:
             )
         return run, int(previous), first_rules == rules
 
-    def finish(self, run: str, report: dict[str, Any]) -> None:
+    def finish(
+        self, run: str, report: dict[str, Any], signature: dict[str, str] | None = None
+    ) -> None:
         text = json.dumps(report, allow_nan=False)
+        seal = canonical(signature) if signature else None
         with self.write() as db:
             row = db.execute(
                 "SELECT actor FROM evaluations WHERE id = ? AND status = 'running'", (run,)
@@ -394,8 +429,8 @@ class Store:
                 raise ContractError("This run was closed before it finished. Submit it again.")
             db.execute(
                 "UPDATE evaluations SET status = 'done', verdict = ?, report = ?, "
-                "primary_metric = ? WHERE id = ?",
-                (report["verdict"], text, primary_of(report), run),
+                "primary_metric = ?, signature = ? WHERE id = ?",
+                (report["verdict"], text, primary_of(report), seal, run),
             )
             add_event(
                 db,
@@ -405,6 +440,7 @@ class Store:
                 {
                     "verdict": report["verdict"],
                     "report_sha256": hashlib.sha256(text.encode()).hexdigest(),
+                    **({"signature_sha256": text_digest(seal)} if seal else {}),
                 },
             )
 
@@ -488,6 +524,7 @@ class Store:
         item = dict(row)
         del item["primary_metric"]
         item["report"] = json.loads(item["report"]) if item["report"] else None
+        item["signature"] = json.loads(item["signature"]) if item["signature"] else None
         return item
 
     def recent(
@@ -532,7 +569,8 @@ class Store:
     def projects(self) -> list[dict[str, Any]]:
         with self.read() as db:
             rows = db.execute(
-                "SELECT p.slug, p.name, p.created_at, COUNT(e.id) AS evaluations, "
+                "SELECT p.slug, p.name, p.created_at, p.approvals_needed, "
+                "COUNT(e.id) AS evaluations, "
                 "COUNT(CASE WHEN e.verdict = 'approve' THEN 1 END) AS approved, "
                 "COUNT(CASE WHEN e.verdict = 'block' THEN 1 END) AS blocked, "
                 "COUNT(CASE WHEN e.verdict = 'insufficient_evidence' THEN 1 END) AS refused "
@@ -551,10 +589,39 @@ class Store:
         with self.write() as db:
             if db.execute("SELECT 1 FROM projects WHERE slug = ?", (slug,)).fetchone():
                 raise Conflict(f"Project '{slug}' already exists. Choose another slug.")
-            db.execute("INSERT INTO projects VALUES (?, ?, ?)", (slug, name, created))
+            db.execute(
+                "INSERT INTO projects (slug, name, created_at) VALUES (?, ?, ?)",
+                (slug, name, created),
+            )
             add_event(db, actor, "project.created", slug, {"name": name})
-        counts = dict.fromkeys(("evaluations", "approved", "blocked", "refused"), 0)
+        counts = dict.fromkeys(
+            ("evaluations", "approved", "blocked", "refused", "approvals_needed"), 0
+        )
         return {"slug": slug, "name": name, "created_at": created, **counts}
+
+    def set_approvals(self, slug: str, needed: int, actor: str) -> None:
+        """How many people besides the submitter must approve a model of this project."""
+        if not 0 <= needed <= MAX_APPROVALS:
+            raise ContractError(f"Approvals needed must be from 0 to {MAX_APPROVALS}")
+        with self.write() as db:
+            row = db.execute(
+                "SELECT approvals_needed FROM projects WHERE slug = ?", (slug,)
+            ).fetchone()
+            if not row:
+                raise NotFound(f"No project '{slug}'")
+            if row["approvals_needed"] == needed:
+                return
+            people = db.execute(
+                "SELECT COUNT(*) FROM keys WHERE role != 'viewer' AND revoked_at IS NULL"
+            ).fetchone()[0]
+            if needed and people <= needed:  # nobody could ever start a rollout
+                raise Conflict(
+                    f"This needs at least {needed + 1} access keys with the submitter or admin "
+                    f"role, one for each person. There are {people}. Create them first."
+                )
+            db.execute("UPDATE projects SET approvals_needed = ? WHERE slug = ?", (needed, slug))
+            detail = {"approvals_needed": needed, "before": row["approvals_needed"]}
+            add_event(db, actor, "project.approvals_changed", slug, detail)
 
     # Keys
 

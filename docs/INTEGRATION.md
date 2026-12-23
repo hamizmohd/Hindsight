@@ -102,6 +102,39 @@ Check `report.orphaned` (outcomes for ids never logged, usually a bug) and
 Parquet works. Export reads everything into memory: for tens of millions of rows, export a month at
 a time from separate folders.
 
+### If you already have logs
+
+You do not need the logger above. `hindsight import` turns existing logs into one clean file:
+
+```
+hindsight import logs/ --out log.parquet --rename req=decision_id --yes-no bought --one-hot device
+```
+
+It reads CSV with any usual separator, JSON lines, Parquet, SQLite, `.gz`, `.bz2` and `.zst` files, and whole
+folders. Nested fields get names with a dot, such as `user.age`.
+
+| Option | Use |
+|---|---|
+| `--rename old=new` | Give a column the name the policy uses |
+| `--yes-no column` | Turn yes/no or true/false into 1/0 |
+| `--one-hot column` | Turn text into one 0/1 column per value, for use as features (at most 50 values) |
+| `--probabilities name` | Turn `{"name": {"a": 0.4, "b": 0.6}}` into `p_a` and `p_b` |
+| `--sort column` | Put rows in the order of a time, which the freshness checks need |
+| `--skip-bad` | Count unreadable lines. Without it, the first one stops the import and is named |
+
+**Vowpal Wabbit and Azure Personalizer.** Their `dsjson` logs are recognised without options. The action,
+its probability, the reward and the shared features are filled in. Features of the single actions are not
+carried over. The log must be one where the learned policy was really shown.
+
+If the candidate file has another order than the log, put it right. A missing decision is an error, never
+a guess:
+
+```
+hindsight align --logs log.parquet --candidate scores.parquet --out candidate.parquet
+```
+
+### Check it first
+
 Before you build a model, ask whether this log could judge one. It uses none of the log's attempts:
 
 ```
@@ -160,6 +193,10 @@ looking. A log allows three candidates by default, so do not spend them on exper
     path: hindsight.db
     key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
 ```
+
+To sign verdicts here, keep the secret key as a repository secret, write it to a file only the runner can read
+(`umask 077`), and set `HINDSIGHT_SIGNING_KEY` to its path in the step's `env`. Use `report: report.json` for a
+record that others can check with `hindsight verify`.
 
 Keep the last step. The usual `actions/cache` saves only when the job succeeds, so every blocked
 model would be forgotten and people could retry until one passes.

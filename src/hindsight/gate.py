@@ -59,6 +59,7 @@ class Report:
             "checks": [asdict(c) for c in self.checks],
             "segments": [asdict(g) for g in self.estimates.segments],
             "sensitivity": asdict(self.estimates.sensitivity),
+            "opinions": asdict(self.estimates.opinions) if self.estimates.opinions else None,
             "drift": {
                 "over_time": self.estimates.temporal.to_dict() if self.estimates.temporal else None,
                 "recent": self.recent.to_dict() if self.recent else None,
