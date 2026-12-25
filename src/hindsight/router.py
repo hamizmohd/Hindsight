@@ -219,15 +219,18 @@ class Router:
 
     def _ask(self) -> tuple[dict[str, Any], tuple[str, float] | None]:
         """What the server says, and what it was told in the same request."""
+        refused = None
         if self._reports:
             epoch, body = self._report()
             try:
                 return self._server.request(f"{self._url}/routers", body), epoch
             except ReportError as exc:
-                if exc.status not in CANNOT_REPORT:
-                    raise
+                if exc.status is None:
+                    raise  # no answer at all, so asking again would only take longer
+                refused = exc.status
+        # A report that is refused, for whatever reason, must not keep a stop from arriving.
         view = self._server.request(self._url)
-        if self._reports:  # reading works, so it is the reporting that does not
+        if refused in CANNOT_REPORT:  # reading works, so it is the reporting that does not
             self._reports = False
             log.warning(
                 "Hindsight router: cannot report what it does. Give it a key with the role "

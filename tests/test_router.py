@@ -272,12 +272,14 @@ def test_it_follows_without_the_right_to_report(server, clock, caplog, status):
     assert len(server.reports) == 1 and server.asked[0] == ("/api/rollouts/r1", "Bearer hsk_a_b")
 
 
-def test_a_failing_server_does_not_end_the_reports(router, server):
-    server.refuses = 500
+@pytest.mark.parametrize("status", [409, 422, 500])
+def test_a_refused_report_neither_hides_a_stop_nor_ends_the_reports(router, server, status):
+    server.refuses, server.view["state"] = status, "aborted"
     router._look()
+    assert router.state == "aborted" and not new_model(router)
     server.refuses = None
     router._look()
-    assert told(server)[0] == "running" and not server.asked
+    assert told(server)[0] == "aborted" and len(server.asked) == 1
 
 
 def test_goodbye_is_said_once(server, clock):
