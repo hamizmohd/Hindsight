@@ -1,0 +1,34 @@
+[
+  {"name": "follows the share and a stop, and a stop is final", "steps": [
+    {"answer": {"state": "running", "traffic_share": 0.5}, "state": "running", "share": 0.5, "counts": true},
+    {"answer": {"state": "running", "traffic_share": 1}, "state": "running", "share": 1, "counts": true},
+    {"answer": {"state": "rolled_back", "traffic_share": 0}, "state": "rolled_back", "share": 0, "counts": false, "reports": ["running", "rolled_back"]},
+    {"answer": {"state": "running", "traffic_share": 0.5}, "state": "rolled_back", "share": 0, "counts": false}]},
+  {"name": "a stop counts whatever share comes with it", "steps": [
+    {"answer": {"state": "aborted", "traffic_share": 0.7}, "state": "aborted", "share": 0, "counts": false}]},
+  {"name": "a completed rollout stays completed without the server", "steps": [
+    {"answer": {"state": "completed", "traffic_share": 1}, "state": "completed", "share": 1, "counts": false},
+    {"wait": 9999, "answer": 500, "state": "completed", "share": 1, "counts": false}]},
+  {"name": "keeps the share for 60 seconds of silence, then the current model, then recovers", "steps": [
+    {"answer": {"state": "running", "traffic_share": 0.5}, "state": "running", "share": 0.5, "counts": true},
+    {"wait": 59, "answer": 500, "state": "running", "share": 0.5, "counts": true},
+    {"wait": 2, "answer": 500, "state": "unknown", "share": 0, "counts": false},
+    {"answer": {"state": "running", "traffic_share": 0.5}, "state": "running", "share": 0.5, "counts": true}]},
+  {"name": "starts with the current model while the server is down", "steps": [
+    {"answer": 503, "state": "unknown", "share": 0, "counts": false}]},
+  {"name": "a strange answer is no answer", "steps": [
+    {"answer": {"state": "running", "traffic_share": 1.5}, "state": "unknown", "share": 0, "counts": false},
+    {"answer": {"state": "running", "traffic_share": "0.5"}, "state": "unknown", "share": 0, "counts": false},
+    {"answer": {"state": "running", "traffic_share": true}, "state": "unknown", "share": 0, "counts": false},
+    {"answer": {"state": "running", "traffic_share": null}, "state": "unknown", "share": 0, "counts": false},
+    {"answer": {"state": "paused", "traffic_share": 0.5}, "state": "unknown", "share": 0, "counts": false},
+    {"answer": {"state": "completed", "traffic_share": 0.5}, "state": "unknown", "share": 0, "counts": false},
+    {"answer": {"id": "r2", "state": "running", "traffic_share": 0.5}, "state": "unknown", "share": 0, "counts": false}]},
+  {"name": "a refused report does not hide a stop, and is tried again", "steps": [
+    {"answer": {"state": "running", "traffic_share": 0.5}, "state": "running", "share": 0.5, "counts": true},
+    {"refuse": 409, "answer": {"state": "aborted", "traffic_share": 0}, "state": "aborted", "share": 0, "counts": false},
+    {"answer": {"state": "aborted", "traffic_share": 0}, "state": "aborted", "share": 0, "counts": false, "reports": ["aborted"]}]},
+  {"name": "with a key that may only read, it follows and stops reporting", "steps": [
+    {"refuse": 403, "answer": {"state": "running", "traffic_share": 0.5}, "state": "running", "share": 0.5, "counts": true},
+    {"answer": {"state": "aborted", "traffic_share": 0}, "state": "aborted", "share": 0, "counts": false, "reports": []}]}
+]

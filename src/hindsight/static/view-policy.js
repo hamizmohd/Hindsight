@@ -7,7 +7,7 @@ import { policyHref } from "./shared.js";
 
 const EFFECT = { stricter: ["good", "Stricter"], looser: ["warn", "Easier to approve"], other: ["neutral", "Different"] };
 
-const changeTable = (found) => (found.length
+export const changeTable = (found) => (found.length
   ? table("What changed", [{ label: "Setting", row: true }, { label: "Before" }, { label: "After" }, { label: "Effect" }],
     found.map((c) => [c.what, c.old, c.new, status(...EFFECT[c.effect])]), { stack: true })
   : el("p", { class: "muted" }, "Both ask for the same."));

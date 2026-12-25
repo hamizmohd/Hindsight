@@ -176,6 +176,11 @@ input:is([type=checkbox], [type=radio]) { width: 17px; height: 17px; margin: 0; 
 .drop .hint { font-weight: 400; }
 .drop .pick { grid-column: 2; grid-row: 1 / span 2; color: var(--ink-2); font-weight: 500; font-size: 13px; }
 
+/* A messy file on its way to a clean one */
+.prepare { padding: 4px 0 8px 16px; border-left: 2px solid var(--brand); }
+.prepare .example { overflow-wrap: anywhere; max-width: 320px; }
+.prepare td :is(select, input[type=text]) { width: 100%; min-width: 130px; max-width: 230px; }
+
 /* Status: always an icon and a word */
 .good { --tone: var(--good); --tint: var(--good-tint); }
 .bad { --tone: var(--bad); --tint: var(--bad-tint); }

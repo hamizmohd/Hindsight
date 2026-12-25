@@ -30,6 +30,7 @@ class Kind(IntEnum):
     TEXT = 3
 
 
+NAMES = {Kind.WHOLE: "whole", Kind.NUMBER: "number", Kind.TEXT: "text", Kind.EMPTY: "empty"}
 ARROW = {
     Kind.EMPTY: pa.string(),
     Kind.WHOLE: pa.int64(),

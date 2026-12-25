@@ -1,21 +1,23 @@
-import { id } from "./api.js";
+import { id, saveBlob } from "./api.js";
 import { busy, confirmDialog, el, field, pageHead, section, select, status, swap, table } from "./dom.js";
-import { count, percent, reader } from "./format.js";
+import { count, counted, percent, reader } from "./format.js";
 import { actionsOf, canPair, describing, emptyDraft, fileProblem, gaps, groupable, guess, inWords, likelyOutcome, notYesNo, outcomes, problems, readCsv,
   spoilt, toToml } from "./policy.js";
+import { foreign, otherOrder, readable } from "./prepare.js";
 import { demoButtons, reportHref } from "./shared.js";
 import { saveForm } from "./view-policy.js";
+import { ACCEPT, preparePanel } from "./view-prepare.js";
 
 const HEAD = 512 * 1024; // enough rows to recognise columns without reading a huge file
 const FILES = {
-  logs: ["Past decisions", "One row per decision: its id, the action taken, the probability of that action, and what happened."],
+  logs: ["Past decisions", "One row per decision: its id, the action taken, the probability of that action, and what happened. CSV, JSON lines, Parquet, SQLite or Vowpal Wabbit; one file or several."],
   candidate: ["What the new model would do", "The same ids in the same order, with one probability column per action, such as p_a and p_b."],
   recent: ["Recent traffic (optional)", "New decisions without outcomes, to check that the log is not out of date."],
 };
 
 // Kept while the page stays open: a refused upload must not cost anyone their work.
 let kept = null;
-const fresh = () => ({ files: {}, heads: {}, faults: {}, form: emptyDraft(), touched: false, named: false, scanned: false, check: null, policy: null, policyName: "", renames: false, from: null, project: "default" });
+const fresh = () => ({ raw: {}, notes: {}, files: {}, heads: {}, faults: {}, form: emptyDraft(), touched: false, named: false, scanned: false, check: null, policy: null, policyName: "", renames: false, from: null, project: "default" });
 
 export async function newView(ctx) {
   if (!ctx.can("submitter")) {
@@ -52,13 +54,36 @@ export async function newView(ctx) {
 
   const ready = () => s.files.logs && s.files.candidate && !s.faults.logs && !s.faults.candidate && !s.faults.recent;
 
-  async function take(kind, file) {
+  // A messy file waits here until it is prepared. The panels belong to this visit of the page.
+  const panels = {}, turns = {}; // a turn is the newest choice, so that a slower earlier one cannot replace it
+  function preparing(kind, files) {
+    s.raw[kind] = files;
+    s.files[kind] = s.heads[kind] = s.faults[kind] = s.notes[kind] = null;
+    if (kind === "logs") Object.assign(s, { scanned: false, check: null });
+    panels[kind] = preparePanel(ctx, { kind, files, done: (file, note) => s.raw[kind] === files && take(kind, [file], note), cancel: () => {
+      delete s.raw[kind];
+      draw();
+    } });
+    draw();
+  }
+
+  async function take(kind, given, note = null) {
+    const files = [...given], [file] = files, turn = turns[kind] = {};
+    if (!readable(files)) return preparing(kind, files);
+    if (/\.csv$/i.test(file.name) && !note) {
+      const text = await file.slice(0, HEAD).text(), { names } = readCsv(text, file.size <= HEAD);
+      if (turns[kind] !== turn) return;
+      if (foreign(text, names)) return preparing(kind, files);
+    }
+    delete s.raw[kind];
+    s.notes[kind] = note;
     s.files[kind] = file;
     s.heads[kind] = s.faults[kind] = null;
     if (kind === "logs") Object.assign(s, { scanned: false, check: null });
     if (kind === "candidate" && !s.named) s.form.name = nameOf(file);
     if (/\.csv$/i.test(file.name)) {
       const head = readCsv(await file.slice(0, HEAD).text(), file.size <= HEAD);
+      if (turns[kind] !== turn) return;
       s.heads[kind] = head;
       s.faults[kind] = fileProblem(head);
       if (kind === "candidate" && !s.faults.candidate && actionsOf(head).length < 2) {
@@ -81,17 +106,41 @@ export async function newView(ctx) {
   }
 
   function drop(kind) {
-    const [title, hint] = FILES[kind], file = s.files[kind], head = s.heads[kind];
-    const input = el("input", { type: "file", accept: ".csv,.parquet", "data-key": `file-${kind}`, id: `file-${kind}`,
-      "aria-describedby": `file-${kind}-hint`, onchange: (e) => e.target.files[0] && take(kind, e.target.files[0]) });
-    const box = el("div", { class: `drop${file ? " has" : ""}` },
+    const raw = s.raw[kind], [title, hint] = FILES[kind], file = s.files[kind], head = s.heads[kind];
+    const input = el("input", { type: "file", accept: ACCEPT, multiple: true, "data-key": `file-${kind}`, id: `file-${kind}`,
+      "aria-describedby": `file-${kind}-hint`, onchange: (e) => e.target.files.length && take(kind, e.target.files) });
+    const box = el("div", { class: `drop${file || raw ? " has" : ""}` },
       el("label", { for: `file-${kind}` }, title),
-      el("p", { class: "hint", id: `file-${kind}-hint` }, !file ? hint
+      el("p", { class: "hint", id: `file-${kind}-hint` }, raw ? raw.map((f) => f.name).slice(0, 3).join(", ") + (raw.length > 3 ? ` and ${raw.length - 3} more` : "") : !file ? hint
         : `${file.name}, ${size(file.size)}${head?.names.length ? `, ${count(head.names.length)} columns` : ""}`),
-      el("span", { class: "pick", "aria-hidden": "true" }, file ? "Change" : "Choose file"), input);
+      el("span", { class: "pick", "aria-hidden": "true" }, file || raw ? "Change" : "Choose file"), input);
     for (const type of ["dragenter", "dragover"]) box.addEventListener(type, () => box.classList.add("over"));
     for (const type of ["dragleave", "drop"]) box.addEventListener(type, () => box.classList.remove("over"));
-    return el("div", { class: "stack tight" }, box, s.faults[kind] ? el("div", { role: "alert" }, status("bad", s.faults[kind])) : null);
+    return el("div", { class: "stack tight" }, box, s.faults[kind] ? el("div", { role: "alert" }, status("bad", s.faults[kind])) : null,
+      raw ? panels[kind] : null, file ? after(kind, file) : null);
+  }
+
+  /** What can still be done with a chosen file: change it, keep a copy, or put it in the log's order. */
+  function after(kind, file) {
+    const wrong = kind === "candidate" && !s.faults.candidate && otherOrder(s.heads.logs, s.heads.candidate, s.form.id), fault = el("div");
+    const sorted = () => busy(sort, fault, async () => {
+      const data = new FormData();
+      data.set("logs", s.files.logs);
+      data.set("candidate", file);
+      data.set("column", s.form.id);
+      let extra = 0;
+      const blob = await ctx.api("/api/import/align", { method: "POST", form: data, blob: true, headers: (h) => { extra = Number(h.get("X-Left-Out")); } });
+      if (s.files[kind] !== file) return;
+      await take(kind, [new File([blob], file.name.replace(/\.[^.]+$/, ".csv"), { type: "text/csv" })],
+        `Put in the order of the log${extra ? `, without ${counted(extra, "decision")} that the log does not have` : ""}.`);
+    });
+    const sort = el("button", { type: "button", class: "button small", "data-key": "align", onclick: sorted }, "Put it in the log's order");
+    return el("div", { class: "stack tight" },
+      wrong ? el("div", { class: "row-between" }, status("warn", "These decisions are not in the order of the log"), sort) : null, fault,
+      s.notes[kind] ? el("p", { class: "sub" }, `${s.notes[kind]} Keep a copy: the verdict is about this file, and repeating it needs the same one. `,
+        el("button", { type: "button", class: "link", "data-key": `copy-${kind}`, onclick: () => saveBlob(file, file.name) }, "Save a copy")) : null,
+      el("div", {}, el("button", { type: "button", class: "link", "data-key": `change-${kind}`, onclick: () => preparing(kind, [file]) },
+        /\.parquet$/i.test(file.name) ? "Look inside, to set the rules here" : "Change its columns")));
   }
 
   const savedOnes = () => {
@@ -141,7 +190,7 @@ export async function newView(ctx) {
     }
     if (!log || s.faults.logs || (s.files.candidate && !s.heads.candidate) || s.faults.candidate) {
       return [section("The rules", s.faults.logs || s.faults.candidate ? "Fix the file above first."
-        : "A browser cannot look inside Parquet files, so add a policy file, or choose CSV files to set the rules here.", savedOnes(), own())];
+        : "A browser cannot look inside Parquet files. Choose “Look inside” at each file above to set the rules here, or add a policy file.", savedOnes(), own())];
     }
     return builder(log);
   }
@@ -235,6 +284,7 @@ export async function newView(ctx) {
   const building = () => s.policy == null && ready() && s.heads.logs && s.heads.candidate;
   function faults() {
     const out = [];
+    if (Object.keys(s.raw).length) return ["Prepare the file above, or cancel it."];
     if (!s.files.logs) out.push("Add the past decisions.");
     if (!s.files.candidate) out.push("Add the new model's file.");
     if (out.length) return out;
@@ -261,7 +311,7 @@ export async function newView(ctx) {
     if (s.check && s.check.rules !== logRules()) s.check = null;
     if (drawn !== s.check) swap(checked, s.check ? checkResult(s.check.result) : null); // read out once, not at every key press
     drawn = s.check;
-    restart.hidden = !Object.keys(s.files).length && s.policy == null;
+    restart.hidden = !Object.keys(s.files).length && !Object.keys(s.raw).length && s.policy == null;
     nameField.hidden = s.policy != null && !s.renames;
     keep.hidden = !(done && building());
     const open = preview.querySelector("details")?.open;
@@ -276,7 +326,7 @@ export async function newView(ctx) {
 
   /** The rules as far as the log alone decides them, or null while they are incomplete. */
   function logRules() {
-    if (!s.files.logs || s.faults.logs) return null;
+    if (!s.files.logs || s.faults.logs || s.raw.logs) return null;
     if (s.policy != null) return s.policy;
     if (!s.heads.logs) return null;
     const draft = { ...s.form, name: "Log check", ordered: s.form.ordered || "no" };
@@ -386,6 +436,7 @@ export async function newView(ctx) {
       issues, preview, keep, problem, el("div", { class: "actions" }, go, test),
       el("p", { class: "hint", id: "test-hint" }, "The log check works without a new model. It shows what this log could prove, records nothing and uses up no attempt."), checked),
     el("details", { class: "card" }, el("summary", {}, "No files yet? Try simulated data"), el("div", { class: "stack" }, demoProblem, demos)));
+  for (const [kind, files] of Object.entries(s.raw)) preparing(kind, files); // left unfinished on an earlier visit
   draw();
 }
 

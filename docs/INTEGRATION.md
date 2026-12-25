@@ -104,7 +104,11 @@ a time from separate folders.
 
 ### If you already have logs
 
-You do not need the logger above. `hindsight import` turns existing logs into one clean file:
+You do not need the logger above. In the dashboard, choose your files under **New evaluation**: it shows what every
+column holds and prepares a clean file, and puts the new model's file in the order of the log. Save a copy of
+what it made, because repeating the evaluation needs the same file.
+
+On the command line, `hindsight import` turns existing logs into one clean file:
 
 ```
 hindsight import logs/ --out log.parquet --rename req=decision_id --yes-no bought --one-hot device
@@ -181,7 +185,7 @@ looking. A log allows three candidates by default, so do not spend them on exper
     path: hindsight.db
     key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
     restore-keys: hindsight-
-- uses: hamizmohd/Hindsight@v2.0.0   # or a path to a checkout of this repository
+- uses: hamizmohd/Hindsight@v2.1.0   # or a path to a checkout of this repository
   with:
     logs: log.parquet
     candidate: candidate.parquet
@@ -212,17 +216,86 @@ interface or `hindsight rollout start <id>`). If any limit is not 0, add `--deci
 many decisions one user will meet inside the reporter's `window`. Limits are per decision and live
 results are per user, so this number converts them. Measure it. Too high makes a tolerated loss larger;
 too low makes a required gain smaller. It must be from 1 to four times what the log shows.
-Then route users with `assign`:
+Then let the router send each user to a model. It reads the share from Hindsight every 10 seconds, so a
+rollback reaches your traffic by itself. A user keeps their model, and a larger share only moves users from
+the current model (`control`) to the new one (`candidate`).
+
+**In a Python service:**
 
 ```python
-from hindsight.sdk import assign
+from hindsight.router import Router
 
-arm = assign(user.id, salt=rollout_id, share=traffic_share)  # "candidate" or "control"
+router = Router(
+    "https://hindsight.example.com",
+    rollout_id,
+    key=os.environ["HINDSIGHT_KEY"],  # hindsight keys create --name shop --role router
+)  # once, when the service starts
+
+route = router.route(user.id)  # never waits for the network and never raises
+model = new_model if route.arm == "candidate" else current_model
+if route.counts:  # not for visitors without an id, or while Hindsight is silent
+    reporter.expose(user.id, route.arm)
 ```
 
-A user keeps their arm, and raising the share only moves users from control to candidate. Read
-`traffic_share` from `GET /api/rollouts/{id}` regularly: it drops to 0 on rollback, and your router
-is what actually moves traffic. If you cannot reach the server for long, send everyone to control.
+**In JavaScript or TypeScript**, use the [kit for Node.js](../kits/javascript). It has the same router, reporter,
+explorer and logger, and gives every user the same model as the Python one.
+
+**With a feature-flag tool** that speaks OpenFeature: Hindsight answers the OpenFeature Remote Evaluation Protocol
+(OFREP), for which there are ready providers in many languages. Give the provider the address of your Hindsight
+server and a `viewer` key. The flag's key is the rollout's id, the targeting key is the user's id, and the flag is
+true for users who should meet the new model:
+
+```
+POST /ofrep/v1/evaluate/flags/<rollout id>   {"context": {"targetingKey": "user-123"}}
+{"key": "...", "value": true, "variant": "candidate", "reason": "SPLIT", "metadata": {"counts": true, ...}}
+```
+
+- Always use `false` as the default value, so that everyone gets the current model when Hindsight cannot answer.
+- Report only users whose answer says `counts: true`.
+- Each question goes over the network, unless your provider keeps answers. If it does, a stop arrives that much later.
+- Hindsight cannot confirm a stop here, because it does not learn what your service did with the answer.
+
+**In any other language**, run both models and put this in front of them. The key is read from
+`HINDSIGHT_KEY`:
+
+```
+hindsight route <rollout id> --server https://hindsight.example.com --control http://10.0.0.5:9000 --candidate http://10.0.0.6:9000 --user-header X-User-Id
+```
+
+It passes requests and answers on unchanged, also streamed ones, and adds the header `X-Hindsight-Arm` for the
+model. Report exactly the requests that have this header. `--user-cookie` reads the id from a cookie instead.
+
+| What happens | What the router does |
+|---|---|
+| Rollout rolled back or aborted | Everyone gets the current model, for good |
+| Rollout completed | Everyone gets the new model, also without Hindsight |
+| No usable answer from Hindsight for 60 seconds (`--max-age`) | Everyone gets the current model until it answers again |
+| Started while Hindsight is down | The same |
+| Request without a user id, or with two | The current model; not part of the comparison |
+| New model cannot be reached (`hindsight route`) | The current model answers. The request still counts for the new one |
+| New model fails after it was reached | The visitor sees the error. Sending the request again could act twice |
+
+**Did the traffic really move?** The router also tells Hindsight how many requests it sent to each model, so the
+rollout page can say it. It needs a key with the role `router`, which can read, send these counts and nothing
+else. No user ids are sent. With a `viewer` key the router works the same, but Hindsight cannot check it. Call
+`router.close()` when your service ends, so that nobody waits for it; `hindsight route` does so by itself.
+
+| After a stop, the page says | Meaning |
+|---|---|
+| Confirmed by 2 routers | Every router that reports took the stop, and sent the new model nothing since |
+| Not confirmed yet | A router has not answered since the stop. Usually a few seconds |
+| Silent | It did not report for longer than its `max_age`. It may have crashed, or lost its connection. Look yourself |
+| Ignores the stop | It was told at least three times and still does not follow. Take the new model out of service |
+
+The last two also send an alert if you set one up, once per rollout. Hindsight sees only routers that report to it. If
+traffic can reach the new model in another way, no message here covers it. With a router of your own, confirm a
+stop by hand on the rollout page.
+
+Your own service must set the user header. If visitors can set it themselves, they can choose their model.
+`hindsight route` listens on this machine only, unless you give `--host`; it speaks plain HTTP and has no
+WebSockets, so keep your usual web server in front of it. Do not cache answers there without looking at the
+user. One process passes on some hundred requests a second. For more, run several: they all send a user to the
+same model. `/_hindsight/healthz` answers as long as it runs.
 
 Report what happened with **one** reporter per rollout, for example in a single job that reads your
 event stream:

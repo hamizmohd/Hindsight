@@ -4,10 +4,12 @@ import { counted, dated, dateTime } from "./format.js";
 import { policyHref, reportHref, rolloutHref } from "./shared.js";
 
 const PAGE = 50;
-const WORDS = {
+export const WORDS = {
   "evaluation.started": "Evaluation started", "evaluation.finished": "Evaluation finished",
   "evaluation.failed": "Evaluation failed", "rollout.started": "Rollout started",
   "rollout.router_checked": "Router confirmed: no traffic to the stopped model",
+  "rollout.router_followed": "Routers confirmed: no traffic to the stopped model",
+  "rollout.router_problem": "A router did not confirm the stop",
   "rollout.observed": "Live results added", "rollout.advanced": "Rollout moved to the next step",
   "rollout.rolled_back": "Rolled back", "rollout.completed": "Rollout completed", "rollout.aborted": "Rollout stopped",
   "rollout.split_mismatch": "Wrong traffic split found",
@@ -16,7 +18,7 @@ const WORDS = {
   "release.withdrawn": "Approval withdrawn",
   "log.derived": "Log derived from another", "database.migrated": "Database upgraded",
 };
-const VERDICTS = { approve: ": approved", block: ": blocked", insufficient_evidence: ": not enough evidence" };
+export const VERDICTS = { approve: ": approved", block: ": blocked", insufficient_evidence: ": not enough evidence" };
 
 function subject(e) {
   const [kind] = e.action.split("."), text = String(e.subject ?? "–");

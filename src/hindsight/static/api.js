@@ -44,7 +44,7 @@ function describe(body, status) {
   return `The server rejected this request (HTTP ${status}).`;
 }
 
-export async function request(path, { method = "GET", json, form, blob = false } = {}) {
+export async function request(path, { method = "GET", json, form, blob = false, headers: heard } = {}) {
   for (;;) {
     const token = sessionStorage.getItem(KEY);
     const headers = {};
@@ -65,6 +65,7 @@ export async function request(path, { method = "GET", json, form, blob = false }
     if (response.ok) {
       if (method !== "GET") dispatchEvent(new Event("hindsight-changed")); // the audit log has grown
       if (response.status === 204) return null;
+      heard?.(response.headers);
       return blob ? response.blob() : response.json().catch(() => null);
     }
     const body = await response.json().catch(() => null);

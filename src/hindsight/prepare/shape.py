@@ -22,6 +22,7 @@ class Recipe:
     yes_no: Sequence[str] = ()
     one_hot: Sequence[str] = ()  # text becomes one 0/1 column per value
     only: Sequence[str] = ()  # keep these, and the probabilities
+    drop: Sequence[str] = ()  # leave these out first, so that their names are free again
 
 
 class Shaper:
@@ -31,9 +32,13 @@ class Shaper:
         self.recipe = recipe
         self.values: dict[str, set[str]] = {n: set() for n in recipe.one_hot}
         self._seen: set[str] = set()
+        self._dropped: set[str] = set()
 
     def _start(self, table: pa.Table) -> pa.Table:
         r = self.recipe
+        unwanted = [n for n in r.drop if n in table.column_names]
+        self._dropped.update(unwanted)
+        table = table.drop_columns(unwanted)
         inside = f"{r.probabilities}." if r.probabilities else None
         names = []
         for name in table.column_names:
@@ -69,6 +74,9 @@ class Shaper:
     def check(self) -> None:
         """After learning: a misspelt column must not pass silently."""
         r = self.recipe
+        for name in r.drop:
+            if name not in self._dropped:
+                raise ContractError(f"There is no column '{name}'")
         for name in (*r.rename.values(), *r.yes_no, *r.one_hot, *r.only):
             if name not in self._seen:
                 raise ContractError(f"There is no column '{_before(name, r.rename)}'")
@@ -76,6 +84,7 @@ class Shaper:
             raise ContractError(f"There are no probabilities inside '{r.probabilities}'")
 
     def _finish(self, table: pa.Table) -> pa.Table:
+        made = set()
         for name, found in self.values.items():
             if name not in table.column_names:
                 continue
@@ -83,6 +92,7 @@ class Shaper:
             for value in sorted(found):
                 flag = pc.fill_null(pc.equal(column, value), False).cast(pa.int64())
                 table = table.append_column(f"{name}={value}", flag)
+                made.add(f"{name}={value}")
         r = self.recipe
         if r.probabilities:  # an action the model did not list has no chance of being chosen
             for i, name in enumerate(table.column_names):
@@ -96,7 +106,7 @@ class Shaper:
             keep = [
                 n
                 for n in table.column_names
-                if n in r.only or (r.probabilities and n.startswith(PROB_PREFIX))
+                if n in r.only or n in made or (r.probabilities and n.startswith(PROB_PREFIX))
             ]
             table = table.select(keep)
         return table

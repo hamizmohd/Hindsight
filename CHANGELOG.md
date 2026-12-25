@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.1.0 (25 December 2026)
+
+**Before you upgrade, copy your database file.** It is upgraded when 2.1.0 first opens it, and 2.0.0 cannot open it
+afterwards. Policy files, commands, access keys and saved reports from 2.0.0 keep working.
+
+- A router that moves the traffic: `hindsight.router.Router` inside a Python service, or `hindsight route` in front
+  of two models in any language. It follows the rollout, and when Hindsight is silent everyone gets the current model.
+- A check that a stop was followed: routers report how many requests they sent where. The rollout page confirms a
+  stop by itself, and warns, also by alert, when a router goes silent or keeps sending traffic to the new model.
+- A kit for JavaScript and TypeScript, in `kits/javascript`: explore, log, route and report as in Python. Both kits
+  must pass the same test cases, so a user meets the same model in either.
+- Feature-flag tools that speak OpenFeature can ask Hindsight directly: every rollout is a flag.
+- A page per model: its results over time, every verdict and rollout, when its rules changed and what happened when.
+- A new role for access keys, `router`: it can read and report what a router did, and nothing else.
+- The New evaluation page accepts every format that `hindsight import` reads, one file or several. It shows what
+  each column holds, suggests what it should become, and never leaves out an unreadable line without your yes.
+- The same page notices when the new model's file is not in the order of the log, and can put it right.
+
 ## 2.0.0 (23 December 2026)
 
 **Before you upgrade, copy your database file.** It is upgraded when 2.0.0 first opens it, and 1.1.0 cannot open it

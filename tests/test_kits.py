@@ -1,0 +1,124 @@
+"""Every kit gives the same answers. The cases are in kits/cases."""
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from test_proxy import running
+from test_rollout_api import PLAN, approved
+from test_router import USERS, clock, server  # noqa: F401 - fixtures
+
+from hindsight import __version__, service
+from hindsight.api import create_app
+from hindsight.auth import create_key
+from hindsight.router import Router
+from hindsight.sdk import DecisionLogger, assign
+from hindsight.store import Store
+
+KITS = Path(__file__).parent.parent / "kits"
+NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(not NODE and not os.environ.get("CI"), reason="needs Node.js")
+
+
+def node(*args, **more):
+    done = subprocess.run(
+        [str(NODE), *map(str, args)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=100,
+        **more,
+    )
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    return done.stdout
+
+
+def test_the_answers_never_change():
+    spec = importlib.util.spec_from_file_location("make", KITS / "cases" / "make.py")
+    make = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(make)
+    for name, content in make.cases().items():
+        saved = json.loads((KITS / "cases" / name).read_text(encoding="utf-8"))
+        if name == "explorer.json":  # the last digit of an exponential depends on the processor
+            for case, new in zip(saved, content, strict=True):
+                assert case.pop("probabilities") == pytest.approx(new.pop("probabilities"))
+        assert saved == content
+
+
+ROUTER = json.loads((KITS / "cases" / "router.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", ROUTER, ids=[c["name"] for c in ROUTER])
+def test_router_cases(case, server, clock):  # noqa: F811
+    def say(step):
+        answer = step["answer"]
+        server.status = answer if isinstance(answer, int) else 200
+        server.view = {"id": "r1", **answer} if isinstance(answer, dict) else {}
+        server.refuses = step.get("refuse")
+
+    steps = case["steps"]
+    say(steps[0])
+    with Router(server.url, "r1", refresh=30, max_age=60) as router:
+        for i, step in enumerate(steps):
+            say(step)
+            clock.go(step.get("wait", 0))
+            before = len(server.reports) if i else 0
+            if i:
+                router._look()
+            assert (router.state, router.share) == (step["state"], step["share"]), i
+            routes = [router.route(u) for u in USERS]
+            assert {r.counts for r in routes} == {step["counts"]}, i
+            assert [r.arm for r in routes] == [assign(u, "r1", step["share"]) for u in USERS]
+            if "reports" in step:
+                assert [r["state"] for r in server.reports[before:]] == step["reports"]
+
+
+def test_the_kit_has_the_version_of_the_server():
+    package = json.loads((KITS / "javascript" / "package.json").read_text(encoding="utf-8"))
+    assert package["version"] == __version__
+
+
+@needs_node
+def test_the_javascript_kit():
+    node("--test", cwd=KITS / "javascript")
+
+
+@needs_node
+def test_decisions_logged_in_javascript_export_like_any_other(tmp_path):
+    node(Path(__file__).parent / "kit_log.mjs", tmp_path / "log")
+    logger = DecisionLogger(tmp_path / "log")
+    logger.log_outcome(
+        logger.log_decision("a", 0.5, {"big": 1, "half": 2, "city": "x"}, unit="p"), {"clicked": 1}
+    )
+    made = logger.export(tmp_path / "out.csv", metrics=["clicked"], window=None, missing="error")
+    assert made.rows == 51 and not made.incomplete_lines
+    second = (tmp_path / "out.csv").read_text(encoding="utf-8").splitlines()[2]
+    assert '"Zürich"' in second and second.endswith(",0")
+    logger.close()
+
+
+@needs_node
+def test_a_javascript_service_follows_a_real_rollout(tmp_path):
+    store = Store(tmp_path / "a.db")
+    rollout = service.start_rollout(store, approved(store), PLAN, "ana")
+    metrics = [m["name"] for m in rollout["metrics"]]
+    keys = {r: create_key(store, r, r, "cli")["secret"] for r in ("router", "submitter")}
+    with running(create_app(tmp_path / "a.db", token="t" * 32)) as port:
+        words = [
+            f"http://127.0.0.1:{port}",
+            rollout["id"],
+            *metrics,
+            keys["router"],
+            keys["submitter"],
+        ]
+        said = json.loads(node(Path(__file__).parent / "kit_service.mjs", *words))
+    assert said["state"] == "aborted"
+    assert said["sent"]["sentCandidate"] == said["arms"]["candidate"] > 100
+    seen = service.rollout_view(store, rollout["id"])
+    assert seen["units"] == said["arms"]
+    assert seen["router_checked"]["automatic"] and seen["routers"][0]["name"] == "js"
+    assert store.verify_events()["ok"]

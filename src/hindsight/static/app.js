@@ -10,6 +10,7 @@ import { compareView } from "./view-compare.js";
 import { evaluationsView } from "./view-evaluations.js";
 import { newView } from "./view-new.js";
 import { overviewView } from "./view-overview.js";
+import { modelView } from "./view-model.js";
 import { policyView } from "./view-policy.js";
 import { reportView } from "./view-report.js";
 import { rolloutView } from "./view-rollout.js";
@@ -18,7 +19,7 @@ import { settingsView } from "./view-settings.js";
 import { tourView } from "./view-tour.js";
 
 const main = document.querySelector("#main");
-const RANK = { viewer: 0, submitter: 1, admin: 2 };
+const RANK = { viewer: 0, router: 1, submitter: 2, admin: 3 };
 let generation = 0;
 let cleanups = [];
 let me = null;
@@ -84,6 +85,7 @@ function resolve(parts) {
   if (head === "evaluations") return ["evaluations", a ? reportView : evaluationsView];
   if (head === "compare" && a && b) return ["evaluations", compareView];
   if (head === "rollouts") return ["rollouts", a ? rolloutView : rolloutsView];
+  if (head === "models" && a && b) return ["evaluations", modelView];
   if (head === "policies" && a && b) return ["settings", policyView];
   if (head === "new") return ["new", newView];
   if (head === "audit") return ["audit", auditView];

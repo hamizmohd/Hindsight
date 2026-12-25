@@ -20,6 +20,7 @@ from ..errors import ContractError
 from .columns import table_of
 
 PART = 20_000  # rows held at once
+LINE = 64 << 20  # bytes of one line
 SEPARATORS = {",": "commas", ";": "semicolons", "\t": "tabs", "|": "bars"}
 FORMATS = {
     ".csv": "csv",
@@ -45,11 +46,15 @@ class Reading:
     table: str | None = None  # SQLite
     skip_bad: bool = False
     skipped: Counter[str] = field(default_factory=Counter)
+    damaged: int = 0  # of the lines left out, those that could not be read
+    views: bool = True  # a view runs code from the file, so not in a file from somebody else
+    limit: int | None = None  # bytes once unpacked: a small file can hold a huge one
 
     def bad(self, path: Path, line: int, why: str) -> None:
         if not self.skip_bad:
             raise ContractError(f"{path.name}, line {line}: {why}")
         self.skipped[why] += 1
+        self.damaged += 1
 
 
 def format_of(path: Path) -> str:
@@ -168,6 +173,8 @@ def _lines(stream: Any) -> Iterator[bytes]:
     while block := stream.read(1 << 20):
         *whole, rest = (rest + block).split(b"\n")
         yield from whole
+        if len(rest) > LINE:
+            raise ContractError(f"A line is longer than {LINE >> 20} MB. Write one record per line")
     if rest:
         yield rest
 
@@ -178,14 +185,30 @@ def _json(path: Path, how: Reading) -> Iterator[pa.Table]:
         yield table_of(part)
 
 
+def _tables(db: sqlite3.Connection, how: Reading) -> list[str]:
+    query = "SELECT name, type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+    kinds = {"table", "view"} if how.views else {"table"}
+    return sorted(name for name, kind in db.execute(query) if kind in kinds)
+
+
+def tables_of(path: Path, how: Reading) -> list[str]:
+    """What a SQLite file offers to read."""
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
+            return _tables(db, how)
+    except sqlite3.Error as exc:
+        raise ContractError(f"Cannot read {path.name}: {exc}") from exc
+
+
 def _sqlite(path: Path, how: Reading) -> Iterator[pa.Table]:
     # Read-only, so that a log in use by a live service is safe.
     with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
-        query = "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE "
-        tables = sorted(r[0] for r in db.execute(query + "'sqlite_%'"))
+        tables = _tables(db, how)
         table = how.table or (tables[0] if len(tables) == 1 else None)
+        if not tables:
+            raise ContractError(f"{path.name} holds no table")
         if table is None or table not in tables:
-            choices = ", ".join(tables[:20]) or "it has none"
+            choices = ", ".join(tables[:20])
             raise ContractError(f"{path.name}: name one table with --table: {choices}")
         quoted = '"' + table.replace('"', '""') + '"'
         cursor = db.execute(f"SELECT * FROM {quoted}")  # noqa: S608 - a known name, quoted
@@ -209,4 +232,6 @@ def read(path: Path, how: Reading) -> Iterator[pa.Table]:
     try:
         yield from READERS[format_of(path)](path, how)
     except (pa.ArrowException, sqlite3.Error, OSError, UnicodeError) as exc:
+        if "invalid UTF8" in str(exc):
+            raise ContractError(f"{path.name} is not UTF-8 text. Give its encoding") from exc
         raise ContractError(f"Cannot read {path.name}: {exc}") from exc

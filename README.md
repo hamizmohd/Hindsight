@@ -50,6 +50,10 @@ approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instea
 | Which of these five candidates should ship? | `hindsight compare` |
 | Is there a better policy hiding in the log? | `hindsight improve` |
 | Is it going well in production? May I look every hour? | `hindsight rollout`, Rollouts page |
+| Our service is not in Python | [A kit for JavaScript and TypeScript](kits/javascript), OpenFeature, or `hindsight route` for the rest |
+| What happened to this model so far? | Its own page: every verdict, rollout and change of rules |
+| Did the traffic really stop? | The rollout page, from what each router reports |
+| Who sends the users to the right model? | `hindsight route`, or `hindsight.router` in Python |
 | Can someone else confirm the verdict from the files alone? | `hindsight replay` |
 | Did our team really issue this verdict? | `hindsight verify`, with the public key alone |
 | Who approved what, and was it changed later? | `hindsight audit verify`, Audit page |
@@ -126,9 +130,10 @@ number comes from a script in [benchmarks/](benchmarks).
 [docs/INTEGRATION.md](docs/INTEGRATION.md) shows how to add logging to a live service with
 `hindsight.sdk`, and [examples/offers.py](examples/offers.py) runs the whole journey offline.
 
-In the dashboard, **New evaluation** asks for two CSV files, recognises their columns, and turns your
-answers into the rules. It names every problem before you send anything. For the command line, or for
-Parquet files, you need three files; the first two hold the same decisions in the same order.
+In the dashboard, **New evaluation** asks for two files, recognises their columns, and turns your
+answers into the rules. JSON lines, SQLite, Parquet, compressed files and other CSV styles are prepared
+there first, column by column. It names every problem before you send anything. For the command line you
+need three files; the first two hold the same decisions in the same order.
 
 **Decision log:** what happened.
 
@@ -276,6 +281,9 @@ pytest -n auto && ruff check . && mypy
 | `preflight.py`, `replay.py` | checking a log first; recomputing a verdict |
 | `compare.py`, `improve.py` | several candidates; learning a better one |
 | `rollout.py` | live decisions that stay valid however often you look |
+| `router.py`, `proxy.py`, `upstream.py` | sending each user to the current or the new model |
+| `following.py` | whether the routers followed a stop |
+| `flags.py`, `models.py` | answers for flag tools; the page of one model |
 | `store.py`, `audit.py`, `auth.py` | history, budget, audit trail, keys |
 | `alerts.py` | messages to a webhook, sent at least once |
 | `service.py`, `cli.py`, `api.py`, `static/`, `sdk.py` | ways to use it |

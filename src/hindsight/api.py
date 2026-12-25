@@ -11,22 +11,24 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, approvals, policies, quantiles, service
+from . import __version__, approvals, flags, following, models, policies, quantiles, service
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
@@ -35,6 +37,11 @@ from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
 from .preflight import check_log
+from .prepare.align import align
+from .prepare.convert import convert
+from .prepare.inspect import inspect
+from .prepare.read import FORMATS, PACKED, Reading
+from .prepare.shape import Recipe
 from .service import Job, execute, prepare
 from .store import MAX_APPROVALS, Conflict, NotFound, Store
 
@@ -58,6 +65,15 @@ MIME = {
     ".txt": "text/plain; charset=utf-8",
 }
 MAX_PENDING = 8
+WATCH_SECONDS = 5.0  # between looks for routers that went silent
+MAX_FILES = 100  # of one log, such as one a day
+UPLOADS = {
+    "/api/evaluations",
+    "/api/check",
+    "/api/import",
+    "/api/import/inspect",
+    "/api/import/align",
+}
 MAX_UPLOADS = 4
 BODY_IDLE = 30.0  # seconds without a byte before a request is dropped
 BODY_GRACE, BODY_RATE = 60.0, 50_000  # then a body must have averaged this many bytes a second
@@ -89,16 +105,19 @@ class GuardMiddleware:
         origin = headers.get("origin")
         if origin and origin.partition("://")[2] != headers.get("host"):
             return JSONResponse({"detail": "Cross-origin requests are not allowed"}, 403)
-        if scope["path"].startswith("/api/"):
+        if scope["path"].startswith(("/api/", "/ofrep/")):
             host = urlsplit("//" + headers.get("host", "")).hostname or ""
             # A proxy on this machine makes remote visitors look local, so it needs a token.
             local = host in LOOPBACK and not any(
                 name in PROXY_HEADERS or name.startswith("x-forwarded-") for name in headers
             )
+            given = headers.get("authorization")
+            if given is None and "x-api-key" in headers:  # the other way that flag kits know
+                given = f"Bearer {headers['x-api-key']}"
             principal = await asyncio.to_thread(
                 authenticate,
                 self.store,
-                headers.get("authorization"),
+                given,
                 self.token,
                 local,
             )
@@ -119,7 +138,7 @@ class GuardMiddleware:
             return
         started, exceeded, stalled, seen = False, False, False, 0
         began = time.monotonic()
-        upload = scope["method"] == "POST" and scope["path"] in ("/api/evaluations", "/api/check")
+        upload = scope["method"] == "POST" and scope["path"] in UPLOADS
         limit = self.max_bytes if upload else min(self.max_bytes, MAX_JSON)
 
         async def bounded() -> Message:  # chunked uploads have no content-length
@@ -190,7 +209,10 @@ def require(role: str) -> Callable[..., Principal]:
 # Log, candidate, policy text and, optionally, recent traffic.
 Files = tuple[Path, Path, str, Path | None]
 
+Many = Annotated[list[UploadFile], File(min_length=1, max_length=MAX_FILES)]
+
 Viewer = Annotated[Principal, Depends(require("viewer"))]
+RouterRole = Annotated[Principal, Depends(require("router"))]
 Submitter = Annotated[Principal, Depends(require("submitter"))]
 Admin = Annotated[Principal, Depends(require("admin"))]
 
@@ -234,13 +256,57 @@ class NewPolicy(_Body):
     note: str = ""
 
 
+class HowToRead(_Body):
+    encoding: Literal["utf-8", "windows-1252", "utf-16"] = "utf-8"
+    table: str | None = None
+    skip_bad: bool = False
+
+
+class HowToImport(HowToRead):
+    rename: dict[str, str] = {}
+    probabilities: str | None = None
+    yes_no: list[str] = []
+    one_hot: list[str] = []
+    drop: list[str] = []
+    sort: str | None = None
+
+
+Told = TypeVar("Told", bound=_Body)
+
+
+def told(kind: type[Told], text: str) -> Told:
+    """Settings that travel as JSON in a form, next to files."""
+    try:
+        return kind.model_validate_json(text)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(map(str, first["loc"])) or "how"
+        raise ContractError(f"{where}: {first['msg']}") from exc
+
+
+class Passing(FileResponse):
+    """A file made for one answer. Its folder goes away even if the reader does so first."""
+
+    def __init__(self, path: Path, folder: Path, left_out: int = 0):
+        super().__init__(
+            path, media_type="text/csv; charset=utf-8", headers={"X-Left-Out": str(left_out)}
+        )
+        self.folder = folder
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await asyncio.to_thread(shutil.rmtree, self.folder, ignore_errors=True)
+
+
 class ProjectRules(_Body):
     approvals_needed: int = Field(strict=True, ge=0, le=MAX_APPROVALS)
 
 
 class NewKey(_Body):
     name: str
-    role: Literal["viewer", "submitter", "admin"]
+    role: Literal["viewer", "router", "submitter", "admin"]
 
 
 class NewRollout(_Body):
@@ -255,6 +321,21 @@ class Arm(_Body):
     count: int = Field(strict=True, ge=0)
     total: list[Number] = Field(max_length=20)
     total_squares: list[Number] = Field(max_length=20)
+
+
+Count = Annotated[int, Field(ge=0, le=2**53)]
+
+
+class RouterReport(_Body):
+    router: str = Field(pattern=r"^[0-9a-f]{32}$")
+    state: Literal["running", "completed", "rolled_back", "aborted", "unknown"]
+    share: float = Field(ge=0, le=1)
+    candidate: Count
+    control: Count
+    without_id: Count = 0
+    max_age: float = Field(gt=0, le=86400)
+    name: str | None = Field(None, pattern=r"^[^\x00-\x1f\x7f]{1,100}$")
+    leaving: bool = False
 
 
 class Observation(_Body):
@@ -288,6 +369,14 @@ def create_app(
     uploads = db.with_name(db.name + "-uploads")
     unclosed: set[str] = set()  # runs that ended while the database could not be written
 
+    def watch(leaving: threading.Event) -> None:
+        awake = datetime.now(UTC)
+        while not leaving.wait(WATCH_SECONDS):
+            try:
+                following.watch(store, awake)
+            except Exception:  # a busy database now must not end the watch for good
+                log.exception("Could not look for silent routers")
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         lock = store.claim_server()
@@ -298,7 +387,10 @@ def create_app(
                 await asyncio.to_thread(alerts.start)
             # The first evaluation should not wait for it, and neither should the first page.
             threading.Thread(target=quantiles.load, name="load", daemon=True).start()
+            leaving = threading.Event()
+            threading.Thread(target=watch, args=(leaving,), name="routers", daemon=True).start()
             yield
+            leaving.set()
             await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
             if alerts:
                 await asyncio.to_thread(alerts.stop)
@@ -529,15 +621,30 @@ def create_app(
     def html_report(run_id: str, _: Viewer) -> Response:
         return download(run_id, "html", "text/html; charset=utf-8", report_html)
 
-    async def known_fields(request: Request) -> None:
-        # A misspelt optional field must not be dropped: it would file the run in the wrong
-        # project, or skip the comparison with recent traffic.
-        allowed = {"logs", "candidate", "policy", "project", "recent"}
-        unknown = sorted(set(await request.form()) - allowed)
-        if unknown:
-            raise HTTPException(422, f"Unknown form fields: {', '.join(unknown[:5])}")
+    @app.get("/api/models/{project}")
+    def model(
+        project: str, name: Annotated[str, Query(min_length=1, max_length=200)], _: Viewer
+    ) -> dict[str, Any]:
+        """Every verdict and rollout of the model with this name, and how its rules changed."""
+        close_runs()
+        return models.story(store, project, name)
 
-    @app.post("/api/evaluations", status_code=202, dependencies=[Depends(known_fields)])
+    def known_fields(*allowed: str) -> Any:
+        """A misspelt optional field must not be dropped: it would file the run in the wrong
+        project, or skip the comparison with recent traffic."""
+
+        async def check(request: Request) -> None:
+            unknown = sorted(set(await request.form()) - set(allowed))
+            if unknown:
+                raise HTTPException(422, f"Unknown form fields: {', '.join(unknown[:5])}")
+
+        return Depends(check)
+
+    @app.post(
+        "/api/evaluations",
+        status_code=202,
+        dependencies=[known_fields("logs", "candidate", "policy", "project", "recent")],
+    )
     def create(
         logs: UploadFile,
         candidate: UploadFile,
@@ -596,6 +703,89 @@ def create_app(
         finally:
             slots.release()
 
+    @contextmanager
+    def received(files: list[UploadFile]) -> Iterator[tuple[Path, list[Path]]]:
+        """The files on disk, in the order of their names, until the work is done."""
+        if not slots.acquire(blocking=False):
+            raise HTTPException(429, "Too many evaluations are waiting. Try again shortly.")
+        folder, named = None, {}
+        try:
+            uploads.mkdir(mode=0o700, exist_ok=True)
+            folder = Path(tempfile.mkdtemp(dir=uploads))
+            for i, upload in enumerate(sorted(files, key=lambda f: f.filename or "")):
+                given = upload.filename or ""
+                ending = [s.lower() for s in Path(given).suffixes[-2:]]
+                if ending[-1:] and ending[-1] not in PACKED:
+                    ending = ending[-1:]
+                if not ending or any(s not in FORMATS and s not in PACKED for s in ending):
+                    raise ContractError(
+                        f"{given[:100] or 'This file'}: use CSV, TSV, JSON lines, Parquet or "
+                        "SQLite, with the usual file ending"
+                    )
+                path = folder / f"in-{i:03d}{''.join(ending)}"  # never the client's file name
+                named[path.name] = given[:100]
+                with path.open("wb") as out:
+                    shutil.copyfileobj(upload.file, out, 1 << 20)
+            yield folder, [folder / name for name in named]
+        except ContractError as exc:
+            message = str(exc)
+            for ours, theirs in named.items():
+                message = message.replace(ours, theirs)
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise ContractError(message) from exc
+        except BaseException:
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise
+        finally:
+            slots.release()
+
+    def reading(how: HowToRead) -> Reading:
+        # Unpacked text is several times larger than its archive, but not a thousand times.
+        return Reading(how.encoding, how.table, how.skip_bad, views=False, limit=4 * max_upload)
+
+    @app.post("/api/import/inspect", dependencies=[known_fields("files", "how")])
+    def inspect_log(
+        files: Many, _: Submitter, how: Annotated[str, Form()] = "{}"
+    ) -> dict[str, Any]:
+        """What a log in any readable format holds. Unreadable lines are counted. Keeps nothing."""
+        wanted = told(HowToRead, how)
+        with received(files) as (folder, paths):
+            found = inspect(paths, replace(reading(wanted), skip_bad=True))
+            shutil.rmtree(folder, ignore_errors=True)
+            return found
+
+    @app.post(
+        "/api/import", response_class=FileResponse, dependencies=[known_fields("files", "how")]
+    )
+    def import_log(files: Many, _: Submitter, how: Annotated[str, Form()] = "{}") -> Passing:
+        """The same log as one clean CSV file. Keeps nothing."""
+        wanted = told(HowToImport, how)
+        recipe = Recipe(
+            wanted.rename, wanted.probabilities, wanted.yes_no, wanted.one_hot, drop=wanted.drop
+        )
+        with received(files) as (folder, paths):
+            convert(paths, folder / "clean.csv", recipe, how=reading(wanted), sort=wanted.sort)
+            return Passing(folder / "clean.csv", folder)
+
+    @app.post(
+        "/api/import/align",
+        response_class=FileResponse,
+        dependencies=[known_fields("logs", "candidate", "column")],
+    )
+    def align_files(
+        logs: UploadFile,
+        candidate: UploadFile,
+        _: Submitter,
+        column: Annotated[str, Form()] = "decision_id",
+    ) -> Passing:
+        """The candidate file in the order of the log. A missing decision is an error."""
+        with received([logs]) as (one, (log_path,)), received([candidate]) as (folder, (path,)):
+            made = align(log_path, path, folder / "clean.csv", column)
+            shutil.rmtree(one, ignore_errors=True)
+            return Passing(folder / "clean.csv", folder, made.extra)
+
     @app.post("/api/demo/{scenario}", status_code=202)
     def demo(
         scenario: str,
@@ -650,6 +840,12 @@ def create_app(
     def abort(rollout_id: str, body: Abort, who: Submitter) -> dict[str, Any]:
         return service.abort(store, rollout_id, body.reason, who.name)
 
+    @app.post("/api/rollouts/{rollout_id}/routers")
+    def report(rollout_id: str, body: RouterReport, who: RouterRole) -> dict[str, Any]:
+        """A router says what it did, and is told what to do. Repeating a report is harmless."""
+        given = following.Report(**body.model_dump())
+        return service.report_router(store, rollout_id, given, who.name)
+
     @app.post("/api/rollouts/{rollout_id}/router-checked")
     def router_checked(rollout_id: str, who: Submitter) -> dict[str, Any]:
         return service.router_checked(store, rollout_id, who.name)
@@ -657,6 +853,32 @@ def create_app(
     @app.post("/api/rollouts/{rollout_id}/simulate")
     def simulate(rollout_id: str, body: Simulate, who: Submitter) -> dict[str, Any]:
         return service.simulate_traffic(store, rollout_id, body.effect, who.name)
+
+    async def flag_answer(
+        request: Request, key: str | None, find: Callable[[Any], tuple[dict[str, Any], str | None]]
+    ) -> Response:
+        try:
+            try:
+                asked = json.loads(await request.body())
+            except (ValueError, RecursionError):
+                raise flags.Refused(400, "PARSE_ERROR", "The request is not JSON") from None
+            found, tag = await asyncio.to_thread(find, asked)
+        except flags.Refused as exc:
+            return JSONResponse(exc.body(key), exc.status)
+        headers = {"ETag": f'"{tag}"'} if tag else {}
+        if tag and tag in request.headers.get("if-none-match", ""):
+            return Response(status_code=304, headers=headers)
+        return JSONResponse(found, headers=headers)
+
+    @app.post("/ofrep/v1/evaluate/flags/{key}")
+    async def flag(key: str, request: Request, _: Viewer) -> Response:
+        """OpenFeature: whether a user meets the new model of the rollout with this id."""
+        return await flag_answer(request, key, lambda asked: (flags.one(store, key, asked), None))
+
+    @app.post("/ofrep/v1/evaluate/flags")
+    async def every_flag(request: Request, _: Viewer) -> Response:
+        """OpenFeature: the same for every rollout at once."""
+        return await flag_answer(request, None, lambda asked: flags.every(store, asked))
 
     @app.get("/api/keys")
     def keys(_: Admin) -> list[dict[str, Any]]:

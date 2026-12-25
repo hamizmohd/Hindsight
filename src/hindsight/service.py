@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from . import approvals, signing, slates
+from . import approvals, following, signing, slates
 from .audit import decision_digest, finished_event, migrated_rows, scales_of, verdict_problem
 from .compare import MAX_CANDIDATES, Comparison, compare
 from .config import ReleasePolicy, parse_policy, rules_id
@@ -24,6 +24,7 @@ from .continuous import evaluate_continuous
 from .data import FileSource, file_sha256, log_fingerprint
 from .drift import check_recent, compare_contexts
 from .errors import ContractError
+from .following import STOPPED
 from .gate import Report, evaluate
 from .improve import improve
 from .rollout import Action, ArmTotals, LiveMetric, RolloutPlan, StageTotals, decide
@@ -254,12 +255,21 @@ def _view(db: sqlite3.Connection, row: sqlite3.Row, history: bool = True) -> dic
         "updated_at": row["updated_at"],
         "simulatable": row["origin"] == "demo" and state == "running",
     }
-    if state in ("rolled_back", "aborted"):
-        checked = db.execute(
-            "SELECT actor, at FROM events WHERE subject = ? AND action = 'rollout.router_checked'",
+    view["routers"] = following.routers(db, row, share)
+    if state in STOPPED:
+        checked = db.execute(  # a person's word goes before that of the routers
+            "SELECT actor, at, action FROM events WHERE subject = ? AND action IN "
+            "('rollout.router_checked', 'rollout.router_followed') ORDER BY action LIMIT 1",
             (row["id"],),
         ).fetchone()
-        view["router_checked"] = {"by": checked["actor"], "at": checked["at"]} if checked else None
+        automatic = checked and checked["action"] == "rollout.router_followed"
+        if automatic and any(r["status"] != "stopped" for r in view["routers"]):
+            checked = None  # a router that was cut off came back and has not stopped
+        view["router_checked"] = checked and {
+            "by": checked["actor"],
+            "at": checked["at"],
+            "automatic": automatic,
+        }
     if history:
         rows = db.execute(
             "SELECT at, stage, share, decision FROM rollout_history WHERE rollout_id = ? "
@@ -312,6 +322,16 @@ def list_rollouts(
             (project, project, state, state, limit, offset),
         ).fetchall()
         return [_view(db, _row(db, r["id"]), history=False) for r in ids]
+
+
+def rollouts_of(db: sqlite3.Connection, runs: list[str]) -> list[dict[str, Any]]:
+    """The rollouts of these evaluations, newest first."""
+    marks = ",".join("?" * len(runs))
+    ids = db.execute(
+        f"SELECT id FROM rollouts WHERE evaluation_id IN ({marks}) ORDER BY seq DESC",  # noqa: S608
+        runs,
+    ).fetchall()
+    return [_view(db, _row(db, r["id"]), history=False) for r in ids]
 
 
 def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any]) -> float:
@@ -624,11 +644,22 @@ def router_checked(store: Store, rollout_id: str, actor: str) -> dict[str, Any]:
     """Record that a person confirmed a stopped model gets no traffic, which we cannot see."""
     with store.write() as db:
         row = _row(db, rollout_id)
-        if row["state"] not in ("rolled_back", "aborted"):
+        if row["state"] not in STOPPED:
             raise Conflict("Only a stopped rollout needs its router checked")
         if not _view(db, row, history=False)["router_checked"]:
             add_event(db, actor, "rollout.router_checked", rollout_id, {})
         return _view(db, row)
+
+
+def report_router(
+    store: Store, rollout_id: str, report: following.Report, actor: str
+) -> dict[str, Any]:
+    """Note what a router did, and answer with what it should do."""
+    with store.write() as db:
+        row = _row(db, rollout_id)
+        following.note(db, row, report, actor)
+        view = _view(db, row, history=False)
+        return {k: view[k] for k in ("id", "state", "stage", "traffic_share")}
 
 
 def simulate_traffic(store: Store, rollout_id: str, effect: str, actor: str) -> dict[str, Any]:

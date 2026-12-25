@@ -19,7 +19,7 @@ MAX_TEXT = 64 * 1024
 MAX_NOTE = 200
 
 
-def _between(old: str, new: str) -> list[dict[str, str]]:
+def between(old: str, new: str) -> list[dict[str, str]]:
     return [c._asdict() for c in changes(parse_policy(old), parse_policy(new))]
 
 
@@ -65,7 +65,7 @@ def save(
         "project": project,
         "name": name,
         "version": version,
-        "changes": _between(last["policy_toml"], text) if last else [],
+        "changes": between(last["policy_toml"], text) if last else [],
     }
 
 
@@ -91,7 +91,7 @@ def history(store: Store, project: str, name: str) -> list[dict[str, Any]]:
         raise NotFound(f"No policy '{name}' in project '{project}'")
     before = [None, *rows[:-1]]
     return [
-        {**dict(row), "changes": _between(old["policy_toml"], row["policy_toml"]) if old else []}
+        {**dict(row), "changes": between(old["policy_toml"], row["policy_toml"]) if old else []}
         for old, row in zip(before, rows, strict=True)
     ][::-1]
 
@@ -114,7 +114,7 @@ def get(store: Store, project: str, name: str, version: int | None = None) -> di
 
 def compare(store: Store, project: str, name: str, old: int, new: int) -> list[dict[str, str]]:
     first, second = (get(store, project, name, v)["policy_toml"] for v in (old, new))
-    return _between(first, second)
+    return between(first, second)
 
 
 def matching(store: Store, run: str) -> dict[str, Any] | None:

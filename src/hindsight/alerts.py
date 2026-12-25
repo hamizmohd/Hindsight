@@ -35,6 +35,8 @@ ACTIONS = (
     "rollout.split_mismatch",
     "rollout.completed",
     "rollout.aborted",
+    "rollout.router_problem",
+    "rollout.router_followed",
 )
 VERDICTS = {
     "approve": "was approved",
@@ -47,6 +49,8 @@ MESSAGES = {
     "rollout.split_mismatch": "has a wrong traffic split. The rollout is on hold",
     "rollout.completed": "finished its rollout",
     "rollout.aborted": "had its rollout aborted. Check that your router sends it no traffic",
+    "rollout.router_problem": "was stopped, but may still get traffic",
+    "rollout.router_followed": "gets no more traffic from any router that reports to Hindsight",
 }
 TOO_OLD = timedelta(days=1)  # a late alert about yesterday misleads more than it helps
 POLL_SECONDS = 2.0

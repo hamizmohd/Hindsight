@@ -22,7 +22,7 @@ from typing import Any
 from .audit import primary_of, state_problem, text_digest
 from .errors import ContractError
 
-VERSION = 8
+VERSION = 9
 ABANDONED = timedelta(days=1)  # no evaluation runs this long, so its process is gone
 
 _TABLES = (
@@ -146,6 +146,37 @@ _V8 = (
   actor TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (project, name, version)
+)""",
+)
+
+# A role for routers, which report but change nothing, and the last report of each router. Reports
+# come every few seconds, so they are status, not history. What follows from them is an event.
+_V9 = (
+    """CREATE TABLE new_keys (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL CHECK (role IN ('viewer', 'router', 'submitter', 'admin')),
+  secret_sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+)""",
+    "INSERT INTO new_keys (id, name, role, secret_sha256, created_at, revoked_at) "
+    "SELECT id, name, role, secret_sha256, created_at, revoked_at FROM keys ORDER BY rowid",
+    "DROP TABLE keys",
+    "ALTER TABLE new_keys RENAME TO keys",
+    """CREATE TABLE router_reports (
+  rollout_id TEXT NOT NULL REFERENCES rollouts (id),
+  router TEXT NOT NULL,
+  name TEXT NOT NULL,
+  at TEXT NOT NULL,
+  state TEXT NOT NULL,
+  share REAL NOT NULL,
+  candidate INTEGER NOT NULL,
+  control INTEGER NOT NULL,
+  without_id INTEGER NOT NULL,
+  max_age REAL NOT NULL,
+  told INTEGER NOT NULL,
+  PRIMARY KEY (rollout_id, router)
 )""",
 )
 
@@ -280,7 +311,8 @@ class Store:
                 *(_V5 if version < 5 else ()),
                 *(_V6 if version < 6 else ()),
                 *(_V7 if version < 7 else ()),
-                *_V8,
+                *(_V8 if version < 8 else ()),
+                *_V9,
             ):
                 db.execute(statement)
             if version >= 2:  # _to_v2 has just written them otherwise
@@ -612,7 +644,8 @@ class Store:
             if row["approvals_needed"] == needed:
                 return
             people = db.execute(
-                "SELECT COUNT(*) FROM keys WHERE role != 'viewer' AND revoked_at IS NULL"
+                "SELECT COUNT(*) FROM keys WHERE role IN ('submitter', 'admin') "
+                "AND revoked_at IS NULL"
             ).fetchone()[0]
             if needed and people <= needed:  # nobody could ever start a rollout
                 raise Conflict(
@@ -634,7 +667,7 @@ class Store:
                 "A key name needs 1 to 100 printable characters and cannot be "
                 + ", ".join(sorted(RESERVED_NAMES))
             )
-        if role not in ("viewer", "submitter", "admin"):
+        if role not in ("viewer", "router", "submitter", "admin"):
             raise ContractError("Role must be viewer, submitter or admin")
         created = now()
         with self.write() as db:
