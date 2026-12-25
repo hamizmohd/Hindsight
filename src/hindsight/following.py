@@ -15,7 +15,8 @@ from .store import Conflict, Store, add_event, now
 
 STOPPED = ("rolled_back", "aborted")
 MAX_ROUTERS = 500  # of one rollout
-FORGET = timedelta(days=1)
+RECENT = timedelta(days=1)  # older stops are no longer watched
+FORGET = 3600  # seconds after a router of a running rollout fell silent
 PATIENCE = 3  # answers that may get lost before a router counts as ignoring them
 
 
@@ -36,8 +37,13 @@ def _time(text: str) -> datetime:
     return datetime.fromisoformat(text)
 
 
-def _word(report: sqlite3.Row, row: sqlite3.Row, share: float, clock: datetime) -> str | None:
-    """What a router is doing, or None if it was gone before the rollout stopped."""
+def _word(
+    report: sqlite3.Row, row: sqlite3.Row, share: float, clock: datetime, awake: datetime | None
+) -> str | None:
+    """What a router is doing, or None if it was gone before the rollout stopped.
+
+    Nobody could report before the server was `awake`, so that time is not held against a router.
+    """
     patience = timedelta(seconds=report["max_age"])
     heard = _time(report["at"])
     if row["state"] not in STOPPED:
@@ -54,16 +60,18 @@ def _word(report: sqlite3.Row, row: sqlite3.Row, share: float, clock: datetime) 
     if report["told"] >= PATIENCE:
         return "ignoring"
     # Reports may cross with the stop, so the wait starts at whichever came later.
-    return "silent" if clock - max(stopped, heard) > patience else "waiting"
+    return "silent" if clock - max(stopped, heard, awake or heard) > patience else "waiting"
 
 
-def routers(db: sqlite3.Connection, row: sqlite3.Row, share: float) -> list[dict[str, Any]]:
+def routers(
+    db: sqlite3.Connection, row: sqlite3.Row, share: float, awake: datetime | None = None
+) -> list[dict[str, Any]]:
     clock = datetime.now(UTC)
     out = []
     for r in db.execute(
         "SELECT * FROM router_reports WHERE rollout_id = ? ORDER BY name, router", (row["id"],)
     ):
-        word = _word(r, row, share, clock)
+        word = _word(r, row, share, clock, awake)
         if word is None:
             continue
         out.append(
@@ -84,11 +92,11 @@ def _recorded(db: sqlite3.Connection, rollout_id: str, action: str) -> bool:
     return found.fetchone() is not None
 
 
-def _conclude(db: sqlite3.Connection, row: sqlite3.Row) -> None:
+def _conclude(db: sqlite3.Connection, row: sqlite3.Row, awake: datetime | None = None) -> None:
     """Record, once each, that a stop was followed or that it may not have been."""
     if row["state"] not in STOPPED:
         return
-    seen = routers(db, row, 0.0)
+    seen = routers(db, row, 0.0, awake)
     words = [r["status"] for r in seen]
     if words and set(words) == {"stopped"}:
         if not _recorded(db, row["id"], "rollout.router_followed"):
@@ -124,9 +132,10 @@ def note(db: sqlite3.Connection, row: sqlite3.Row, report: Report, actor: str) -
     ).fetchone()
     if old is None:
         if not ended:  # after a stop, a router that vanished must stay in view
-            before = (datetime.now(UTC) - FORGET).isoformat(timespec="seconds")
             db.execute(
-                "DELETE FROM router_reports WHERE rollout_id = ? AND at < ?", (row["id"], before)
+                "DELETE FROM router_reports WHERE rollout_id = ? "
+                "AND strftime('%s', ?) - strftime('%s', at) > max_age + ?",
+                (row["id"], now(), FORGET),
             )
         count = db.execute(
             "SELECT COUNT(*) FROM router_reports WHERE rollout_id = ?", (row["id"],)
@@ -157,9 +166,9 @@ def note(db: sqlite3.Connection, row: sqlite3.Row, report: Report, actor: str) -
         )
 
 
-def watch(store: Store) -> None:
+def watch(store: Store, awake: datetime | None = None) -> None:
     """Notice routers that went silent. Nothing else would, because silence sends no request."""
-    since = (datetime.now(UTC) - FORGET).isoformat(timespec="seconds")
+    since = (datetime.now(UTC) - RECENT).isoformat(timespec="seconds")
     find = (
         "SELECT * FROM rollouts r WHERE state IN ('rolled_back', 'aborted') AND updated_at > ? "
         "AND EXISTS (SELECT 1 FROM router_reports WHERE rollout_id = r.id) AND NOT EXISTS "
@@ -169,9 +178,9 @@ def watch(store: Store) -> None:
         late = [
             row["id"]
             for row in db.execute(find, (since,)).fetchall()
-            if any(r["status"] == "silent" for r in routers(db, row, 0.0))
+            if any(r["status"] == "silent" for r in routers(db, row, 0.0, awake))
         ]
     for rollout_id in late:
         with store.write() as db:
             row = db.execute("SELECT * FROM rollouts WHERE id = ?", (rollout_id,)).fetchone()
-            _conclude(db, row)
+            _conclude(db, row, awake)

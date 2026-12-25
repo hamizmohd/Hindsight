@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar
 from urllib.parse import urlsplit
@@ -366,9 +367,10 @@ def create_app(
     unclosed: set[str] = set()  # runs that ended while the database could not be written
 
     def watch(leaving: threading.Event) -> None:
+        awake = datetime.now(UTC)
         while not leaving.wait(WATCH_SECONDS):
             try:
-                following.watch(store)
+                following.watch(store, awake)
             except Exception:  # a busy database now must not end the watch for good
                 log.exception("Could not look for silent routers")
 

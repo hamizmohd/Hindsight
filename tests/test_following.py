@@ -264,3 +264,22 @@ def test_a_router_that_comes_back_withdraws_the_confirmation(store, rollout, lat
     say(store, rollout, B, "aborted", 0, candidate=1)
     assert not service.router_checked(store, rollout, "ana")["router_checked"]["automatic"]
     assert store.verify_events()["ok"]
+
+
+def test_a_restart_of_the_server_is_not_the_silence_of_a_router(store, rollout, later):
+    say(store, rollout)
+    stop(store, rollout)
+    later(70)
+    following.watch(store, awake=datetime.now(UTC) + timedelta(seconds=65))
+    assert "rollout.router_problem" not in events(store)
+    later(130)
+    following.watch(store, awake=datetime.now(UTC) + timedelta(seconds=65))
+    assert "rollout.router_problem" in events(store)
+
+
+def test_vanished_routers_make_room(store, rollout, later, monkeypatch):
+    monkeypatch.setattr(following, "MAX_ROUTERS", 1)
+    say(store, rollout, A)
+    later(3700)
+    say(store, rollout, B)
+    assert [r["router"] for r in view(store, rollout)["routers"]] == [B]
