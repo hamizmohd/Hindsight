@@ -12,7 +12,7 @@ from test_proxy import running
 from test_rollout_api import PLAN, approved
 from test_router import USERS, clock, server  # noqa: F401 - fixtures
 
-from hindsight import service
+from hindsight import __version__, service
 from hindsight.api import create_app
 from hindsight.auth import create_key
 from hindsight.router import Router
@@ -75,6 +75,11 @@ def test_router_cases(case, server, clock):  # noqa: F811
             assert [r.arm for r in routes] == [assign(u, "r1", step["share"]) for u in USERS]
             if "reports" in step:
                 assert [r["state"] for r in server.reports[before:]] == step["reports"]
+
+
+def test_the_kit_has_the_version_of_the_server():
+    package = json.loads((KITS / "javascript" / "package.json").read_text(encoding="utf-8"))
+    assert package["version"] == __version__
 
 
 @needs_node

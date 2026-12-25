@@ -237,6 +237,24 @@ if route.counts:  # not for visitors without an id, or while Hindsight is silent
     reporter.expose(user.id, route.arm)
 ```
 
+**In JavaScript or TypeScript**, use the [kit for Node.js](../kits/javascript). It has the same router, reporter,
+explorer and logger, and gives every user the same model as the Python one.
+
+**With a feature-flag tool** that speaks OpenFeature: Hindsight answers the OpenFeature Remote Evaluation Protocol
+(OFREP), for which there are ready providers in many languages. Give the provider the address of your Hindsight
+server and a `viewer` key. The flag's key is the rollout's id, the targeting key is the user's id, and the flag is
+true for users who should meet the new model:
+
+```
+POST /ofrep/v1/evaluate/flags/<rollout id>   {"context": {"targetingKey": "user-123"}}
+{"key": "...", "value": true, "variant": "candidate", "reason": "SPLIT", "metadata": {"counts": true, ...}}
+```
+
+- Always use `false` as the default value, so that everyone gets the current model when Hindsight cannot answer.
+- Report only users whose answer says `counts: true`.
+- Each question goes over the network, unless your provider keeps answers. If it does, a stop arrives that much later.
+- Hindsight cannot confirm a stop here, because it does not learn what your service did with the answer.
+
 **In any other language**, run both models and put this in front of them. The key is read from
 `HINDSIGHT_KEY`:
 

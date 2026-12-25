@@ -23,9 +23,9 @@ read does not mention it, not that it is impossible. "Not checked" means that we
 | Blocks a model that hurts one group | Yes | Not stated | Not stated | Not checked | Not checked | Not stated |
 | Stops people from retrying until something passes | Yes | Not stated | Not stated | Does not apply | Does not apply | Does not apply |
 | Watches the live rollout and says stop | Yes | No | No | Yes | Yes | Yes |
-| **Moves the live traffic itself** | For one rollout, with its own router | No | No | Yes | Yes | Yes |
+| **Moves the live traffic itself** | For one rollout, with its own router or an OpenFeature tool | No | No | Yes | Yes | Yes |
 | Web dashboard | Yes | Not stated, HTML reports | Not stated | Yes | Yes | Yes |
-| Ready-made kits for many languages | No, Python and a web API | Python | Python | Yes | Yes | Does not apply |
+| Ready-made kits for many languages | Python and JavaScript, others through OpenFeature | Python | Python | Yes | Yes | Does not apply |
 | Company sign-in, support contracts | No | No | No | Yes | Yes | Not stated |
 | Price of the part compared here | Free, MIT | Free, MIT | Free, Apache 2.0 | Safe rollouts from $40 per person and month | "Select plans" | Free |
 

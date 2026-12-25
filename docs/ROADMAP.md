@@ -39,20 +39,21 @@ One estimator can be wrong in a way it cannot see.
 Hindsight says what the share should be. Something has to send the users.
 
 - [x] A small router that assigns users, follows the rollout and fails safe
-- [ ] Ready settings for common proxies and feature-flag tools
+- [x] Answers for feature-flag tools, through OpenFeature
+- [ ] Ready settings for common proxies
 - [x] A check that the router really followed
 
 ## 5. Other languages
 
-- [ ] The logging and rollout kit for TypeScript
+- [x] The logging and rollout kit for JavaScript and TypeScript
 - [ ] The same for Go and Java
-- [ ] One set of test cases that every kit must pass
+- [x] One set of test cases that every kit must pass
 
 ## 6. After the rollout
 
 - [ ] Keep watching a finished rollout, and say when the model has aged
 - [ ] Judge the same model again on a schedule, as new logs arrive
-- [ ] A page per model: every verdict, rollout and limit it ever had
+- [x] A page per model: every verdict, rollout and limit it ever had
 
 ## 7. More than one server
 
