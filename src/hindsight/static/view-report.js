@@ -241,9 +241,10 @@ function launch(ctx, item) {
   const summary = el("summary", {});
   const steps = () => {
     const { stages: typed } = parseStages(stages.value);
-    summary.textContent = typed ? `Steps: ${[...typed, 1].map(percent).join(" → ")}` : "Steps: not valid yet";
+    summary.textContent = typed ? `Steps: ${[...typed, 1 - Number(kept.value) / 100].map(percent).join(" → ")}` : "Steps: not valid yet";
   };
   stages.addEventListener("input", steps);
+  kept.addEventListener("input", steps);
   steps();
   const problem = el("div"), start = el("button", { class: "button primary" }, "Start rollout");
   const form = el("form", { class: "form launch" },

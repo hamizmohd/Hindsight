@@ -90,7 +90,9 @@ def test_every_metric_must_be_good_and_one_bad_one_is_enough():
     assert watch(PLAN, two, [fine], HOLD).word == "good"
     health = watch(PLAN, two, [harm], HOLD)
     assert health.word == "aged"
-    assert "complained" in health.reason and "converted" not in health.reason
+    assert "aged: complained is now" in health.reason
+    both = Period(arm(c, 1900, 3800), arm(t, 200, 20))
+    assert "converted and complained are now" in watch(PLAN, two, [both], HOLD).reason
 
 
 def test_a_few_units_say_nothing():

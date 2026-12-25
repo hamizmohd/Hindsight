@@ -126,8 +126,11 @@ def judge_period(
 
 def _reason(word: str, status: PeriodStatus) -> str:
     if word == "aged":
-        names = " and ".join(s.name for s in status.metrics if s.outcome == "fail")
-        return f"The new model has aged: {names} is now clearly worse than allowed."
+        names = [s.name for s in status.metrics if s.outcome == "fail"]
+        verb = "is" if len(names) == 1 else "are"
+        return (
+            f"The new model has aged: {' and '.join(names)} {verb} now clearly worse than allowed."
+        )
     if word == "good":
         return "Still better than its limits, against the users who kept the old model."
     if word == "mismatch":
