@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, approvals, following, policies, quantiles, service
+from . import __version__, approvals, flags, following, policies, quantiles, service
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
@@ -105,16 +105,19 @@ class GuardMiddleware:
         origin = headers.get("origin")
         if origin and origin.partition("://")[2] != headers.get("host"):
             return JSONResponse({"detail": "Cross-origin requests are not allowed"}, 403)
-        if scope["path"].startswith("/api/"):
+        if scope["path"].startswith(("/api/", "/ofrep/")):
             host = urlsplit("//" + headers.get("host", "")).hostname or ""
             # A proxy on this machine makes remote visitors look local, so it needs a token.
             local = host in LOOPBACK and not any(
                 name in PROXY_HEADERS or name.startswith("x-forwarded-") for name in headers
             )
+            given = headers.get("authorization")
+            if given is None and "x-api-key" in headers:  # the other way that flag kits know
+                given = f"Bearer {headers['x-api-key']}"
             principal = await asyncio.to_thread(
                 authenticate,
                 self.store,
-                headers.get("authorization"),
+                given,
                 self.token,
                 local,
             )
@@ -842,6 +845,32 @@ def create_app(
     @app.post("/api/rollouts/{rollout_id}/simulate")
     def simulate(rollout_id: str, body: Simulate, who: Submitter) -> dict[str, Any]:
         return service.simulate_traffic(store, rollout_id, body.effect, who.name)
+
+    async def flag_answer(
+        request: Request, key: str | None, find: Callable[[Any], tuple[dict[str, Any], str | None]]
+    ) -> Response:
+        try:
+            try:
+                asked = json.loads(await request.body())
+            except (ValueError, RecursionError):
+                raise flags.Refused(400, "PARSE_ERROR", "The request is not JSON") from None
+            found, tag = await asyncio.to_thread(find, asked)
+        except flags.Refused as exc:
+            return JSONResponse(exc.body(key), exc.status)
+        headers = {"ETag": f'"{tag}"'} if tag else {}
+        if tag and tag in request.headers.get("if-none-match", ""):
+            return Response(status_code=304, headers=headers)
+        return JSONResponse(found, headers=headers)
+
+    @app.post("/ofrep/v1/evaluate/flags/{key}")
+    async def flag(key: str, request: Request, _: Viewer) -> Response:
+        """OpenFeature: whether a user meets the new model of the rollout with this id."""
+        return await flag_answer(request, key, lambda asked: (flags.one(store, key, asked), None))
+
+    @app.post("/ofrep/v1/evaluate/flags")
+    async def every_flag(request: Request, _: Viewer) -> Response:
+        """OpenFeature: the same for every rollout at once."""
+        return await flag_answer(request, None, lambda asked: flags.every(store, asked))
 
     @app.get("/api/keys")
     def keys(_: Admin) -> list[dict[str, Any]]:
