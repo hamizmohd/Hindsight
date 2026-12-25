@@ -35,6 +35,8 @@ ACTIONS = (
     "rollout.split_mismatch",
     "rollout.completed",
     "rollout.aborted",
+    "rollout.aged",
+    "rollout.watch_mismatch",
     "rollout.router_problem",
     "rollout.router_followed",
 )
@@ -49,6 +51,8 @@ MESSAGES = {
     "rollout.split_mismatch": "has a wrong traffic split. The rollout is on hold",
     "rollout.completed": "finished its rollout",
     "rollout.aborted": "had its rollout aborted. Check that your router sends it no traffic",
+    "rollout.aged": "is no longer good enough",
+    "rollout.watch_mismatch": "can no longer be compared with the old model",
     "rollout.router_problem": "was stopped, but may still get traffic",
     "rollout.router_followed": "gets no more traffic from any router that reports to Hindsight",
 }

@@ -11,6 +11,9 @@ import json
 import sqlite3
 from typing import Any
 
+from . import aging
+from .rollout import RolloutPlan
+
 ENDINGS = {
     "rollout.completed": "completed",
     "rollout.rolled_back": "rolled_back",
@@ -101,6 +104,7 @@ class _Rollout:
         zero = [0.0] * len(self.limits)
         arm = {"count": 0, "total": zero, "total_squares": zero}
         self.seals: list[str | None] = []  # None: recorded before decisions were sealed
+        self.watching, self.periods, self.health = False, [], None  # type: ignore[var-annotated]
         self.stages = [{"share": start["plan"]["stages"][0], "candidate": arm, "control": arm}]
 
     def add(self, action: str, detail: dict[str, Any]) -> None:
@@ -121,6 +125,13 @@ class _Rollout:
             self.stages.append({**last, "share": detail["share"]})
         elif action in ENDINGS:
             self.state = ENDINGS[action]
+            self.watching = self.state == "completed" and self.start["plan"].get("holdback", 0) > 0
+        elif action == "rollout.watched":
+            plan = RolloutPlan(min_units_per_stage=self.start["plan"]["min_units_per_stage"])
+            self.periods = aging.add(self.periods, detail, aging.period_units(plan))
+            self.health = detail["health_sha256"]
+        elif action == "rollout.watch_ended":
+            self.watching = False
 
 
 def _decision_problem(
@@ -235,7 +246,8 @@ def state_problem(db: sqlite3.Connection) -> str | None:
         return f"Key {min(created)} was removed"
 
     for row in db.execute(
-        "SELECT id, evaluation_id, state, stage, plan, metrics, totals, decision FROM rollouts"
+        "SELECT id, evaluation_id, state, stage, plan, metrics, totals, decision, watching, "
+        "periods, health FROM rollouts"
     ):
         where, seen = f"Rollout {row['id']}", rollouts.pop(row["id"], None)
         if seen is None:
@@ -250,6 +262,12 @@ def state_problem(db: sqlite3.Connection) -> str | None:
             return f"{where} is not in the state its events lead to"
         if json.loads(row["totals"]) != seen.stages:
             return f"{where} has totals that differ from its observations"
+        if bool(row["watching"]) != seen.watching:
+            return f"{where} is watched, or no longer watched, without a record"
+        if json.loads(row["periods"]) != seen.periods:
+            return f"{where} has later totals that differ from its observations"
+        if (text_digest(row["health"]) if row["health"] else None) != seen.health:
+            return f"{where} has an altered judgement of how the model does now"
         if problem := _decision_problem(db, row, seen.seals):
             return f"{where} {problem}"
     if rollouts:

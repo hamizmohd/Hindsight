@@ -12,6 +12,7 @@ from typing import Any
 
 from .errors import ContractError
 from .sdk import assign
+from .service import share_of
 from .store import Store
 
 MOST = 200  # flags in one answer, newest first
@@ -47,9 +48,8 @@ def unit_of(request: Any) -> str:
 
 def _flag(row: Any, unit: str) -> dict[str, Any]:
     state = row["state"]
-    running = state == "running"
-    stages = json.loads(row["plan"])["stages"]
-    share = stages[row["stage"]] if running else float(state == "completed")
+    compared = state == "running" or bool(row["watching"])
+    share = share_of(row)
     try:
         arm = assign(unit, row["id"], share)
     except ContractError as exc:  # pragma: no cover - unit_of has checked it
@@ -58,9 +58,9 @@ def _flag(row: Any, unit: str) -> dict[str, Any]:
         "key": row["id"],
         "value": arm == "candidate",
         "variant": arm,
-        "reason": "SPLIT" if running else "STATIC",
+        "reason": "SPLIT" if compared else "STATIC",
         # Only what counts belongs in the live results.
-        "metadata": {"name": row["name"], "state": state, "share": share, "counts": running},
+        "metadata": {"name": row["name"], "state": state, "share": share, "counts": compared},
     }
 
 
@@ -68,7 +68,7 @@ def one(store: Store, key: str, request: Any) -> dict[str, Any]:
     unit = unit_of(request)
     with store.read() as db:
         row = db.execute(
-            "SELECT id, name, state, stage, plan FROM rollouts WHERE id = ?", (key,)
+            "SELECT id, name, state, stage, plan, watching FROM rollouts WHERE id = ?", (key,)
         ).fetchone()
     if row is None:
         raise Refused(404, "FLAG_NOT_FOUND", "No rollout has this id")
@@ -80,7 +80,8 @@ def every(store: Store, request: Any) -> tuple[dict[str, Any], str]:
     unit = unit_of(request)
     with store.read() as db:
         rows = db.execute(
-            "SELECT id, name, state, stage, plan FROM rollouts ORDER BY seq DESC LIMIT ?", (MOST,)
+            "SELECT id, name, state, stage, plan, watching FROM rollouts ORDER BY seq DESC LIMIT ?",
+            (MOST,),
         ).fetchall()
     found = {"flags": [_flag(r, unit) for r in rows]}
     return found, hashlib.sha256(json.dumps(found).encode()).hexdigest()[:32]

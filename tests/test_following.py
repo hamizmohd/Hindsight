@@ -235,6 +235,8 @@ def test_a_file_from_2_0_is_upgraded_with_its_keys(tmp_path):
     secret = create_key(Store(path), "ana", "admin", "cli")["secret"]
     with closing(sqlite3.connect(path)) as db:
         db.executescript(
+            "ALTER TABLE rollouts DROP COLUMN watching; ALTER TABLE rollouts DROP COLUMN periods;"
+            "ALTER TABLE rollouts DROP COLUMN health;"
             "DROP TABLE router_reports; CREATE TABLE k AS SELECT * FROM keys; DROP TABLE keys;"
             "CREATE TABLE keys (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, role TEXT NOT NULL "
             "CHECK (role IN ('viewer', 'submitter', 'admin')), secret_sha256 TEXT NOT NULL, "

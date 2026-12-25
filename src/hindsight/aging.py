@@ -27,7 +27,7 @@ Split check
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -42,10 +42,12 @@ from .rollout import (
     StageTotals,
     _per_stage,
     _split_log_evidence,
+    check_holdback,
     check_metrics,
     judge_metrics,
 )
 
+ARMS = ("candidate", "control")
 PERIOD_STAGES = 4  # a period holds as many units as this many smallest stages of the rollout
 
 
@@ -134,12 +136,26 @@ def _reason(word: str, status: PeriodStatus) -> str:
     return "The newest results neither confirm that the model still meets its limits nor deny it."
 
 
-def check_holdback(holdback: float) -> float:
-    if isinstance(holdback, bool) or not isinstance(holdback, int | float):
-        raise ContractError("holdback must be a number")
-    if not 0.001 <= holdback <= 0.5:
-        raise ContractError("holdback, the share that keeps the old model, must be 0.001 to 0.5")
-    return float(holdback)
+def add(
+    periods: list[dict[str, Any]], increment: Mapping[str, Mapping[str, Any]], units: int
+) -> list[dict[str, Any]]:
+    """Totals as they are saved, with new ones in the open period, or in the next if it is full."""
+    zero = [0.0] * len(increment["candidate"]["total"])
+    empty = {"count": 0, "total": zero, "total_squares": zero}
+    done = list(periods)
+    if not done or min(done[-1][name]["count"] for name in ARMS) >= units:
+        done.append(dict.fromkeys(ARMS, empty))
+    done[-1] = {
+        name: {
+            "count": done[-1][name]["count"] + increment[name]["count"],
+            **{
+                f: [a + b for a, b in zip(done[-1][name][f], increment[name][f], strict=True)]
+                for f in ("total", "total_squares")
+            },
+        }
+        for name in ARMS
+    }
+    return done
 
 
 def watch(

@@ -22,7 +22,7 @@ from typing import Any
 from .audit import primary_of, state_problem, text_digest
 from .errors import ContractError
 
-VERSION = 9
+VERSION = 10
 ABANDONED = timedelta(days=1)  # no evaluation runs this long, so its process is gone
 
 _TABLES = (
@@ -180,6 +180,14 @@ _V9 = (
 )""",
 )
 
+# A finished rollout may be watched against users who keep the old model: whether it is, the totals
+# of each period, and what they say.
+_V10 = (
+    "ALTER TABLE rollouts ADD COLUMN watching INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE rollouts ADD COLUMN periods TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE rollouts ADD COLUMN health TEXT",
+)
+
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 KEY_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,100}")
 RESERVED_NAMES = frozenset({"local", "bootstrap", "cli", "system"})
@@ -312,7 +320,8 @@ class Store:
                 *(_V6 if version < 6 else ()),
                 *(_V7 if version < 7 else ()),
                 *(_V8 if version < 8 else ()),
-                *_V9,
+                *(_V9 if version < 9 else ()),
+                *_V10,
             ):
                 db.execute(statement)
             if version >= 2:  # _to_v2 has just written them otherwise

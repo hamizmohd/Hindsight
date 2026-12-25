@@ -257,13 +257,17 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--min-units", type=int)
     r.add_argument("--decisions-per-unit", type=float, help="needed when a limit is not 0")
     r.add_argument("--alpha", type=float)
+    r.add_argument(
+        "--holdback", type=float, help="share that keeps the old model afterwards, e.g. 0.05"
+    )
     r = leaf(rollouts, "observe", "add one increment")
     r.add_argument("id")
     r.add_argument("--file", required=True, help="JSON with key, candidate, control; - for stdin")
-    r = leaf(rollouts, "status", "exit 0 running or completed, 1 rolled back or aborted")
+    r = leaf(rollouts, "status", "exit 0 if all is well, 1 if stopped or aged")
     r.add_argument("id")
     r.add_argument("--json", action="store_true")
     leaf(rollouts, "advance").add_argument("id")
+    leaf(rollouts, "end-watch", "give the new model to everyone held back").add_argument("id")
     r = leaf(rollouts, "abort")
     r.add_argument("id")
     r.add_argument("--reason", required=True)
@@ -275,6 +279,8 @@ def _print_rollout(r: dict[str, Any]) -> None:
     print(f"Candidate traffic {r['traffic_share'] * 100:g}%, stage {r['stage'] + 1}")
     if r["decision"]:
         print(f"{r['decision']['action']}: {r['decision']['reason']}")
+    if r["watching"]:
+        print(f"Since then: {(r['health'] or {}).get('reason', 'no results yet')}")
     for router in r["routers"]:
         print(
             f"Router {router['name']}: {router['status']}, {router['candidate']:,} requests to the "
@@ -296,6 +302,8 @@ def _rollout(args: argparse.Namespace, store: Store) -> int:
             plan["decisions_per_unit"] = args.decisions_per_unit
         if args.alpha is not None:
             plan["alpha"] = args.alpha
+        if args.holdback is not None:
+            plan["holdback"] = args.holdback
         result = service.start_rollout(store, args.evaluation_id, plan, "cli")
     elif args.action == "observe":
         text = (
@@ -311,6 +319,8 @@ def _rollout(args: argparse.Namespace, store: Store) -> int:
         result = service.observe(store, args.id, key, candidate, control, "cli", body.get("stage"))
     elif args.action == "advance":
         result = service.advance(store, args.id, "cli")
+    elif args.action == "end-watch":
+        result = service.end_watch(store, args.id, "cli")
     elif args.action == "abort":
         result = service.abort(store, args.id, args.reason, "cli")
     else:
@@ -319,7 +329,8 @@ def _rollout(args: argparse.Namespace, store: Store) -> int:
             print(json.dumps(result, indent=2))
         else:
             _print_rollout(result)
-        return 1 if result["state"] in ("rolled_back", "aborted") else 0
+        aged = result["watching"] and (result["health"] or {}).get("word") == "aged"
+        return 1 if aged or result["state"] in ("rolled_back", "aborted") else 0
     _print_rollout(result)
     return 0
 

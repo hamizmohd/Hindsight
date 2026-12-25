@@ -4,12 +4,16 @@ import { Connection } from "./connection.js";
 
 const LARGEST = 1e50; // its square must still be a finite number
 
+/** The stage that wants results now, or null. Servers before 2.2 do not say. */
+const reportStage = (view) => (view.report_stage === undefined ? (view.state === "running" ? view.stage : null) : view.report_stage);
+
 /**
  * Adds up what each unit did in each arm and posts it to a running rollout. Each unit is sent once,
  * `window` seconds after it was first seen. Keep a single reporter per rollout. State is in memory.
+ * It goes on after a rollout that keeps a holdback. Then each unit counts once per period.
  */
 export class RolloutReporter {
-  #server; #url; #clock; #pending = new Map(); #sent = new Set(); #outbox = null; #stage = null; #discarded = 0;
+  #server; #url; #clock; #pending = new Map(); #sent = new Set(); #outbox = null; #stage = null; #period = null; #discarded = 0;
   #flushing = Promise.resolve();
   /** Records for units already sent, discarded or never exposed. */
   ignored = 0;
@@ -60,6 +64,13 @@ export class RolloutReporter {
     this.#discarded += count;
   }
 
+  /** After the rollout, a new period counts every unit afresh. */
+  #renew(view) {
+    if (!view.watching || view.period == null || view.period === this.#period) return;
+    this.#sent.clear();
+    this.#period = view.period;
+  }
+
   #take(order, stage) {
     const cutoff = this.#clock() - this.window, ready = [...this.#pending].filter(([, u]) => u.since <= cutoff);
     if (!ready.length) return null;
@@ -86,19 +97,21 @@ export class RolloutReporter {
 
   async #flush() {
     let view = await this.#server.request(this.#url);
-    const { stage, metrics } = view;
-    if (typeof view.state !== "string" || !Number.isInteger(stage) || !Array.isArray(metrics) || typeof view.traffic_share !== "number") {
+    const { metrics } = view;
+    if (typeof view.state !== "string" || !Number.isInteger(view.stage) || !Array.isArray(metrics) || typeof view.traffic_share !== "number") {
       throw new ReportError("The server's rollout description is not understood");
     }
     const order = metrics.map((m) => m.name);
     if (order.length !== this.metrics.length || order.some((m) => !this.metrics.includes(m))) {
       throw new ContractError(`The rollout measures ${order.join(", ")}, not ${this.metrics.join(", ")}`);
     }
-    if (view.state !== "running" || (this.#stage !== null && stage !== this.#stage)) this.#discard();
+    const now = reportStage(view), stage = now ?? view.stage;
+    if (now === null || (this.#stage !== null && stage !== this.#stage)) this.#discard();
     this.#stage = stage;
+    this.#renew(view);
     const sent = { candidate: 0, control: 0 };
     let fresh = false;
-    while (view.state === "running") {
+    while (reportStage(view) === stage) {
       if (!this.#outbox) {
         if (fresh) break;
         fresh = true;
@@ -114,6 +127,7 @@ export class RolloutReporter {
       sent.candidate += this.#outbox.candidate;
       sent.control += this.#outbox.control;
       this.#outbox = null;
+      this.#renew(view);
     }
     const discarded = this.#discarded;
     this.#discarded = 0;

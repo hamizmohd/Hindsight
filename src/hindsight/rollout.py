@@ -129,6 +129,7 @@ class RolloutPlan:
     min_units_per_stage: int = 500  # in each arm
     alpha: float = 0.05
     max_split_imbalance_p: float = 0.0001  # sample ratio mismatch alarm
+    holdback: float = 0.0  # share that keeps the old model afterwards, see ``aging``
 
     def __post_init__(self) -> None:
         stages = self.stages
@@ -147,6 +148,10 @@ class RolloutPlan:
         p = self.max_split_imbalance_p
         if not _is_number(p) or not 0 < p < 1:
             raise ContractError("max_split_imbalance_p must be above 0 and below 1")
+        if self.holdback != 0 or isinstance(self.holdback, bool):
+            check_holdback(self.holdback)
+            if 1 - self.holdback < stages[-1]:
+                raise ContractError("The last stage already leaves fewer users than the holdback")
 
 
 class Action(StrEnum):
@@ -186,6 +191,11 @@ class Decision:
             "metrics": [asdict(m) for m in self.metrics],
             "split_mismatch": self.split_mismatch,
         }
+
+
+def check_holdback(holdback: object) -> None:
+    if not _is_number(holdback) or not 0.001 <= holdback <= 0.5:  # type: ignore[operator]
+        raise ContractError("holdback, the share that keeps the old model, must be 0.001 to 0.5")
 
 
 def _is_count(value: object) -> bool:

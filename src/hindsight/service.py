@@ -16,8 +16,15 @@ from typing import Any
 
 import numpy as np
 
-from . import approvals, following, signing, slates
-from .audit import decision_digest, finished_event, migrated_rows, scales_of, verdict_problem
+from . import aging, approvals, following, signing, slates
+from .audit import (
+    decision_digest,
+    finished_event,
+    migrated_rows,
+    scales_of,
+    text_digest,
+    verdict_problem,
+)
 from .compare import MAX_CANDIDATES, Comparison, compare
 from .config import ReleasePolicy, parse_policy, rules_id
 from .continuous import evaluate_continuous
@@ -242,10 +249,33 @@ def _row(db: sqlite3.Connection, rollout_id: str) -> sqlite3.Row:
     return row
 
 
+def share_of(row: sqlite3.Row) -> float:
+    """The share of users that should meet the new model now."""
+    plan = json.loads(row["plan"])
+    if row["state"] == "running":
+        return float(plan["stages"][row["stage"]])
+    if row["state"] == "completed":
+        return 1.0 - plan["holdback"] if row["watching"] else 1.0
+    return 0.0
+
+
+def _report_stage(row: sqlite3.Row) -> int | None:
+    """Watching counts as one more stage, so that late results of the last one are refused."""
+    if row["watching"]:
+        return len(json.loads(row["plan"])["stages"])
+    return int(row["stage"]) if row["state"] == "running" else None
+
+
+def _period_units(plan: Mapping[str, Any]) -> int:
+    return aging.period_units(_parse_plan(plan))
+
+
 def _view(db: sqlite3.Connection, row: sqlite3.Row, history: bool = True) -> dict[str, Any]:
     plan = json.loads(row["plan"])
     state = row["state"]
-    share = {"running": plan["stages"][row["stage"]], "completed": 1.0}.get(state, 0.0)
+    share = share_of(row)
+    periods = json.loads(row["periods"])
+    full = bool(periods) and min(periods[-1][a]["count"] for a in ARMS) >= _period_units(plan)
     view = {
         **{k: row[k] for k in ("id", "evaluation_id", "project", "name", "state", "stage")},
         "plan": plan,
@@ -253,7 +283,12 @@ def _view(db: sqlite3.Connection, row: sqlite3.Row, history: bool = True) -> dic
         "decision": json.loads(row["decision"]) if row["decision"] else None,
         "traffic_share": share,
         "updated_at": row["updated_at"],
-        "simulatable": row["origin"] == "demo" and state == "running",
+        "simulatable": row["origin"] == "demo" and bool(state == "running" or row["watching"]),
+        "watching": bool(row["watching"]),
+        "health": json.loads(row["health"]) if row["health"] else None,
+        # What a reporter needs: the stage to send results for, and when to count users anew.
+        "report_stage": _report_stage(row),
+        "period": len(periods) - (0 if full or not periods else 1) if row["watching"] else None,
     }
     view["routers"] = following.routers(db, row, share)
     if state in STOPPED:
@@ -288,6 +323,8 @@ def _view(db: sqlite3.Connection, row: sqlite3.Row, history: bool = True) -> dic
             "SELECT report FROM evaluations WHERE id = ?", (row["evaluation_id"],)
         ).fetchone()
         report = json.loads(saved["report"] or "{}")
+        view["periods"] = [{a: p[a]["count"] for a in ARMS} for p in periods]
+        view["period_units"] = _period_units(plan)
         view["scales"] = scales_of(report)
         roles = {m["name"]: m["role"] for m in report.get("metrics", [])}
         view["metrics"] = [{**m, "role": roles.get(m["name"])} for m in view["metrics"]]
@@ -489,6 +526,18 @@ def _last_decision(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     return decision
 
 
+def _live(row: sqlite3.Row) -> list[LiveMetric]:
+    return [
+        LiveMetric(
+            m["name"],
+            1.0 if m["direction"] == "increase" else -1.0,
+            m["min_improvement"],
+            m.get("events_per_unit"),
+        )
+        for m in json.loads(row["metrics"])
+    ]
+
+
 def _judge(
     db: sqlite3.Connection,
     row: sqlite3.Row,
@@ -501,16 +550,8 @@ def _judge(
 
     `action` and `detail` describe what changed; the event also seals the resulting decision.
     """
-    live = [
-        LiveMetric(
-            m["name"],
-            1.0 if m["direction"] == "increase" else -1.0,
-            m["min_improvement"],
-            m.get("events_per_unit"),
-        )
-        for m in json.loads(row["metrics"])
-    ]
-    decision = decide(_parse_plan(json.loads(row["plan"])), live, [_totals(s) for s in stages])
+    plan = _parse_plan(json.loads(row["plan"]))
+    decision = decide(plan, _live(row), [_totals(s) for s in stages])
     earlier = _last_decision(db, row)
     if earlier.get("split_mismatch") and decision.action is not Action.ROLLBACK:
         # Clean data added later would hide the alarm, but the bad units stay in the totals.
@@ -529,9 +570,17 @@ def _judge(
     seal = decision_digest(stage, stages[-1]["share"], text)
     add_event(db, actor, action, row["id"], {**detail, "decision_sha256": seal})
     db.execute(
-        "UPDATE rollouts SET state = ?, stage = ?, decision = ?, totals = ?, updated_at = ? "
-        "WHERE id = ?",
-        (state, stage, text, canonical(stages), at, row["id"]),
+        "UPDATE rollouts SET state = ?, stage = ?, decision = ?, totals = ?, updated_at = ?, "
+        "watching = ? WHERE id = ?",
+        (
+            state,
+            stage,
+            text,
+            canonical(stages),
+            at,
+            state == "completed" and plan.holdback > 0,
+            row["id"],
+        ),
     )
     db.execute(
         "INSERT INTO rollout_history (rollout_id, at, stage, share, decision) "
@@ -547,6 +596,35 @@ def _judge(
 def _running(row: sqlite3.Row) -> None:
     if row["state"] != "running":
         raise Conflict(f"This rollout is {row['state'].replace('_', ' ')}; that is final")
+
+
+def _watch(
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    increment: Mapping[str, Mapping[str, Any]],
+    key: str,
+    actor: str,
+    source: str,
+) -> None:
+    """Add results that came after the end, and say whether the model has aged."""
+    plan = _parse_plan(json.loads(row["plan"]))
+    periods = aging.add(json.loads(row["periods"]), increment, aging.period_units(plan))
+    totals = [_totals({"share": 0, **p}) for p in periods]
+    judged = [aging.Period(t.candidate, t.control) for t in totals]
+    health = aging.watch(plan, _live(row), judged, plan.holdback)
+    text = canonical(health.to_dict())
+    before = json.loads(row["health"])["word"] if row["health"] else None
+    detail = {"key": key, "period": len(periods) - 1, "source": source, **increment}
+    add_event(
+        db, actor, "rollout.watched", row["id"], {**detail, "health_sha256": text_digest(text)}
+    )
+    db.execute(
+        "UPDATE rollouts SET periods = ?, health = ?, updated_at = ? WHERE id = ?",
+        (canonical(periods), text, now(), row["id"]),
+    )
+    news = {"aged": "rollout.aged", "mismatch": "rollout.watch_mismatch"}.get(health.word)
+    if news and health.word != before:
+        add_event(db, actor, news, row["id"], {"reason": health.reason})
 
 
 def _add_increment(
@@ -603,11 +681,20 @@ def observe(
                     "This key was already used with different numbers. Use a new key for new data."
                 )
             return _view(db, row)
-        _running(row)
-        if stage is not None and stage != row["stage"]:
-            raise Conflict(f"The rollout is at stage {row['stage']}, not {stage}")
+        if row["watching"]:
+            # A missing stage could hide users that were split at the last share of the rollout.
+            if stage != _report_stage(row):
+                raise Conflict(
+                    "This rollout has finished and is now watched. Send results of users who were "
+                    f"routed since then, with stage {_report_stage(row)}"
+                )
+        else:
+            _running(row)
+            if stage is not None and stage != row["stage"]:
+                raise Conflict(f"The rollout is at stage {row['stage']}, not {stage}")
         db.execute("INSERT INTO observations VALUES (?, ?, ?, ?)", (rollout_id, key, digest, now()))
-        _add_increment(db, row, increment, key, actor, "reported")
+        save = _watch if row["watching"] else _add_increment
+        save(db, row, increment, key, actor, "reported")
         return _view(db, _row(db, rollout_id))
 
 
@@ -631,12 +718,26 @@ def abort(store: Store, rollout_id: str, reason: str, actor: str) -> dict[str, A
     if not 1 <= len(reason) <= 500:
         raise ContractError("Give a reason of 1 to 500 characters")
     with store.write() as db:
-        _running(_row(db, rollout_id))
+        row = _row(db, rollout_id)
+        if not row["watching"]:
+            _running(row)
         db.execute(
-            "UPDATE rollouts SET state = 'aborted', updated_at = ? WHERE id = ?",
+            "UPDATE rollouts SET state = 'aborted', watching = 0, updated_at = ? WHERE id = ?",
             (now(), rollout_id),
         )
         add_event(db, actor, "rollout.aborted", rollout_id, {"reason": reason})
+        return _view(db, _row(db, rollout_id))
+
+
+def end_watch(store: Store, rollout_id: str, actor: str) -> dict[str, Any]:
+    """Give the new model to everyone, also to those who were held back. This cannot be undone."""
+    with store.write() as db:
+        if not _row(db, rollout_id)["watching"]:
+            raise Conflict("Nobody is held back in this rollout")
+        db.execute(
+            "UPDATE rollouts SET watching = 0, updated_at = ? WHERE id = ?", (now(), rollout_id)
+        )
+        add_event(db, actor, "rollout.watch_ended", rollout_id, {})
         return _view(db, _row(db, rollout_id))
 
 
@@ -671,9 +772,10 @@ def simulate_traffic(store: Store, rollout_id: str, effect: str, actor: str) -> 
         row = _row(db, rollout_id)
         if row["origin"] != "demo":
             raise Conflict("Only rollouts of demo evaluations can be simulated")
-        _running(row)
+        if not row["watching"]:
+            _running(row)
         plan = json.loads(row["plan"])
-        share = plan["stages"][row["stage"]]
+        share = share_of(row)
         report = json.loads(
             db.execute(
                 "SELECT report FROM evaluations WHERE id = ?", (row["evaluation_id"],)
@@ -682,7 +784,7 @@ def simulate_traffic(store: Store, rollout_id: str, effect: str, actor: str) -> 
         limits = {m["name"]: m["min_improvement"] for m in json.loads(row["metrics"])}
         # Enough candidate units to clear a stage in one step, split the way a router would.
         wanted = min(max(2 * plan["min_units_per_stage"], 1000), 1_000_000)
-        units = round(wanted / share)
+        units = round(wanted / (1 - share if row["watching"] else share))
         treated = int(rng.binomial(units, share))
         counts = {"candidate": treated, "control": units - treated}
         increment: dict[str, dict[str, Any]] = {
@@ -710,5 +812,6 @@ def simulate_traffic(store: Store, rollout_id: str, effect: str, actor: str) -> 
                 hits = float(rng.binomial(n, min(max(rate, 0.001), 0.999)))
                 increment[name]["total"].append(hits)
                 increment[name]["total_squares"].append(hits)  # outcomes are 0 or 1
-        _add_increment(db, row, increment, f"simulated-{uuid.uuid4().hex}", actor, effect)
+        save = _watch if row["watching"] else _add_increment
+        save(db, row, increment, f"simulated-{uuid.uuid4().hex}", actor, effect)
         return _view(db, _row(db, rollout_id))

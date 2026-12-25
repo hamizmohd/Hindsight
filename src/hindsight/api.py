@@ -840,6 +840,11 @@ def create_app(
     def abort(rollout_id: str, body: Abort, who: Submitter) -> dict[str, Any]:
         return service.abort(store, rollout_id, body.reason, who.name)
 
+    @app.post("/api/rollouts/{rollout_id}/end-watch")
+    def end_watch(rollout_id: str, who: Submitter) -> dict[str, Any]:
+        """The users who kept the old model get the new one too. This cannot be undone."""
+        return service.end_watch(store, rollout_id, who.name)
+
     @app.post("/api/rollouts/{rollout_id}/routers")
     def report(rollout_id: str, body: RouterReport, who: RouterRole) -> dict[str, Any]:
         """A router says what it did, and is told what to do. Repeating a report is harmless."""

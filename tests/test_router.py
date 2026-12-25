@@ -141,7 +141,7 @@ def test_age_counts_from_the_question_and_survives_sleep_and_clock_changes(route
         {"traffic_share": "0.9"},
         {"traffic_share": None},
         {"state": "paused", "traffic_share": 0.9},
-        {"state": "completed", "traffic_share": 0.9},
+        {"state": "completed", "traffic_share": 0.4},
         {"id": "r2", "traffic_share": 0.9},
     ],
 )

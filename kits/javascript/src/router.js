@@ -7,13 +7,16 @@ const ENDED = ["rolled_back", "aborted"];
 const AFTER = 600; // seconds of reports after the end, to show that no request went the wrong way
 const CANNOT_REPORT = [403, 404, 405, 501]; // a key that may only read, or an older server
 
+/** Whether nothing can change any more. A holdback can still end, and so can its model. */
+const isFinal = (seen) => ENDED.includes(seen.state) || (seen.state === "completed" && seen.share === 1);
+
 /** The share and the state, or an error. A strange answer is no answer. */
 function understand(view, rolloutId) {
   const { id, state, traffic_share: share } = view;
   if (id !== rolloutId) throw new ReportError("The server described another rollout");
   if (ENDED.includes(state)) return { share: 0, state };
   if (typeof share !== "number" || !(share >= 0 && share <= 1)) throw new ReportError("The server gave no usable traffic share");
-  if (state === "running" || (state === "completed" && share === 1)) return { share, state };
+  if (state === "running" || (state === "completed" && share >= 0.5)) return { share, state }; // half is the largest holdback
   throw new ReportError("The server's rollout description is not understood");
 }
 
@@ -55,7 +58,7 @@ export class Router {
   }
 
   #trusted() {
-    const seen = this.#seen;
+    const seen = this.#seen; // a finished rollout keeps its share: the old model may not be ready for everyone
     return seen && (seen.state !== "running" || this.#age(seen) <= this.maxAge) ? seen : null;
   }
 
@@ -72,7 +75,7 @@ export class Router {
     if (seen) {
       try {
         arm = assign(unitId, this.rolloutId, seen.share);
-        counts = seen.state === "running";
+        counts = !isFinal(seen);
       } catch (e) {
         if (unitId && !this.#warned) {
           this.#warned = true;
@@ -136,7 +139,7 @@ export class Router {
       try {
         const [view, epoch] = await this.#ask();
         const heard = understand(view, this.rolloutId);
-        if (!this.#seen || this.#seen.state === "running") this.#seen = { ...heard, at }; // a stop stays a stop
+        if (!this.#seen || !isFinal(this.#seen)) this.#seen = { ...heard, at }; // a stop stays a stop
         told = epoch;
       } catch (e) {
         problem = ` (${e.message})`;
@@ -151,7 +154,7 @@ export class Router {
   }
 
   #follow() {
-    const seen = this.#seen, final = seen && seen.state !== "running";
+    const seen = this.#seen, final = seen && isFinal(seen);
     if (this.#closed || (final && (!this.#reports || this.#age(seen) > AFTER))) return;
     this.#timer = setTimeout(() => this.look().then(() => this.#follow()), this.refresh * 1000);
     this.#timer.unref?.(); // following alone must not keep a program running
