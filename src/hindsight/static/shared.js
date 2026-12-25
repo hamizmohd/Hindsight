@@ -67,6 +67,10 @@ export const weakSpots = (r) => (r.metrics ?? []).filter((m) => {
 
 /** What one rollout needs from a person now, as [tone, words]. */
 export function advice(r) {
+  if (r.watching) {
+    return { aged: ["bad", "The new model has aged"], mismatch: ["bad", "Traffic split is wrong"], good: ["good", "Completed, and still better"] }[r.health?.word] ??
+      ["neutral", "Completed, still being watched"];
+  }
   if (r.state !== "running") return null;
   if (r.decision?.split_mismatch) return ["bad", "Traffic split is wrong"];
   if (silent(r)) return ["warn", "No new results"];
@@ -104,7 +108,7 @@ export async function demoButtons(ctx, problem, project) {
 export const rolloutReason = (r, waiting) => r.state === "aborted"
   ? "Stopped by a person. Your router should send no traffic to the new model."
   : r.state === "rolled_back" && failedNames(r).length ? `${failedNames(r).join(" and ")} got clearly worse than allowed on live traffic.`
-    : plain(r.decision?.reason ?? waiting);
+    : r.watching && r.health ? r.health.reason : plain(r.decision?.reason ?? waiting);
 
 export const failedNames = (r) => (r.decision?.metrics ?? []).filter((m) => m.outcome === "fail").map((m) => m.name);
 

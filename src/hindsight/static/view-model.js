@@ -85,7 +85,7 @@ function rules(m) {
       el("p", {}, el("a", { href: reportHref(r.id) }, "First evaluation with these rules")))))));
 }
 
-const TONES = { "rollout.rolled_back": "bad", "rollout.split_mismatch": "bad", "rollout.router_problem": "bad", "evaluation.failed": "bad",
+const TONES = { "rollout.rolled_back": "bad", "rollout.split_mismatch": "bad", "rollout.router_problem": "bad", "rollout.aged": "bad", "rollout.watch_mismatch": "bad", "evaluation.failed": "bad",
   "rollout.completed": "good", "release.approved": "good", "rollout.router_followed": "good", "rollout.router_checked": "good" };
 
 function timeline(m) {

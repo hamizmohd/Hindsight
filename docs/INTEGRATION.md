@@ -325,6 +325,32 @@ reporter.flush()  # every few minutes; safe to repeat after errors
 - The reporter keeps its state in memory. After a restart, users not yet sent are lost, and users
   already sent would be counted again if you replayed their events. Do not replay.
 
+### Afterwards: notice when the model ages
+
+Models age: customers, prices and seasons change. Once everyone has the new model, nobody can tell that from a quiet
+month. So keep a few users on the old one, for example 5%:
+
+```
+hindsight rollout start <evaluation id> --holdback 0.05
+```
+
+After the rollout your router gets a share of 95% instead of 100%, and your reporter goes on. Nothing else changes in
+your code. Hindsight cuts the traffic into periods and says after each report whether the model is still better, has
+aged, or cannot be told. `hindsight rollout status` then also exits with 1 for an aged model, and an alert goes out.
+It never stops a finished model by itself. You choose: `rollout abort` returns to the old model, `rollout end-watch`
+gives the new one to everyone.
+
+- **The old model must stay ready** for as long as you hold users back. While Hindsight is silent, routers keep the
+  last share, because the old model may no longer be able to serve everyone.
+- **Update routers and reporters to 2.2 first.** Older ones do not understand a holdback and send everyone to the old
+  model once the rollout is finished.
+- **Without a reporter kit**, send `stage` as the number in `report_stage`, only for users who were routed since the
+  end, and each user once in a `period`. Both numbers are in `GET /api/rollouts/<id>`.
+- **A small holdback sees large declines only.** With 2,000 held-back users in a period and a conversion of 20%, a
+  model that fell from 3 points better to 5 points worse was found within a period, one that fell to 3 points worse in
+  three out of four cases within the second year, and one that fell to 1 point worse almost never. Hold back more
+  users, or raise `min_units_per_stage`, if that matters to you.
+
 ## Common mistakes
 
 | Mistake | What goes wrong |

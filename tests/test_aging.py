@@ -54,6 +54,14 @@ def test_only_recent_news_counts():
     assert words(BAD, GOOD)[0] == "good"
 
 
+def test_a_good_past_does_not_hide_a_weak_present():
+    weaker = period(0.048, 0.05)
+    assert words(GOOD, weaker) == ("unclear", ["good", "unclear"])
+    assert "weaker" in watch(PLAN, CONV, [GOOD, weaker], HOLD).reason
+    assert words(GOOD, period(0.052, 0.05))[0] == "good"
+    assert words(GOOD, Period(arm(900, 40), arm(50, 5)))[0] == "good"  # too few to say anything
+
+
 def test_the_budget_is_never_overspent():
     parts = [spend(0.05, k) for k in range(100_000)]
     assert sum(parts) < 0.05 and math.isclose(sum(parts), 0.05, rel_tol=1e-4)

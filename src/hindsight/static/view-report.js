@@ -225,6 +225,7 @@ function launch(ctx, item) {
   const stages = el("input", { type: "text", value: "1, 5, 25, 50" });
   const units = el("input", { type: "number", value: "500", min: "2", step: "1", required: true });
   const alpha = el("input", { type: "number", value: "0.05", min: "0.001", max: "0.25", step: "0.001", required: true });
+  const kept = el("input", { type: "number", value: "0", min: "0", max: "50", step: "any", required: true });
   // This multiplies every tolerated loss, so a guess taken from a long log could excuse real harm.
   const each = el("input", { type: "number", value: loose.length && logged > 1.5 ? "" : String(logged), min: "1", step: "any", required: true });
   const effect = el("p", { class: "sub", role: "status" });
@@ -258,21 +259,24 @@ function launch(ctx, item) {
     el("details", {}, summary,
       el("div", { class: "form" }, field("plan-stages", "Traffic steps, in percent", stages, "Rising values below 100."),
         field("plan-units", `Fewest ${plural(unit)} in each group per step`, units),
-        field("plan-alpha", "Risk of stopping a good model", alpha, "0.05 means 5%."))),
+        field("plan-alpha", "Risk of stopping a good model", alpha, "0.05 means 5%."),
+        field("plan-holdback", `Afterwards, percent of ${plural(unit)} who keep the old model`, kept,
+          "0 gives everyone the new model. With 5, for example, Hindsight can tell when the new model ages."))),
     start);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const parsed = parseStages(stages.value);
     if (parsed.error) return busy(start, problem, () => { throw new Error(parsed.error); });
-    const first = percent(parsed.stages[0]);
+    const first = percent(parsed.stages[0]), held = Number(kept.value) / 100;
     const answer = await confirmDialog({ title: `Start the rollout at ${first}?`, confirm: "Start rollout", body: [
       `Your router should then send ${first} of ${plural(unit)} to the new model.`,
-      `Steps: ${[...parsed.stages, 1].map(percent).join(" → ")}, with at least ${count(Number(units.value))} ${plural(unit)} in each group per step.`,
+      `Steps: ${[...parsed.stages, 1 - held].map(percent).join(" → ")}, with at least ${count(Number(units.value))} ${plural(unit)} in each group per step.`,
       "An approval can be used for one rollout only, and these settings cannot change later."] });
     if (answer == null) return undefined;
     return busy(start, problem, async () => {
       const made = await ctx.api("/api/rollouts", { method: "POST", json: { evaluation_id: item.id,
         plan: { stages: parsed.stages, min_units_per_stage: Number(units.value), alpha: Number(alpha.value),
+          ...(held ? { holdback: held } : {}),
           ...(needed ? { decisions_per_unit: Number(each.value) } : {}) } } });
       location.hash = rolloutHref(made.id);
     });

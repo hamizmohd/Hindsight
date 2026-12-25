@@ -149,6 +149,34 @@ It uses a tenth of the error rate. In 2,000 simulated rollouts exactly at the li
 Harm beyond the limit rolls back at once, and that is final. Moving up a stage always needs a person
 or your own automation to ask for it.
 
+## After the rollout
+
+A model that serves everyone cannot be compared with anything. With a holdback, a small random share of users keeps
+the old model, so the comparison stays randomised and concurrent.
+
+One average over the whole time would hide a decline that begins late. Traffic is therefore cut into periods, by the
+number of users and never by their results, and each period is judged alone with the same kind of interval as a
+rollout. Period *k* may spend α/((k+1)(k+2)) of the allowed error, which adds up to α however long it goes on. This
+needs no independence between periods, and there is none: the same users come back.
+
+Measured over 24 periods with α = 5%, 4,000 models per row (`python benchmarks/aging_calibration.py`):
+
+| | Hindsight | ordinary tests at every look |
+|---|---|---|
+| a model exactly at its limit, called aged | 0.3% | 97.8% |
+| the same, with the same users in every period | 0.4% | 83.9% |
+
+| the model was 3 points better and falls to | called aged | median delay | one long average |
+|---|---|---|---|
+| 5 points worse, in period 4 | 100% | 0.5 periods | 3.3 periods |
+| 5 points worse, in period 13 | 100% | 0.6 periods | 9.9 periods |
+| 3 points worse, in period 4 | 97% | 2.0 periods | 5.8 periods |
+| 3 points worse, in period 13 | 76% | 3.8 periods | almost never found |
+| 1 point worse, in period 4 | 2% | 3.0 periods | 37% found, after 17.8 periods |
+
+The last row is the price: a slight decline stays unseen unless more users are held back. Later periods also need
+stronger evidence than early ones.
+
 ## Recomputing a verdict
 
 A saved report names the hashes of its files and everything else the verdict depended on: the policy, how many

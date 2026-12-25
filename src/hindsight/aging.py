@@ -35,6 +35,7 @@ import numpy as np
 
 from .errors import ContractError
 from .rollout import (
+    MIN_ARM_UNITS,
     ArmTotals,
     LiveMetric,
     MetricStatus,
@@ -48,6 +49,7 @@ from .rollout import (
 )
 
 ARMS = ("candidate", "control")
+WEAKER = "The period before was good, but the newest results look weaker. Not clear yet."
 PERIOD_STAGES = 4  # a period holds as many units as this many smallest stages of the rollout
 
 
@@ -136,6 +138,16 @@ def _reason(word: str, status: PeriodStatus) -> str:
     return "The newest results neither confirm that the model still meets its limits nor deny it."
 
 
+def _looks_weak(metrics: Sequence[LiveMetric], period: Period, status: PeriodStatus) -> bool:
+    """Not proof of anything, but reason enough not to call the model good on older results."""
+    if min(period.candidate.count, period.control.count) < MIN_ARM_UNITS:
+        return False
+    return any(
+        s.estimate is not None and s.estimate < m.min_improvement
+        for m, s in zip(metrics, status.metrics, strict=True)
+    )
+
+
 def add(
     periods: list[dict[str, Any]], increment: Mapping[str, Mapping[str, Any]], units: int
 ) -> list[dict[str, Any]]:
@@ -164,7 +176,8 @@ def watch(
     """Judge a finished rollout from all its periods, oldest first. The last one may be open.
 
     The newest period that says something counts, but only the open one or the one before it.
-    What is older does not describe the model of today.
+    What is older does not describe the model of today. An earlier good period does not count
+    while the newest results look weaker than a limit.
     """
     check_metrics(metrics)
     check_holdback(holdback)
@@ -172,4 +185,6 @@ def watch(
         raise ContractError("There is no period to judge yet")
     seen = tuple(judge_period(plan, metrics, p, k, holdback) for k, p in enumerate(periods))
     said = next((p for p in reversed(seen[-2:]) if p.word != "unclear"), seen[-1])
+    if said.word == "good" and _looks_weak(metrics, periods[-1], seen[-1]):
+        return Health("unclear", WEAKER, seen)
     return Health(said.word, _reason(said.word, said), seen)

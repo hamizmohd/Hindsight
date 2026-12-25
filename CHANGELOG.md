@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.0 (in progress)
+
+**Before you upgrade, copy your database file.** It is upgraded when 2.2.0 first opens it, and 2.1.0 cannot open it
+afterwards.
+
+- Keep watching after a rollout: with a holdback, for example 5% of users who keep the old model, Hindsight says when
+  the new model has aged. Each period is judged on its own, so a late decline is not averaged away. A model that keeps
+  meeting its limits is falsely called aged with a chance of at most 5% in its whole life, not per look.
+- **Update your routers and reporters before you use a holdback.** Those of 2.1.0 do not understand one, and send
+  everyone to the old model once the rollout is finished.
+
 ## 2.1.0 (25 December 2026)
 
 **Before you upgrade, copy your database file.** It is upgraded when 2.1.0 first opens it, and 2.0.0 cannot open it

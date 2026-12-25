@@ -140,6 +140,7 @@ v1 databases must open and migrate (`PRAGMA user_version`).
 | POST /api/rollouts/{id}/abort | submitter | `{"reason"}` |
 | GET /api/models/{project}?name= | viewer | every evaluation, rollout, change of rules and event of one model |
 | POST /ofrep/v1/evaluate/flags, .../flags/{rollout id} | viewer | OpenFeature Remote Evaluation Protocol; the key may also come as `X-API-Key` |
+| POST /api/rollouts/{id}/end-watch | submitter | ends the holdback of a finished rollout: everyone gets the new model |
 | POST /api/rollouts/{id}/routers | router | `{"router","state","share","candidate","control","without_id","max_age","name","leaving"}`, requests since its last change; answers `{"id","state","stage","traffic_share"}` |
 | POST /api/rollouts/{id}/router-checked | submitter | none; a person confirms that a stopped model gets no traffic |
 | POST /api/rollouts/{id}/simulate | submitter | demo evaluations only: `{"effect":"good"|"harmful"}` adds one realistic increment |
