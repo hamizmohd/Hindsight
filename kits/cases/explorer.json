@@ -1,0 +1,115 @@
+[
+ {
+  "actions": [
+   "a",
+   "b",
+   "c"
+  ],
+  "scores": [
+   0.2,
+   1.5,
+   1.5
+  ],
+  "options": {},
+  "allowed": null,
+  "probabilities": {
+   "a": 0.042333333333333334,
+   "b": 0.47883333333333333,
+   "c": 0.47883333333333333
+  }
+ },
+ {
+  "actions": [
+   "a",
+   "b",
+   "c"
+  ],
+  "scores": [
+   0.2,
+   1.5,
+   1.5
+  ],
+  "options": {
+   "epsilon": 0.3,
+   "floor": 0.05
+  },
+  "allowed": null,
+  "probabilities": {
+   "a": 0.13500000000000004,
+   "b": 0.43250000000000005,
+   "c": 0.43250000000000005
+  }
+ },
+ {
+  "actions": [
+   "a",
+   "b",
+   "c"
+  ],
+  "scores": [
+   0.2,
+   1.5,
+   1.5
+  ],
+  "options": {
+   "epsilon": 0.0
+  },
+  "allowed": [
+   "a",
+   "c"
+  ],
+  "probabilities": {
+   "a": 0.01,
+   "b": 0.0,
+   "c": 0.99
+  }
+ },
+ {
+  "actions": [
+   "a",
+   "b",
+   "c"
+  ],
+  "scores": [
+   0.2,
+   1.5,
+   1.5
+  ],
+  "options": {
+   "strategy": "softmax",
+   "temperature": 0.5
+  },
+  "allowed": null,
+  "probabilities": {
+   "a": 0.04473282002170855,
+   "b": 0.4776335899891457,
+   "c": 0.4776335899891457
+  }
+ },
+ {
+  "actions": [
+   "a",
+   "b",
+   "c"
+  ],
+  "scores": [
+   0.2,
+   1.5,
+   1.5
+  ],
+  "options": {
+   "strategy": "softmax",
+   "temperature": 0.001,
+   "floor": 0.02
+  },
+  "allowed": [
+   "a",
+   "b"
+  ],
+  "probabilities": {
+   "a": 0.02,
+   "b": 0.98,
+   "c": 0.0
+  }
+ }
+]

@@ -353,7 +353,8 @@ class DecisionLogger:
                 for number, raw in enumerate(handle, 1):
                     complete = raw.endswith(b"\n")
                     try:
-                        record = json.loads(raw.decode("utf-8"))
+                        # JavaScript writes 1.0 as 1, and a very large one would not fit a column.
+                        record = json.loads(raw.decode("utf-8"), parse_int=float)
                         float(record["at"])
                         if not isinstance(record["id"], str) or not isinstance(record[body], dict):
                             raise ValueError("wrong types")

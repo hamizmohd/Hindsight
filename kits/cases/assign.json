@@ -1,0 +1,242 @@
+[
+ {
+  "unit": "u1",
+  "salt": "r1",
+  "position": 0.8546813359125651
+ },
+ {
+  "unit": "42",
+  "salt": "r1",
+  "position": 0.8682541329117021
+ },
+ {
+  "unit": " ",
+  "salt": "r1",
+  "position": 0.32935365729728117
+ },
+ {
+  "unit": "a b",
+  "salt": "r1",
+  "position": 0.5681116829354402
+ },
+ {
+  "unit": "quote\"\\/",
+  "salt": "r1",
+  "position": 0.7999124409494083
+ },
+ {
+  "unit": "line\nbreak\ttab\u0001\u007f",
+  "salt": "r1",
+  "position": 0.2791813890670385
+ },
+ {
+  "unit": "\u00e9",
+  "salt": "r1",
+  "position": 0.10362681536291274
+ },
+ {
+  "unit": "\u0928\u092e\u0938\u094d\u0924\u0947",
+  "salt": "r1",
+  "position": 0.05371625197386076
+ },
+ {
+  "unit": "\u7528\u6237",
+  "salt": "r1",
+  "position": 0.846604246427051
+ },
+ {
+  "unit": "\ud83d\ude00",
+  "salt": "r1",
+  "position": 0.6616530099665969
+ },
+ {
+  "unit": "\u2028",
+  "salt": "r1",
+  "position": 0.6090190280224479
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "r1",
+  "position": 0.5646665647164685
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "r1",
+  "position": 0.8574439059889001
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "r1",
+  "position": 0.3160495771791615
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "r1",
+  "position": 0.4379316235030556
+ },
+ {
+  "unit": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+  "salt": "r1",
+  "position": 0.991688187593884
+ },
+ {
+  "unit": "u1",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.19733465225440971
+ },
+ {
+  "unit": "42",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.863313724375696
+ },
+ {
+  "unit": " ",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.5589950552116311
+ },
+ {
+  "unit": "a b",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.4937477094192756
+ },
+ {
+  "unit": "quote\"\\/",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.6131139444138204
+ },
+ {
+  "unit": "line\nbreak\ttab\u0001\u007f",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.44925082011718864
+ },
+ {
+  "unit": "\u00e9",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.5923154015703118
+ },
+ {
+  "unit": "\u0928\u092e\u0938\u094d\u0924\u0947",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.7107389576062632
+ },
+ {
+  "unit": "\u7528\u6237",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.6914978985897163
+ },
+ {
+  "unit": "\ud83d\ude00",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.6608514943135533
+ },
+ {
+  "unit": "\u2028",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.1018752429347467
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.7454017820486046
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.1935699975116234
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.21260240359831328
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.43161155135007534
+ },
+ {
+  "unit": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+  "salt": "2d8a0e9f6055402b74c01010d6141566",
+  "position": 0.5270881100422524
+ },
+ {
+  "unit": "u1",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.04472202061867048
+ },
+ {
+  "unit": "42",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.22684549244154595
+ },
+ {
+  "unit": " ",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.1861898949903874
+ },
+ {
+  "unit": "a b",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.2959132069201219
+ },
+ {
+  "unit": "quote\"\\/",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.7664128393853971
+ },
+ {
+  "unit": "line\nbreak\ttab\u0001\u007f",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.32511590980675775
+ },
+ {
+  "unit": "\u00e9",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.7802731255048999
+ },
+ {
+  "unit": "\u0928\u092e\u0938\u094d\u0924\u0947",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.514359972218444
+ },
+ {
+  "unit": "\u7528\u6237",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.7174516370603213
+ },
+ {
+  "unit": "\ud83d\ude00",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.29394967437073183
+ },
+ {
+  "unit": "\u2028",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.3144204310985539
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.43227742566979077
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.7733225800630125
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.3662226016160052
+ },
+ {
+  "unit": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.7822675099715868
+ },
+ {
+  "unit": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+  "salt": "\u043a\u043b\u044e\u0447",
+  "position": 0.8883207434866424
+ }
+]
