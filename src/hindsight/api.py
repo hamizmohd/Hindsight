@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, approvals, flags, following, policies, quantiles, service
+from . import __version__, approvals, flags, following, models, policies, quantiles, service
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
@@ -620,6 +620,14 @@ def create_app(
     @app.get("/api/evaluations/{run_id}/report.html")
     def html_report(run_id: str, _: Viewer) -> Response:
         return download(run_id, "html", "text/html; charset=utf-8", report_html)
+
+    @app.get("/api/models/{project}")
+    def model(
+        project: str, name: Annotated[str, Query(min_length=1, max_length=200)], _: Viewer
+    ) -> dict[str, Any]:
+        """Every verdict and rollout of the model with this name, and how its rules changed."""
+        close_runs()
+        return models.story(store, project, name)
 
     def known_fields(*allowed: str) -> Any:
         """A misspelt optional field must not be dropped: it would file the run in the wrong

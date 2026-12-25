@@ -324,6 +324,16 @@ def list_rollouts(
         return [_view(db, _row(db, r["id"]), history=False) for r in ids]
 
 
+def rollouts_of(db: sqlite3.Connection, runs: list[str]) -> list[dict[str, Any]]:
+    """The rollouts of these evaluations, newest first."""
+    marks = ",".join("?" * len(runs))
+    ids = db.execute(
+        f"SELECT id FROM rollouts WHERE evaluation_id IN ({marks}) ORDER BY seq DESC",  # noqa: S608
+        runs,
+    ).fetchall()
+    return [_view(db, _row(db, r["id"]), history=False) for r in ids]
+
+
 def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any]) -> float:
     """Release limits are per decision, but live results are totals per unit, such as a user.
 

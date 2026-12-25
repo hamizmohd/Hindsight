@@ -3,7 +3,7 @@ import { bandChart, miniScales } from "./charts.js";
 import { action, bigState, busy, confirmDialog, crumbs, el, errorBox, facts, outcome, outcomeWord, roleText, section,
   stateTone, stateWord, status, swap, table, toast, when } from "./dom.js";
 import { ago, count, counted, dateTime, isNum, percent, plural, reader, unitName, dated, listed } from "./format.js";
-import { EFFECT, advice, effect, failedNames, plain, results, reportHref, rolloutReason, silent, unconfirmed, weakSpots } from "./shared.js";
+import { EFFECT, advice, effect, failedNames, modelHref, plain, results, reportHref, rolloutReason, silent, unconfirmed, weakSpots } from "./shared.js";
 
 const POLL_MS = 5000;
 
@@ -169,7 +169,7 @@ function view(ctx, r, controls) {
   const now = advice(r);
   return [
     el("div", { class: "page-head" }, el("div", {}, crumbs("#/rollouts", "Rollouts"), el("h1", { "data-key": "title", tabindex: -1 }, r.name),
-      el("p", { class: "sub" }, "Last update ", when(r.updated_at))),
+      el("p", { class: "sub" }, "Last update ", when(r.updated_at), " · ", el("a", { href: modelHref(r), "data-key": "model" }, "All about this model"))),
     el("a", { class: "button", href: reportHref(r.evaluation_id), "data-key": "report" }, "Evaluation report")),
     el("div", { class: `slip ${now?.[0] ?? stateTone(r.state)}${r.state === "rolled_back" ? " rolled-back" : ""}` },
       el("div", {}, el("h2", { class: "verdict" }, now ? status(...now) : bigState(r.state)),

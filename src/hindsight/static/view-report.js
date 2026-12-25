@@ -5,7 +5,7 @@ import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, lo
   status, table, tabs, toast, verdictTone, verdictWord, when } from "./dom.js";
 import { count, counted, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
 import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection } from "./report-parts.js";
-import { approvalCount, EFFECT, effect, policyHref, results, rolloutHref } from "./shared.js";
+import { approvalCount, EFFECT, effect, modelHref, policyHref, results, rolloutHref } from "./shared.js";
 import { saveForm } from "./view-policy.js";
 
 export async function reportView(ctx) {
@@ -77,7 +77,8 @@ function head(item) {
   };
   return el("div", { class: "page-head" },
     el("div", {}, crumbs("#/evaluations", "Evaluations"), el("h1", {}, item.name),
-      el("p", { class: "sub" }, `${dateTime(item.created_at)} · ${item.project ?? "default"} · `, el("span", { class: "mono" }, short))),
+      el("p", { class: "sub" }, `${dateTime(item.created_at)} · ${item.project ?? "default"} · `, el("span", { class: "mono" }, short), " · ",
+        el("a", { href: modelHref(item) }, "All about this model"))),
     el("details", {}, el("summary", {}, "Download report"),
       el("div", { class: "actions", role: "group", "aria-label": "Download as" },
         save("HTML", "html"), save("Markdown", "md"), save("JSON", "json"))),
