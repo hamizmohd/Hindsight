@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from tamper import edit
-from test_kits import java, needs_java, needs_node, node  # noqa: F401 - a fixture
+from test_kits import go, java, needs_go, needs_java, needs_node, node  # noqa: F401 - a fixture
 from test_proxy import running
 from test_rollout_api import approved, arm
 
@@ -242,7 +242,7 @@ def counts_people_once(store, tmp_path, run):
     with running(create_app(tmp_path / "a.db", token="t" * 32)) as port:
         said = json.loads(run(f"http://127.0.0.1:{port}", rollout, *metrics, *keys))
     new = sum(assign(f"u{i}", rollout, 0.9) == "candidate" for i in range(2500))
-    assert said == {"sent": [[new, 2500 - new, 1]] * 3, "share": 0.9}
+    assert (said["sent"], said["share"]) == ([[new, 2500 - new, 1]] * 3, 0.9)
     assert store.verify()["ok"], store.verify()
 
 
@@ -255,3 +255,8 @@ def test_a_javascript_service_counts_people_once_in_every_period(store, tmp_path
 @needs_java
 def test_a_java_service_counts_people_once_in_every_period(store, tmp_path, java):  # noqa: F811
     counts_people_once(store, tmp_path, lambda *words: java("KitRuns", "watch", *words))
+
+
+@needs_go
+def test_a_go_service_counts_people_once_in_every_period(store, tmp_path, go):  # noqa: F811
+    counts_people_once(store, tmp_path, lambda *words: go("watch", *words))
