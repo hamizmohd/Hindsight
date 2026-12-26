@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.1 (in progress)
+
+The database does not change.
+
+- On Windows, `hindsight serve` and `hindsight route` could hang when they were told to stop, if someone's connection had
+  just been cut. They now stop after 30 seconds at the latest, also on other systems. Longer requests end then.
+
 ## 2.7.0 (26 December 2026)
 
 The database does not change.

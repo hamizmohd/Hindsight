@@ -700,10 +700,15 @@ def _serve(host: str, port: int, db: Path | str) -> int:
     )
     if host in LOOPBACK:
         print(f"Open http://localhost:{port} in your browser.", file=sys.stderr, flush=True)
-    config = uvicorn.Config(app, host=host, port=port)
+    config = uvicorn.Config(app, host=host, port=port, timeout_graceful_shutdown=STOPPING)
     logging.getLogger("uvicorn.access").addFilter(_without_codes)
     uvicorn.Server(config).run(sockets=_loopback_sockets(port) if host in LOOPBACK else None)
     return 0
+
+
+# Seconds for open requests when a server stops. Without a limit it can wait for ever on Windows,
+# where Python sometimes forgets to count a connection as closed that the other side cut.
+STOPPING = 30
 
 
 def _route(args: argparse.Namespace) -> int:
@@ -752,6 +757,7 @@ def _route(args: argparse.Namespace) -> int:
         access_log=False,  # it would keep every visitor's address
         ws="none",
         lifespan="on",
+        timeout_graceful_shutdown=STOPPING,
         proxy_headers=False,
         server_header=False,
         date_header=False,
