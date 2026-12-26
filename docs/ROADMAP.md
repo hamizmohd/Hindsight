@@ -1,7 +1,7 @@
 # Roadmap
 
 Version 1 answered one question well: may this model go live? The work since removes the reasons why a team
-could not use it. Version 2.7.1 has everything that is ticked below. Each milestone closes a gap named in
+could not use it. Version 2.8.0 has everything that is ticked below. Each milestone closes a gap named in
 [COMPARISON.md](COMPARISON.md) or found while preparing real logs.
 
 Two rules hold throughout: everything stays free and runs on your own computer, and nothing ships without a

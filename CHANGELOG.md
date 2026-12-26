@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.8.0 (in progress)
+## 2.8.0 (26 December 2026)
 
 The database does not change. These faults were found by testing every verdict with rare failures, small groups and
 harm that starts late. If you approved a model with a rare yes/no guardrail or with group limits, judge its log again.
