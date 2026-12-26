@@ -15,6 +15,8 @@ export const WORDS = {
   "rollout.split_mismatch": "Wrong traffic split found", "rollout.watched": "Results since the rollout added",
   "rollout.aged": "The new model has aged", "rollout.watch_mismatch": "Wrong traffic split since the rollout",
   "rollout.watch_ended": "The new model given to everyone",
+  "recheck.started": "Re-checks started", "recheck.late": "No new log for a re-check",
+  "recheck.refused": "New log not usable", "recheck.stopped": "Re-checks stopped",
   "key.created": "Access key created", "key.revoked": "Access key revoked", "project.created": "Project created",
   "project.approvals_changed": "Approvals needed changed", "policy.saved": "Policy saved", "release.approved": "Approved for rollout",
   "release.withdrawn": "Approval withdrawn",

@@ -53,7 +53,7 @@ Hindsight says what the share should be. Something has to send the users.
 ## 6. After the rollout
 
 - [x] Keep watching a finished rollout, and say when the model has aged (2.2.0)
-- [ ] Judge the same model again on a schedule, as new logs arrive
+- [x] Judge the same model again on a schedule, as new logs arrive (2.2.0)
 - [x] A page per model: every verdict, rollout and limit it ever had
 
 ## 7. More than one server

@@ -6,6 +6,7 @@ import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, lo
 import { count, counted, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
 import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection } from "./report-parts.js";
 import { approvalCount, EFFECT, effect, modelHref, policyHref, results, rolloutHref } from "./shared.js";
+import { recheckNotes, strictness } from "./rechecks.js";
 import { saveForm } from "./view-policy.js";
 
 export async function reportView(ctx) {
@@ -63,7 +64,7 @@ function draw(ctx, item) {
   summary.append(...[current(r, bar), measures(r, read, failed.length), r.kind ? section("Not checked for this kind of decision",
     "Groups, changes over time and wrong probabilities are analysed only for single actions. Their absence here does not " +
     "mean they are fine.") : worst(r, read, hurt, () => bar.open("groups")), trust(r, bar)].filter(Boolean));
-  ctx.main.replaceChildren(head(item), slip(ctx, item, hurt, read), ...next(item), bar, ...parts.map(([, , node]) => node));
+  ctx.main.replaceChildren(head(item), slip(ctx, item, hurt, read), ...recheckNotes(ctx, item), ...next(item), bar, ...parts.map(([, , node]) => node));
 }
 
 function head(item) {
@@ -71,7 +72,7 @@ function head(item) {
   const save = (label, kind) => {
     const button = el("button", { type: "button", class: "button small" }, label);
     button.addEventListener("click", () => busy(button, problem, () => (kind === "json"
-      ? saveBlob(new Blob([JSON.stringify({ ...item, release: undefined, saved_policy: undefined }, null, 2)], { type: "application/json" }), `hindsight-${short}.json`)
+      ? saveBlob(new Blob([JSON.stringify({ ...item, release: undefined, saved_policy: undefined, rechecks: undefined }, null, 2)], { type: "application/json" }), `hindsight-${short}.json`)
       : download(`/api/evaluations/${id(item.id)}/report.${kind}`, `hindsight-${short}.${kind}`))));
     return button;
   };
@@ -157,7 +158,7 @@ function measures(r, read, failed) {
     primary: { name: m.name, ...m.dr, min_improvement: m.min_improvement } })));
   const n = r.policy?.statistics?.candidate_budget;
   return section("Requirements", failed ? "Data checks failed, so do not rely on these numbers."
-    : `Ranges are at ${percent(r.confidence)} confidence${n > 1 ? `, stricter than usual because this log may judge ${n} models` : ""}.`,
+    : `Ranges are at ${percent(r.confidence)} confidence${n > 1 ? `, stricter than usual because this log may judge ${n} models` : ""}.${strictness(r)}`,
   results("Requirements", [{ label: "Metric", row: true }, { label: "Today", num: true }, { label: "New model", num: true },
     ...EFFECT], r.metrics.map((m) => {
     const say = read(m, [m.dr.estimate, m.dr.low, m.dr.high]);
@@ -214,7 +215,7 @@ function launch(ctx, item) {
   if (item.rollout_id) {
     return el("div", { class: "actions" }, el("a", { class: "button primary", href: rolloutHref(item.rollout_id) }, "Open its rollout"));
   }
-  if (item.report.verdict !== "approve") return null;
+  if (item.report.verdict !== "approve" || item.rechecks?.blocked_by) return null;
   if (item.release && !item.release.ready) return approval(ctx, item);
   if (!ctx.can("submitter")) return el("p", { class: "muted" }, "A submitter or admin can start the rollout.");
   const r = item.report, d = r.diagnostics;

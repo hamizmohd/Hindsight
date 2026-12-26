@@ -351,6 +351,51 @@ gives the new one to everyone.
   three out of four cases within the second year, and one that fell to 1 point worse almost never. Hold back more
   users, or raise `min_units_per_stage`, if that matters to you.
 
+## 7. Check the model again on newer logs
+
+A verdict describes the log it was made from. While a model waits for its rollout, or when the first log could not
+settle the question, let Hindsight judge it again on every new log, by the same rules:
+
+```
+hindsight recheck start <evaluation id> --every 7
+```
+
+Then send each new log together with the same model's probabilities for it, from the job that exports it:
+
+```
+curl -f -H "Authorization: Bearer $HINDSIGHT_KEY" \
+  -F logs=@logs.parquet -F candidate=@candidate.parquet -F batch=2027-week-01 \
+  https://hindsight.example/api/rechecks/<re-check id>/logs
+```
+
+Without a server, `hindsight recheck judge <re-check id> --logs ... --candidate ...` does the same and ends with the
+exit codes of `evaluate`.
+
+**Or let the server fetch them.** Start it with `HINDSIGHT_INBOX` set to a folder, and give the re-check a name inside
+it with `--folder offers`. Each log is then a folder of its own:
+
+```
+<HINDSIGHT_INBOX>/offers/2027-week-01/logs.parquet
+<HINDSIGHT_INBOX>/offers/2027-week-01/candidate.parquet
+```
+
+- Files are judged once they have not changed for about 20 seconds. If yours take longer to write, write to a folder
+  whose name ends in `.tmp` and rename it when it is complete.
+- Hindsight only reads them. It never moves, changes or deletes your files.
+- A log that cannot be used is shown with the reason, and read again once its files change.
+
+What follows from a re-check:
+
+- **If the newest one blocks the model, no earlier approval can start a rollout.** Rollouts that already run are not
+  touched, because live results tell more than a log.
+- An alert goes out for every result, for a log that cannot be used, and when no new log came in time plus one day.
+- Judging often does not lead to a wrong answer by luck: each re-check may spend a smaller part of the allowed error.
+  Later ones therefore need somewhat clearer evidence. A log counts once, also under another name.
+
+Two limits. Hindsight cannot see whether the probabilities really come from the same model, so export them with the
+same model version. And the comparison is always with the system that made the log. Once the new model serves everyone,
+its own log cannot tell whether it ages: use a holdback for that.
+
 ## Common mistakes
 
 | Mistake | What goes wrong |

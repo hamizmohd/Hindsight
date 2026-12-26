@@ -2,10 +2,11 @@
 
 import { id } from "./api.js";
 import { bandChart } from "./charts.js";
-import { bigState, bigVerdict, crumbs, el, facts, pageHead, section, stateTone, status, table, verdictTone, verdictWord } from "./dom.js";
+import { bigState, bigVerdict, crumbs, el, facts, pageHead, section, stateTone, status, swap, table, verdictTone, verdictWord } from "./dom.js";
 import { ago, counted, dated, dateTime, isNum, listed, percent, reader } from "./format.js";
 import { evaluationList, plain, reportHref, rolloutHref, rolloutList, rolloutReason, unconfirmed } from "./shared.js";
 import { VERDICTS, WORDS } from "./view-audit.js";
+import { judging, recheckSection } from "./rechecks.js";
 import { changeTable } from "./view-policy.js";
 
 const SHOWN = 8;
@@ -13,18 +14,41 @@ const SAID = { approve: "approved", block: "blocked", insufficient_evidence: "no
 
 export async function modelView(ctx) {
   const [, project, name] = ctx.parts;
-  const m = await ctx.api(`/api/models/${id(project)}?name=${id(name)}`);
+  const load = () => ctx.api(`/api/models/${id(project)}?name=${id(name)}`);
+  let m = await load(), looks = 0;
+  const refresh = async (now) => {
+    const next = await load();
+    const typing = !now && (ctx.main.querySelector("form[data-dirty]") || document.querySelector("dialog[open]"));
+    if (typing || JSON.stringify(next) === JSON.stringify(m)) return;
+    m = next;
+    swap(ctx.main, ...page(ctx, m, refresh));
+  };
+  ctx.main.replaceChildren(...page(ctx, m, refresh));
+  if (ctx.params.has("recheck")) {
+    const form = ctx.main.querySelector('[data-key="start-recheck"]');
+    if (form) form.open = true;
+    form?.scrollIntoView({ block: "center" });
+  }
+  ctx.poll(async () => { // often while a log is being judged, otherwise now and then
+    const active = m.rechecks.find((c) => !c.stopped_at);
+    if (active && (judging(active) || ++looks % 10 === 0)) await refresh();
+    return true;
+  }, 1500);
+}
+
+function page(ctx, m, refresh) {
   const passed = m.evaluations.filter((e) => e.verdict === "approve").length;
-  ctx.main.replaceChildren(...[
+  return [
     crumbs("#/evaluations", "Evaluations"),
     pageHead(m.name, `${counted(m.total, "evaluation")} and ${counted(m.rollouts.length, "rollout")} since ${dateTime(m.since)}, in project ${m.project}.`),
     now(m, passed),
     trend(m),
     m.rollouts.length ? section("Rollouts", null, rolloutList(m.rollouts)) : null,
+    recheckSection(ctx, m, refresh),
     section("Evaluations", m.total > m.evaluations.length ? `The newest ${m.evaluations.length} of ${m.total}.` : null, evaluationList(m.evaluations)),
     rules(m),
     timeline(m),
-  ].filter(Boolean));
+  ].filter(Boolean);
 }
 
 /** The one fact that matters most: a rollout if there is one, otherwise the newest verdict. */
@@ -85,7 +109,7 @@ function rules(m) {
       el("p", {}, el("a", { href: reportHref(r.id) }, "First evaluation with these rules")))))));
 }
 
-const TONES = { "rollout.rolled_back": "bad", "rollout.split_mismatch": "bad", "rollout.router_problem": "bad", "rollout.aged": "bad", "rollout.watch_mismatch": "bad", "evaluation.failed": "bad",
+const TONES = { "rollout.rolled_back": "bad", "rollout.split_mismatch": "bad", "rollout.router_problem": "bad", "rollout.aged": "bad", "rollout.watch_mismatch": "bad", "recheck.late": "warn", "recheck.refused": "warn", "evaluation.failed": "bad",
   "rollout.completed": "good", "release.approved": "good", "rollout.router_followed": "good", "rollout.router_checked": "good" };
 
 function timeline(m) {
@@ -93,7 +117,8 @@ function timeline(m) {
   const row = (e) => {
     const tone = e.action === "evaluation.finished" ? verdictTone(e.detail.verdict) : TONES[e.action] ?? "neutral";
     const words = `${WORDS[e.action] ?? e.action}${VERDICTS[e.detail.verdict] ?? ""}${isNum(e.detail.share) ? `: ${percent(e.detail.share)} of traffic` : ""}`;
-    const href = e.action.startsWith("rollout.") ? rolloutHref(e.subject) : reportHref(e.subject);
+    const about = m.rechecks.find((c) => c.id === e.subject);
+    const href = about ? reportHref(about.evaluation_id) : e.action.startsWith("rollout.") ? rolloutHref(e.subject) : reportHref(e.subject);
     return [dateTime(e.at), el("div", {}, status(tone, words), e.detail.reason ? el("div", { class: "sub" }, plain(e.detail.reason)) : null), e.actor, el("a", { href, "aria-label": `Open: ${words}` }, "Open")];
   };
   const show = (events, caption) => table(caption, [{ label: "When", row: true }, { label: "What" }, { label: "By" }, { label: "" }],

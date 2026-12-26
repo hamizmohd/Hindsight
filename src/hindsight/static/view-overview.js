@@ -1,11 +1,16 @@
 import { el, empty, pageHead, section, status, swap, when } from "./dom.js";
 import { count, percent } from "./format.js";
-import { advice, approvalCount, demoButtons, evaluationList, reportHref, rolloutHref, rolloutList, silent, unconfirmed } from "./shared.js";
+import { recheckNeed } from "./rechecks.js";
+import { advice, approvalCount, demoButtons, evaluationList, reportHref, rolloutHref, rolloutList, modelHref, silent, unconfirmed } from "./shared.js";
 
 /** Rollouts that wait for a person, most urgent first. */
-function urgent(rollouts, waiting) {
+function urgent(rollouts, waiting, series) {
   const found = waiting.map((e) => [4, { id: e.id, name: e.name, updated_at: e.created_at }, "warn", "Waiting for approval",
     `${approvalCount(e)}. ${e.refusal ?? "You can approve it."}`, "Review", reportHref(e.id)]);
+  for (const c of series) {
+    const need = recheckNeed(c);
+    if (need) found.push([need[0] === "bad" ? 1 : 3, { id: c.id, name: c.name, updated_at: c.checks[0]?.created_at ?? c.created_at }, ...need, "Open", modelHref(c)]);
+  }
   for (const r of rollouts) {
     const open = r.state !== "running" && !r.router_checked ? unconfirmed(r) : null;
     if (r.state === "rolled_back" && !r.router_checked) {
@@ -38,20 +43,20 @@ export async function overviewView(ctx) {
 
 /** Draws the page unless nothing changed since `before`. Returns what it shows, or null on the first run. */
 async function draw(ctx, before) {
-  const [projects, recent, running, stopped, aborted, waiting] = await Promise.all([
+  const [projects, recent, running, stopped, aborted, waiting, series] = await Promise.all([
     ctx.api("/api/projects"), ctx.api("/api/evaluations?limit=6"),
     ctx.api("/api/rollouts?state=running&limit=200"), ctx.api("/api/rollouts?state=rolled_back&limit=200"),
     ctx.api("/api/rollouts?state=aborted&limit=200"),
-    ctx.api("/api/approvals"),
+    ctx.api("/api/approvals"), ctx.api("/api/rechecks?active=true"),
   ]);
   if (!recent.length) {
     if (!before) await firstRun(ctx);
     return null;
   }
-  const now = JSON.stringify([projects, recent, running, stopped, aborted, waiting, new Date().getHours()]);
+  const now = JSON.stringify([projects, recent, running, stopped, aborted, waiting, series, new Date().getHours()]);
   if (now === before) return now;
   const sum = (key) => projects.reduce((total, p) => total + (p[key] ?? 0), 0);
-  const needs = urgent([...stopped, ...aborted, ...running], waiting);
+  const needs = urgent([...stopped, ...aborted, ...running], waiting, series);
   const calm = running.filter((r) => !needs.some(([, n]) => n.id === r.id));
   const stat = (tone, word, key, verdict) => el("li", {},
     el("a", { href: `#/evaluations?verdict=${verdict}` }, el("b", {}, count(sum(key))), status(tone, word)));

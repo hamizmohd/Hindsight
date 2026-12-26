@@ -587,6 +587,7 @@ def create_app(
             "role": who.role,
             "version": __version__,
             "auth_required": request.state.auth_required,
+            "inbox": inbox is not None,
         }
 
     @app.get("/api/scenarios")

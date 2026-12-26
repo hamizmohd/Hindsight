@@ -177,6 +177,35 @@ Measured over 24 periods with α = 5%, 4,000 models per row (`python benchmarks/
 The last row is the price: a slight decline stays unseen unless more users are held back. Later periods also need
 stronger evidence than early ones.
 
+## The same model on newer logs
+
+A re-check repeats the evaluation on a newer log, by the policy text of the first one. Re-check *k*, from 0, may spend
+α/((k+1)(k+2)), the same division as above. So over a whole series, the chance of ever approving a bad model is at
+most α, and so is the chance of ever blocking a good one. This comes on top of the first evaluation, which has its own
+α. Logs may overlap, because the sum needs no independence. Stopping a series and starting it again for the same
+evaluation goes on counting, and a log with the same decisions is refused.
+
+The number of the re-check is saved in the report, so `hindsight replay` recomputes the same ranges.
+
+Measured with 24 re-checks of 10,000 decisions each, α = 5%, 1,000 models
+(`python benchmarks/recheck_calibration.py --series 1000`):
+
+| a model exactly at its limit is | here | with the full error every time |
+|---|---|---|
+| ever wrongly approved | 3.5% | 71.3% |
+| ever wrongly blocked | 4.2% | 70.7% |
+
+| 1 point better for 12 logs, then worse by | blocked within the next 12 | median delay |
+|---|---|---|
+| 1 point | 100% | the first log |
+| 0.5 points | 57% | 4 logs |
+| 0.25 points | 7% | 4 logs |
+
+As before, a slight decline can stay unseen. Larger logs help most.
+
+A newer block stops an older approval from starting a rollout. It does not stop a rollout that already runs, because
+there live users are compared directly.
+
 ## Recomputing a verdict
 
 A saved report names the hashes of its files and everything else the verdict depended on: the policy, how many

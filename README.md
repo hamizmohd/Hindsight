@@ -50,6 +50,8 @@ approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instea
 | Which of these five candidates should ship? | `hindsight compare` |
 | Is there a better policy hiding in the log? | `hindsight improve` |
 | Is it going well in production? May I look every hour? | `hindsight rollout`, Rollouts page |
+| Has the new model aged since everyone got it? | `--holdback`, Rollouts page |
+| Does the verdict still hold on this week's log? | `hindsight recheck`, or the model's page |
 | Our service is not in Python | [A kit for JavaScript and TypeScript](kits/javascript), OpenFeature, or `hindsight route` for the rest |
 | What happened to this model so far? | Its own page: every verdict, rollout and change of rules |
 | Did the traffic really stop? | The rollout page, from what each router reports |
@@ -285,6 +287,8 @@ pytest -n auto && ruff check . && mypy
 | `following.py` | whether the routers followed a stop |
 | `flags.py`, `models.py` | answers for flag tools; the page of one model |
 | `store.py`, `audit.py`, `auth.py` | history, budget, audit trail, keys |
+| `rechecks.py` | the same model judged again on newer logs, within one error budget |
+| `aging.py` | whether a finished model still beats the old one |
 | `alerts.py` | messages to a webhook, sent at least once |
 | `service.py`, `cli.py`, `api.py`, `static/`, `sdk.py` | ways to use it |
 

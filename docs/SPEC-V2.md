@@ -141,6 +141,11 @@ v1 databases must open and migrate (`PRAGMA user_version`).
 | GET /api/models/{project}?name= | viewer | every evaluation, rollout, change of rules and event of one model |
 | POST /ofrep/v1/evaluate/flags, .../flags/{rollout id} | viewer | OpenFeature Remote Evaluation Protocol; the key may also come as `X-API-Key` |
 | POST /api/rollouts/{id}/end-watch | submitter | ends the holdback of a finished rollout: everyone gets the new model |
+| GET /api/rechecks?project=&active= | viewer | models that are judged again on newer logs |
+| POST /api/rechecks | submitter | `{"evaluation_id","every_days","folder"}` |
+| GET /api/rechecks/{id} | viewer | one of them, with its newest results |
+| POST /api/rechecks/{id}/logs | submitter | multipart `logs`, `candidate`, optional `recent` and `batch`; answers `{"id"}` of the evaluation |
+| POST /api/rechecks/{id}/stop | submitter | takes no more logs |
 | POST /api/rollouts/{id}/routers | router | `{"router","state","share","candidate","control","without_id","max_age","name","leaving"}`, requests since its last change; answers `{"id","state","stage","traffic_share"}` |
 | POST /api/rollouts/{id}/router-checked | submitter | none; a person confirms that a stopped model gets no traffic |
 | POST /api/rollouts/{id}/simulate | submitter | demo evaluations only: `{"effect":"good"|"harmful"}` adds one realistic increment |
