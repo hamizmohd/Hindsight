@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.4.0 (in progress)
+## 2.4.0 (26 December 2026)
 
 **With PostgreSQL, stop the 2.3.0 server before you start 2.4.0.** The two do not run side by side. The database does
 not change.
