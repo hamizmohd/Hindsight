@@ -549,6 +549,8 @@ class Store:
             # Revoked names stay taken, so a name in the audit trail always means one key.
             if db.execute("SELECT 1 FROM keys WHERE name = ?", (name,)).fetchone():
                 raise Conflict(f"A key named '{name}' already exists. Choose another name.")
+            if db.execute("SELECT 1 FROM people WHERE name = ?", (name,)).fetchone():
+                raise Conflict(f"'{name}' signs in with a company account. Choose another name.")
             db.execute(
                 "INSERT INTO keys (id, name, role, secret_sha256, created_at) "
                 "VALUES (?, ?, ?, ?, ?)",

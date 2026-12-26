@@ -20,6 +20,8 @@ export const WORDS = {
   "key.created": "Access key created", "key.revoked": "Access key revoked", "project.created": "Project created",
   "project.approvals_changed": "Approvals needed changed", "policy.saved": "Policy saved", "release.approved": "Approved for rollout",
   "release.withdrawn": "Approval withdrawn",
+  "person.added": "First sign-in with a company account", "person.blocked": "Person blocked", "person.allowed": "Person allowed again",
+  "session.started": "Signed in", "session.ended": "Signed out",
   "log.derived": "Log derived from another", "database.migrated": "Database upgraded",
 };
 export const VERDICTS = { approve: ": approved", block: ": blocked", insufficient_evidence: ": not enough evidence" };

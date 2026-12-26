@@ -21,6 +21,7 @@ LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 class Principal:
     name: str
     role: str
+    session: str | None = None  # of someone who signed in through a company account
 
     def may(self, role: str) -> bool:
         return ROLES.index(self.role) >= ROLES.index(role)

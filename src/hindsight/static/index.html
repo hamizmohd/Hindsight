@@ -68,11 +68,15 @@
 <main id="main" tabindex="-1" aria-busy="true"><div class="skeleton" role="status" aria-label="Loading"><i></i><i></i><i></i><i></i></div></main>
 <dialog id="login" aria-labelledby="login-title">
   <form method="dialog" id="login-form" class="form">
-    <h2 id="login-title">Access token</h2>
-    <p>Enter an access key or the server token.</p>
+    <h2 id="login-title">Sign in</h2>
+    <div class="stack" id="login-account" hidden>
+      <a class="button primary" id="login-link"></a>
+      <p class="sub">Or use an access key.</p>
+    </div>
+    <p id="login-hint">Enter an access key or the server token.</p>
     <p class="error" id="login-error" role="alert" hidden>That token was not accepted.</p>
     <div class="field">
-      <label for="token">Token</label>
+      <label for="token">Access key or token</label>
       <input id="token" type="password" autocomplete="off" required>
     </div>
     <button class="button primary">Continue</button>

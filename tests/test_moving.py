@@ -10,11 +10,12 @@ from test_rollout_api import PLAN, approved, observation
 
 import hindsight.cli
 import hindsight.database
-from hindsight import following, moving, policies, rechecks, service
+from hindsight import following, moving, people, policies, rechecks, service
 from hindsight.auth import create_key
 from hindsight.cli import main
 from hindsight.database import DatabaseInUse
 from hindsight.errors import ContractError
+from hindsight.sso import Identity
 from hindsight.store import Conflict, NotFound, Store
 
 SERVER = os.environ.get("HINDSIGHT_TEST_POSTGRES")
@@ -26,6 +27,7 @@ def fill(store):
         create_key(store, name, "submitter", "x")
     key = create_key(store, "gone", "viewer", "x")
     store.revoke_key(key["id"], "x", bootstrap=True)
+    people.sign_in(store, Identity("i", "s", "eve", "viewer"), 9999)
     store.add_project("web", "Wéb 店", "ana")
     policies.save(store, "web", "offers", RULES.format(0.0), "ana", "first")
     store.derive("part", "whole", "ana")

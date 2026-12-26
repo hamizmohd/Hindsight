@@ -10,13 +10,29 @@ export class ApiError extends Error {
   }
 }
 
-export const signOut = () => sessionStorage.removeItem(KEY);
+export async function signOut(account) {
+  if (account) await request("/api/session", { method: "DELETE" });
+  sessionStorage.removeItem(KEY);
+}
 export const hasToken = () => sessionStorage.getItem(KEY) != null;
+
+/** People with a company account need no key. Leaving the page is fine: nothing is shown yet. */
+async function offerAccount() {
+  const { account } = await fetch("/auth/options").then((r) => r.json()).catch(() => ({}));
+  if (!account) return;
+  const link = document.querySelector("#login-link");
+  link.textContent = `Sign in with your ${account}`;
+  link.href = `/auth/login?next=${encodeURIComponent(location.hash.slice(0, 500))}`;
+  document.querySelector("#login-account").hidden = false;
+  document.querySelector("#login-hint").hidden = true;
+  document.querySelector("#login-form button").classList.remove("primary");
+}
 
 function promptToken(rejected) {
   const dialog = document.querySelector("#login");
   const input = document.querySelector("#token");
   document.querySelector("#login-error").hidden = !rejected;
+  offerAccount();
   return new Promise((done) => {
     dialog.addEventListener("close", () => {
       if (input.value) sessionStorage.setItem(KEY, input.value.trim());

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import os
@@ -20,14 +21,21 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import cookie_parser
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import (
@@ -36,6 +44,7 @@ from . import (
     flags,
     following,
     models,
+    people,
     policies,
     quantiles,
     rechecks,
@@ -56,6 +65,7 @@ from .prepare.inspect import inspect
 from .prepare.read import FORMATS, PACKED, Reading
 from .prepare.shape import Recipe
 from .service import Job, execute, prepare
+from .sso import STATE_SECONDS, Provider, SignInFailed
 from .store import MAX_APPROVALS, Conflict, NotFound, Store
 
 log = logging.getLogger("hindsight")
@@ -103,6 +113,18 @@ SECURITY_HEADERS = {
 }
 
 
+SESSION, SIGNING_IN = "hindsight", "hindsight-login"
+
+
+def cookie_name(name: str, sso: Provider) -> str:
+    # Browsers accept such a name only from this very host and over HTTPS.
+    return f"__Host-{name}" if sso.secure else name
+
+
+def cookie_of(header: str | None, name: str, sso: Provider) -> str | None:
+    return cookie_parser(header or "").get(cookie_name(name, sso))
+
+
 class _TooLarge(Exception):
     pass
 
@@ -114,8 +136,16 @@ class _Unfinished(Exception):
 class GuardMiddleware:
     """Authenticates and bounds a request before its body is read or written to disk."""
 
-    def __init__(self, app: ASGIApp, store: Store, token: str | None, max_bytes: int):
+    def __init__(
+        self,
+        app: ASGIApp,
+        store: Store,
+        token: str | None,
+        max_bytes: int,
+        sso: Provider | None = None,
+    ):
         self.app, self.store, self.token, self.max_bytes = app, store, token, max_bytes
+        self.sso = sso
         self.uploading = 0  # bodies being received now, each of which can fill the disk
 
     async def _refusal(self, scope: Scope, limit: int, upload: bool) -> JSONResponse | None:
@@ -133,17 +163,21 @@ class GuardMiddleware:
             given = headers.get("authorization")
             if given is None and "x-api-key" in headers:  # the other way that flag kits know
                 given = f"Bearer {headers['x-api-key']}"
-            principal = await asyncio.to_thread(
-                authenticate,
-                self.store,
-                given,
-                self.token,
-                local,
-            )
+            secret = cookie_of(headers.get("cookie"), SESSION, self.sso) if self.sso else None
+            if given is None and secret:
+                # Unlike a key, a browser sends a cookie by itself, so a change has to say where
+                # it comes from. Every browser does.
+                if scope["method"] not in ("GET", "HEAD") and not origin:
+                    return JSONResponse({"detail": "The Origin header is missing"}, 403)
+                principal = await asyncio.to_thread(people.principal, self.store, secret)
+            else:
+                principal = await asyncio.to_thread(
+                    authenticate, self.store, given, self.token, local and not self.sso
+                )
             if principal is None:
                 return JSONResponse({"detail": "A valid access token is required"}, 401)
             scope.setdefault("state", {})["principal"] = principal
-            scope["state"]["auth_required"] = bool(self.token) or not local
+            scope["state"]["auth_required"] = bool(self.token or self.sso) or not local
             if upload and not principal.may("submitter"):
                 return JSONResponse({"detail": "This needs the submitter role"}, 403)
         length = headers.get("content-length", "0")
@@ -409,6 +443,7 @@ def create_app(
     webhook: str | None = None,
     webhook_secret: str | None = None,
     inbox: Path | None = None,
+    sso: Provider | None = None,
 ) -> FastAPI:
     store = Store(db)
     alerts = Alerts(store, webhook, webhook_secret) if webhook else None
@@ -475,10 +510,16 @@ def create_app(
         redoc_url=None,
         responses=ERRORS,
     )
-    app.add_middleware(GuardMiddleware, store=store, token=token, max_bytes=max_upload)
+    app.add_middleware(GuardMiddleware, store=store, token=token, max_bytes=max_upload, sso=sso)
     app.add_middleware(
         TrustedHostMiddleware,
-        allowed_hosts=["127.0.0.1", "localhost", "[::1]", *(allowed_hosts or [])],
+        allowed_hosts=[
+            "127.0.0.1",
+            "localhost",
+            "[::1]",
+            *(allowed_hosts or []),
+            *([sso.host] if sso else []),
+        ],
     )
 
     @app.exception_handler(ContractError)
@@ -646,6 +687,7 @@ def create_app(
             "role": who.role,
             "version": __version__,
             "auth_required": request.state.auth_required,
+            "account": who.session is not None,
             "inbox": inbox is not None,
         }
 
@@ -1113,6 +1155,103 @@ def create_app(
     def revoke(key_id: str, who: Admin) -> dict[str, str]:
         store.revoke_key(key_id, who.name, bootstrap=bool(token))
         return {"id": key_id, "status": "revoked"}
+
+    # Sign-in through a company account. These pages are for people who are not signed in yet.
+
+    @app.get("/auth/options")
+    def sign_in_options() -> dict[str, str | None]:
+        """How people can sign in besides a key."""
+        return {"account": sso.label if sso else None}
+
+    def provider() -> Provider:
+        if sso is None:
+            raise HTTPException(404, "Sign-in through a company account is not set up")
+        return sso
+
+    def not_signed_in(reason: str) -> HTMLResponse:
+        return HTMLResponse(
+            '<!doctype html><html lang="en"><meta charset="utf-8"><title>Not signed in</title>'
+            '<link rel="stylesheet" href="/static/app.css"><main><h1>You are not signed in</h1>'
+            f'<p>{html.escape(reason)}</p><p><a href="/">Back to Hindsight</a></p></main></html>',
+            403,
+        )
+
+    @app.get("/auth/login", include_in_schema=False, response_model=None)
+    def login(
+        request: Request, then: Annotated[str, Query(max_length=500, alias="next")] = ""
+    ) -> Response:
+        company = provider()
+        if request.url.hostname != company.host:  # the cookie below must reach the way back
+            return RedirectResponse(f"{company.url}/auth/login?next={quote(then)}", 303)
+        try:
+            started = company.begin(then if then.startswith("#/") else "")
+        except SignInFailed as exc:
+            return not_signed_in(str(exc))
+        answer = RedirectResponse(started.address, 303)
+        # Lax, because the way back starts at another site.
+        answer.set_cookie(
+            cookie_name(SIGNING_IN, company),
+            started.cookie,
+            max_age=STATE_SECONDS,
+            secure=company.secure,
+            httponly=True,
+            samesite="lax",
+        )
+        return answer
+
+    @app.get("/auth/callback", include_in_schema=False, response_model=None)
+    def signed_in(request: Request) -> Response:
+        company = provider()
+        kept = cookie_of(request.headers.get("cookie"), SIGNING_IN, company)
+        answer: Response
+        try:
+            who, then = company.finish(kept, dict(request.query_params))
+            secret = people.sign_in(store, who, company.hours)
+        except (SignInFailed, ContractError) as exc:
+            answer = not_signed_in(str(exc))
+        else:
+            answer = RedirectResponse(f"/{quote(then, safe='#/?&=%')}", 303)
+            answer.set_cookie(
+                cookie_name(SESSION, company),
+                secret,
+                max_age=int(company.hours * 3600),
+                secure=company.secure,
+                httponly=True,
+                samesite="strict",
+            )
+        answer.delete_cookie(
+            cookie_name(SIGNING_IN, company), secure=company.secure, httponly=True, samesite="lax"
+        )
+        return answer
+
+    @app.delete("/api/session", status_code=204)
+    def end_session(who: Viewer) -> Response:
+        """Sign out of Hindsight. The company account stays signed in elsewhere."""
+        if who.session is None:
+            raise Conflict("You are not signed in with a company account")
+        people.sign_out(store, who.session, who.name)
+        answer = Response(status_code=204)
+        if sso:
+            answer.delete_cookie(
+                cookie_name(SESSION, sso), secure=sso.secure, httponly=True, samesite="strict"
+            )
+        return answer
+
+    @app.get("/api/people")
+    def everyone(_: Admin) -> list[dict[str, Any]]:
+        """Who has signed in through a company account."""
+        return people.listed(store)
+
+    @app.post("/api/people/{person}/block")
+    def block(person: str, who: Admin) -> dict[str, str]:
+        """End every session of this person, and refuse new ones."""
+        people.set_blocked(store, person, True, who.name)
+        return {"id": person, "status": "blocked"}
+
+    @app.post("/api/people/{person}/allow")
+    def allow(person: str, who: Admin) -> dict[str, str]:
+        people.set_blocked(store, person, False, who.name)
+        return {"id": person, "status": "allowed"}
 
     @app.get("/api/alerts")
     def alert_status(_: Admin) -> dict[str, Any]:

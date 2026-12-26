@@ -104,7 +104,7 @@ function leave() {
 async function identify() {
   me = await request("/api/me");
   document.querySelector("#who").textContent = me.auth_required ? `${me.name} (${me.role})` : `Local admin, version ${me.version}`;
-  document.querySelector("#signout").hidden = !hasToken();
+  document.querySelector("#signout").hidden = !hasToken() && !me.account;
   document.querySelector("#new-link").hidden = (RANK[me.role] ?? 0) < RANK.submitter;
 }
 
@@ -218,9 +218,13 @@ document.querySelector("#skip").addEventListener("click", (e) => {
   e.preventDefault(); // the hash belongs to the router
   main.focus();
 });
-document.querySelector("#signout").addEventListener("click", () => {
-  signOut();
-  location.reload();
+document.querySelector("#signout").addEventListener("click", async () => {
+  try {
+    await signOut(me.account);
+    location.reload();
+  } catch {
+    toast("You are still signed in, because the server did not answer. Try again.");
+  }
 });
 document.querySelector("#login").addEventListener("cancel", (e) => e.preventDefault());
 addEventListener("hashchange", route);

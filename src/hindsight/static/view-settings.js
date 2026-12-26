@@ -6,8 +6,9 @@ import { policyHref } from "./shared.js";
 export async function settingsView(ctx) {
   const { me } = ctx;
   const admin = ctx.can("admin");
-  const [projects, policies, keys, alerts] = await Promise.all([
+  const [projects, policies, keys, alerts, people, way] = await Promise.all([
     ctx.api("/api/projects"), ctx.api("/api/policies"), admin ? ctx.api("/api/keys") : [], admin ? ctx.api("/api/alerts") : null,
+    admin ? ctx.api("/api/people") : [], ctx.api("/auth/options"),
   ]);
   ctx.main.replaceChildren(
     pageHead("Settings"),
@@ -18,6 +19,7 @@ export async function settingsView(ctx) {
     ...(alerts ? [alertSection(ctx, alerts)] : []),
     policySection(policies, projects),
     projectSection(ctx, projects, admin),
+    ...(admin && (way.account || people.length) ? [peopleSection(ctx, people)] : []),
     admin ? keySection(ctx, keys) : section("Access keys", null,
       el("p", { class: "muted" }, "Only admins can see and manage access keys.")));
 }
@@ -102,6 +104,29 @@ function projectSection(ctx, initial, admin) {
     });
   });
   return section("Projects", about, problem, list, form);
+}
+
+function peopleSection(ctx, initial) {
+  const list = el("div"), problem = el("div");
+  const change = (p, block) => {
+    const button = el("button", { type: "button", class: "button small", "aria-label": `${block ? "Block" : "Allow"} ${p.name}` }, block ? "Block" : "Allow");
+    button.addEventListener("click", async () => {
+      if (block && await confirmDialog({ title: `Block ${p.name}?`,
+        body: "This person is signed out at once and cannot sign in again until you allow it.", confirm: "Block", danger: true }) == null) return;
+      await busy(button, problem, async () => {
+        await ctx.api(`/api/people/${id(p.id)}/${block ? "block" : "allow"}`, { method: "POST" });
+        draw(await ctx.api("/api/people"));
+      });
+    });
+    return button;
+  };
+  const draw = (people) => list.replaceChildren(people.length
+    ? table("People", [{ label: "Name", row: true }, { label: "State" }, { label: "Role" }, { label: "First sign-in" }, { label: "Access" }],
+      people.map((p) => [p.name, p.blocked_at ? status("bad", "Blocked") : status(p.sessions ? "good" : "neutral", p.sessions ? "Signed in" : "Signed out"),
+        p.role ?? "None now", dateTime(p.created_at), change(p, !p.blocked_at)]), { stack: true })
+    : empty("Nobody has signed in yet", "People appear here after their first sign-in with a company account."));
+  draw(initial);
+  return section("People", "Everyone who has signed in with a company account. The role comes from the company's groups at each sign-in.", problem, list);
 }
 
 function keySection(ctx, initial) {

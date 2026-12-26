@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, policies, rechecks, service, signing
+from . import __version__, people, policies, rechecks, service, signing, sso
 from .auth import LOOPBACK, ROLES, create_key
 from .config import parse_policy
 from .data import file_sha256
@@ -234,6 +234,11 @@ def _parser() -> argparse.ArgumentParser:
     k.add_argument("--role", choices=ROLES, required=True)
     leaf(keys, "list")
     leaf(keys, "revoke").add_argument("id")
+
+    staff = group("people", "people who sign in through a company account")
+    leaf(staff, "list")
+    leaf(staff, "block", "end their sessions and refuse new ones").add_argument("id")
+    leaf(staff, "allow", "undo a block").add_argument("id")
 
     projects = group("project", "settings of a project")
     q = leaf(projects, "approvals", "how many other people must approve before a rollout")
@@ -606,6 +611,8 @@ def _admin(args: argparse.Namespace) -> int:
         store.set_approvals(args.project, args.needed, "cli")
         print(f"Approvals needed by other people in '{args.project}': {args.needed}")
         return 0
+    if args.command == "people":
+        return _people(args, store)
     if args.action == "create":
         made = create_key(store, args.name, args.role, "cli")
         print(f"Key {made['id']} ({made['role']}) for {made['name']}. It is shown only once:")
@@ -617,6 +624,17 @@ def _admin(args: argparse.Namespace) -> int:
     else:
         store.revoke_key(args.id, "cli", bootstrap=bool(os.environ.get("HINDSIGHT_TOKEN")))
         print(f"Revoked {args.id}")
+    return 0
+
+
+def _people(args: argparse.Namespace, store: Store) -> int:
+    if args.action == "list":
+        for p in people.listed(store):
+            state = "blocked" if p["blocked_at"] else p["role"] or "signed out"
+            print(f"{p['id']}  {state:<10}  {p['name']}")
+        return 0
+    people.set_blocked(store, args.id, args.action == "block", "cli")
+    print(f"{'Blocked' if args.action == 'block' else 'Allowed'} {args.id}")
     return 0
 
 
@@ -632,13 +650,24 @@ def _copy(source: Path | str, target: Path | str) -> int:
     return 0
 
 
+def _without_codes(record: logging.LogRecord) -> bool:
+    """The access log keeps every address, and the way back from a sign-in holds a code."""
+    if isinstance(record.args, tuple):
+        record.args = tuple(
+            "/auth/callback" if isinstance(a, str) and a.startswith("/auth/callback") else a
+            for a in record.args
+        )
+    return True
+
+
 def _serve(host: str, port: int, db: Path | str) -> int:
     import uvicorn
 
     from .api import create_app
 
     token = os.environ.get("HINDSIGHT_TOKEN") or None
-    if host not in LOOPBACK and not token:
+    company = sso.from_settings(os.environ)
+    if host not in LOOPBACK and not token and not company:
         print("Set HINDSIGHT_TOKEN before listening on a network address.", file=sys.stderr)
         return EXIT_ERROR
     hosts = [h for h in os.environ.get("HINDSIGHT_ALLOWED_HOSTS", "").split(",") if h]
@@ -662,10 +691,12 @@ def _serve(host: str, port: int, db: Path | str) -> int:
         webhook=os.environ.get("HINDSIGHT_WEBHOOK_URL") or None,
         webhook_secret=os.environ.get("HINDSIGHT_WEBHOOK_SECRET") or None,
         inbox=inbox,
+        sso=company,
     )
     if host in LOOPBACK:
         print(f"Open http://localhost:{port} in your browser.", file=sys.stderr, flush=True)
     config = uvicorn.Config(app, host=host, port=port)
+    logging.getLogger("uvicorn.access").addFilter(_without_codes)
     uvicorn.Server(config).run(sockets=_loopback_sockets(port) if host in LOOPBACK else None)
     return 0
 
