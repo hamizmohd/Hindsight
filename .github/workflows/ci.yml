@@ -19,6 +19,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: mvn -B -q -f kits/java package
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
