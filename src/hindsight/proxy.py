@@ -1,7 +1,8 @@
 """A small web server in front of two models, which sends every request to one of them.
 
 For services that cannot use the Python router. Requests and answers are passed on as they come,
-in pieces, so that long uploads and streamed answers work.
+in pieces, so that long uploads and streamed answers work. Where another proxy carries the traffic,
+`Decider` only tells it which model to use.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from .upstream import Answer, Broken, Client, Headers, Origin, Unreachable, orig
 log = logging.getLogger("hindsight")
 
 ARM_HEADER = "x-hindsight-arm"
+COUNTS_HEADER = "x-hindsight-counts"
 HEALTH = "/_hindsight/healthz"
 # These describe one connection, not the request, so they end here.
 HOP = {
@@ -46,31 +48,19 @@ def _passed_on(headers: Iterable[tuple[bytes, bytes]]) -> Headers:
     return [(k, v) for k, v in kept if k not in drop]
 
 
-class Proxy:
-    """An ASGI application. The unit, normally a user, is read from one header or cookie."""
+class Decider:
+    """An ASGI application that says which model a request belongs to, for a proxy that asks.
 
-    def __init__(
-        self,
-        router: Router,
-        *,
-        control: str,
-        candidate: str,
-        header: str | None = None,
-        cookie: str | None = None,
-        timeout: float = 300.0,
-    ):
+    The unit, normally a user, is read from one header or cookie. Any path will do, because some
+    proxies ask with the path of the visitor's request.
+    """
+
+    def __init__(self, router: Router, *, header: str | None = None, cookie: str | None = None):
         if bool(header) == bool(cookie):
             raise ContractError("Name either the header or the cookie that identifies a user")
         self.router = router
-        self.targets: dict[Arm, Origin] = {
-            "control": origin(control, "control"),
-            "candidate": origin(candidate, "candidate"),
-        }
         self.header = header.lower().encode("latin-1", "replace") if header else None
         self.cookie = cookie
-        if not timeout > 0:
-            raise ContractError("timeout must be above 0")
-        self.client = Client(timeout)
 
     def unit(self, headers: Iterable[tuple[bytes, bytes]]) -> str | None:
         """Exactly one value, or nobody: two could be an attempt to choose the model."""
@@ -95,16 +85,51 @@ class Proxy:
             following = self.router.state != "unknown"
             await _answer(send, 200, {"status": "ok", "following": following})
         else:
-            await self._forward(scope, receive, send)
+            await self._handle(scope, receive, send)
+
+    async def _handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        route = self.router.route(self.unit(scope["headers"]))
+        counts = b"yes" if route.counts else b"no"
+        said = [(ARM_HEADER.encode(), route.arm.encode()), (COUNTS_HEADER.encode(), counts)]
+        await _answer(send, 200, {"arm": route.arm, "counts": route.counts}, said)
 
     async def _lifespan(self, receive: Receive, send: Send) -> None:
         while (await receive())["type"] != "lifespan.shutdown":
             await send({"type": "lifespan.startup.complete"})
         await asyncio.to_thread(self.router.close)
-        self.client.close()
+        self._close()
         await send({"type": "lifespan.shutdown.complete"})
 
-    async def _forward(self, scope: Scope, receive: Receive, send: Send) -> None:
+    def _close(self) -> None:
+        pass
+
+
+class Proxy(Decider):
+    """An ASGI application that passes every request on to its model."""
+
+    def __init__(
+        self,
+        router: Router,
+        *,
+        control: str,
+        candidate: str,
+        header: str | None = None,
+        cookie: str | None = None,
+        timeout: float = 300.0,
+    ):
+        super().__init__(router, header=header, cookie=cookie)
+        self.targets: dict[Arm, Origin] = {
+            "control": origin(control, "control"),
+            "candidate": origin(candidate, "candidate"),
+        }
+        if not timeout > 0:
+            raise ContractError("timeout must be above 0")
+        self.client = Client(timeout)
+
+    def _close(self) -> None:
+        self.client.close()
+
+    async def _handle(self, scope: Scope, receive: Receive, send: Send) -> None:
         route = self.router.route(self.unit(scope["headers"]))
         headers = [
             (k, v)
@@ -217,12 +242,15 @@ def _forwarded(headers: Headers, scope: Scope) -> Headers:
     return [*kept, (b"x-forwarded-for", b", ".join(came))]
 
 
-async def _answer(send: Send, status: int, content: dict[str, object]) -> None:
+async def _answer(
+    send: Send, status: int, content: dict[str, object], more: Headers | None = None
+) -> None:
     body = json.dumps(content).encode()
     headers = [
         (b"content-type", b"application/json"),
         (b"content-length", str(len(body)).encode()),
         (b"cache-control", b"no-store"),
+        *(more or []),
     ]
     await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": body})

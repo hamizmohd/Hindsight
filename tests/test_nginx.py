@@ -1,0 +1,245 @@
+"""The ready settings for nginx, with a real nginx between the visitor and the models."""
+
+import os
+import re
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import httpx
+import pytest
+from test_proxy import Fixed, Model, free, running
+from test_rollout_api import PLAN, approved
+from test_route_command import USERS, until
+
+from hindsight import service
+from hindsight.api import create_app
+from hindsight.auth import create_key
+from hindsight.cli import main
+from hindsight.proxy import Decider
+from hindsight.router import Router
+from hindsight.store import Store
+
+NGINX = os.environ.get("HINDSIGHT_NGINX") or shutil.which("nginx")
+needs_nginx = pytest.mark.skipif(not NGINX, reason="needs nginx, named by HINDSIGHT_NGINX")
+SETTINGS = Path(__file__).parents[1] / "kits" / "nginx" / "hindsight.conf"
+TEMPORARY = ("client_body", "proxy", "fastcgi", "uwsgi", "scgi")
+
+
+@contextmanager
+def nginx(folder, old, new, decides):
+    """The settings as we ship them. Only the addresses change."""
+    port, text = free(), SETTINGS.read_text(encoding="utf-8")
+    for given, here in {
+        "10.0.0.5:9000": f"127.0.0.1:{old}",
+        "10.0.0.6:9000": f"127.0.0.1:{new}",
+        "127.0.0.1:8322": f"127.0.0.1:{decides}",
+        "listen 80;": f"listen 127.0.0.1:{port};",
+    }.items():
+        assert given in text
+        text = text.replace(given, here)
+    (folder / "hindsight.conf").write_text(text, encoding="utf-8")
+    (folder / "logs").mkdir()
+    places = "".join(f"{name}_temp_path {name}_temp;\n" for name in TEMPORARY)
+    (folder / "nginx.conf").write_text(
+        "daemon off; master_process off; pid nginx.pid; error_log logs/error.log;\n"
+        f"events {{}}\nhttp {{\naccess_log off;\n{places}include hindsight.conf;\n}}\n",
+        encoding="utf-8",
+    )
+    command = [str(NGINX), "-p", f"{folder.as_posix()}/", "-c", "nginx.conf"]
+    checked = subprocess.run([*command, "-t"], capture_output=True, text=True, timeout=30)
+    assert checked.returncode == 0 and "[warn]" not in checked.stderr, checked.stderr
+    process = subprocess.Popen(command, stderr=subprocess.DEVNULL)
+
+    def listens():
+        with socket.socket() as s:
+            return s.connect_ex(("127.0.0.1", port)) == 0
+
+    try:
+        assert until(listens), (folder / "logs/error.log").read_text()
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as visitor:
+            yield visitor
+    finally:
+        process.terminate()
+        process.wait(20)
+
+
+@pytest.fixture
+def world(tmp_path):
+    old, new, router = Model(b"old"), Model(b"new"), Fixed()
+    with (
+        running(old) as a,
+        running(new) as b,
+        running(Decider(router, header="X-User-Id")) as c,
+        nginx(tmp_path, a, b, c) as visitor,
+    ):
+        yield visitor, old, new, router
+
+
+def user(name):
+    return {"X-User-Id": name}
+
+
+@needs_nginx
+def test_each_user_reaches_their_model_with_the_request_unchanged(world):
+    visitor, old, new, router = world
+    assert visitor.get("/", headers=user("new-1")).content == b"new"
+    assert visitor.get("/", headers=user("ana")).content == b"old"
+    body = os.urandom(300_000)
+    answer = visitor.post("/a%2Fb/%20c?q=%C3%A9&q=2", content=body, headers=user("new-2"))
+    assert answer.content == body
+    assert new.seen[-1] == ("POST", b"/a%2Fb/%20c", b"q=%C3%A9&q=2", body)
+    assert (b"x-hindsight-arm", b"candidate") in new.headers
+    assert (b"x-hindsight-arm", b"control") in old.headers
+    assert router.asked == ["new-1", "ana", "new-2"]  # once each
+
+
+@needs_nginx
+def test_visitors_cannot_choose_or_claim_a_model(world):
+    visitor, old, new, router = world
+    claims = [("X-Hindsight-Arm", "candidate"), ("X-Hindsight-Counts", "yes")]
+    assert visitor.get("/", headers=claims).content == b"old"
+    assert not [v for k, v in old.headers if k == b"x-hindsight-arm"]  # does not count
+    twice = [("X-User-Id", "new-1"), ("X-User-Id", "new-2")]
+    assert visitor.get("/", headers=twice).content == b"old"
+    asked = visitor.get("/_hindsight/arm", headers=user("new-1"))
+    assert not asked.content and not [k for k in asked.headers if "hindsight" in k]
+    assert router.asked == [None, None] and not new.seen
+
+
+@needs_nginx
+def test_a_models_errors_and_redirects_reach_the_visitor(world):
+    visitor, _, new, _ = world
+    assert visitor.get("/bad", headers=user("new-1")).status_code == 500
+    assert visitor.get("/go", headers=user("new-1")).headers["location"] == "http://elsewhere/"
+    assert len(new.seen) == 2
+
+
+@needs_nginx
+def test_without_a_decision_everyone_gets_the_current_model(tmp_path):
+    async def fails(scope, receive, send):
+        status = int(dict(scope["headers"]).get(b"x-status", b"500"))
+        claim = [(b"x-hindsight-arm", b"candidate"), (b"x-hindsight-counts", b"yes")]
+        await send({"type": "http.response.start", "status": status, "headers": claim})
+        await send({"type": "http.response.body", "body": b""})
+
+    old, new = Model(b"old"), Model(b"new")
+    silent = socket.create_server(("127.0.0.1", 0))  # takes the question and never answers
+    with running(old) as a, running(new) as b, running(fails) as broken, silent:
+        for name, port in {
+            "down": free(),
+            "silent": silent.getsockname()[1],
+            "broken": broken,
+        }.items():
+            (tmp_path / name).mkdir()
+            with nginx(tmp_path / name, a, b, port) as visitor:
+                for status in ("401", "403", "404", "500", "503") if name == "broken" else ("",):
+                    before = time.monotonic()
+                    headers = {**user("new-1"), **({"X-Status": status} if status else {})}
+                    answer = visitor.post("/", content=b"x", headers=headers)
+                    assert (answer.status_code, answer.content) == (200, b"x"), (name, status)
+                    assert time.monotonic() - before < 5
+                    assert not [v for k, v in old.headers if k == b"x-hindsight-arm"]
+    assert len(old.seen) == 7 and not new.seen
+
+
+@needs_nginx
+def test_when_the_new_model_is_down_the_current_one_answers(tmp_path):
+    old = Model(b"old")
+    with (
+        running(old) as a,
+        running(Decider(Fixed(), header="X-User-Id")) as c,
+        nginx(tmp_path, a, free(), c) as visitor,
+    ):
+        for _ in range(3):
+            answer = visitor.post("/", content=b"order", headers=user("new-1"))
+            assert (answer.status_code, answer.content) == (200, b"order")
+    assert len(old.seen) == 3  # each arrived once
+
+
+@needs_nginx
+def test_websockets_reach_their_model(tmp_path):
+    met = []
+    with socket.create_server(("127.0.0.1", 0)) as new:
+
+        def talk():
+            conn, _ = new.accept()
+            with conn:
+                met.append(conn.recv(65536).lower())
+                conn.sendall(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+                    b"Connection: Upgrade\r\n\r\nhello"
+                )
+                met.append(conn.recv(100))
+
+        thread = threading.Thread(target=talk, daemon=True)
+        thread.start()
+        with (
+            running(Decider(Fixed(), header="X-User-Id")) as c,
+            nginx(tmp_path, free(), new.getsockname()[1], c) as visitor,
+            socket.create_connection(("127.0.0.1", visitor.base_url.port), 10) as s,
+        ):
+            s.sendall(
+                b"GET /ws HTTP/1.1\r\nHost: x\r\nX-User-Id: new-1\r\n"
+                b"Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+            )
+            said = b""
+            while not said.endswith(b"hello"):
+                piece = s.recv(1000)
+                assert piece, said
+                said += piece
+            s.sendall(b"ping")
+            thread.join(10)
+    assert b"upgrade: websocket" in met[0] and met[1] == b"ping"
+
+
+@needs_nginx
+def test_nginx_follows_a_real_rollout(tmp_path):
+    store = Store(tmp_path / "a.db")
+    rollout = service.start_rollout(store, approved(store), {**PLAN, "stages": [0.5]}, "ana")["id"]
+    key = create_key(store, "nginx", "router", "cli")["secret"]
+    with (
+        running(Model(b"old")) as a,
+        running(Model(b"new")) as b,
+        running(create_app(tmp_path / "a.db", token="t" * 32)) as hindsight,
+        Router(f"http://127.0.0.1:{hindsight}", rollout, key=key, name="nginx", refresh=0.2) as r,
+        running(Decider(r, header="X-User-Id")) as c,
+        nginx(tmp_path, a, b, c) as visitor,
+    ):
+
+        def met():
+            return {u: visitor.get("/", headers=user(u)).content for u in USERS}
+
+        assert met() == {u: b"new" if r.route(u).arm == "candidate" else b"old" for u in USERS}
+        assert set(met().values()) == {b"old", b"new"}
+        service.abort(store, rollout, "complaints", "ana")
+        assert until(lambda: set(met().values()) == {b"old"}, 10)
+
+
+def test_the_decider_answers_any_path_and_names_the_model():
+    with (
+        running(Decider(Fixed(), cookie="uid")) as port,
+        httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as proxy,
+    ):
+        for path, cookie, arm, counts in (
+            ("/", "uid=new-1", "candidate", "yes"),
+            ("/any/path?x=1", "uid=ana", "control", "yes"),
+            ("/", "uid=new-1; uid=ana", "control", "no"),
+        ):
+            said = proxy.get(path, headers={"Cookie": cookie})
+            assert said.status_code == 200 and said.headers["cache-control"] == "no-store"
+            assert said.headers["x-hindsight-arm"] == arm
+            assert said.headers["x-hindsight-counts"] == counts
+        assert proxy.get("/_hindsight/healthz").json() == {"status": "ok", "following": True}
+
+
+def test_the_command_wants_addresses_or_decide_only(capsys):
+    start = ["route", "r", "--server", "http://127.0.0.1:1", "--user-header", "X"]
+    old, new = ["--control", "http://127.0.0.1:2"], ["--candidate", "http://127.0.0.1:3"]
+    for wrong in ([], old, new, [*old, "--decide-only"], [*new, "--decide-only"]):
+        assert main([*start, *wrong]) == 3
+        assert re.search("--decide-only", capsys.readouterr().err)

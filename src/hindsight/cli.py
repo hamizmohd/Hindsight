@@ -200,8 +200,13 @@ def _parser() -> argparse.ArgumentParser:
     w = sub.add_parser("route", help="send each user to the current or the new model")
     w.add_argument("rollout")
     w.add_argument("--server", required=True, help="the Hindsight server that has the rollout")
-    w.add_argument("--control", required=True, help="address of the current model")
-    w.add_argument("--candidate", required=True, help="address of the new model")
+    w.add_argument("--control", help="address of the current model")
+    w.add_argument("--candidate", help="address of the new model")
+    w.add_argument(
+        "--decide-only",
+        action="store_true",
+        help="only say which model, for a proxy such as nginx that passes the requests on",
+    )
     who = w.add_mutually_exclusive_group(required=True)
     who.add_argument("--user-header", help="request header that holds the user's id")
     who.add_argument("--user-cookie", help="cookie that holds the user's id")
@@ -704,13 +709,17 @@ def _serve(host: str, port: int, db: Path | str) -> int:
 def _route(args: argparse.Namespace) -> int:
     import uvicorn
 
-    from .proxy import Proxy
+    from .proxy import Decider, Proxy
     from .router import Router
     from .upstream import origin
 
     # A typing mistake stops the start. A silent server does not: the current model must go on.
-    control, candidate = origin(args.control, "--control"), origin(args.candidate, "--candidate")
-    if control == candidate:
+    if args.decide_only:
+        if args.control or args.candidate:
+            raise ContractError("With --decide-only, the proxy that asks has the models' addresses")
+    elif not (args.control and args.candidate):
+        raise ContractError("Give --control and --candidate, or --decide-only")
+    elif origin(args.control, "--control") == origin(args.candidate, "--candidate"):
         raise ContractError("--control and --candidate are the same address")
     logging.basicConfig(format="%(asctime)s %(message)s", level=logging.WARNING)
     router = Router(
@@ -722,15 +731,19 @@ def _route(args: argparse.Namespace) -> int:
         name=args.name,
         allow_http=args.allow_http,
     )
-    app = Proxy(
-        router,
-        control=args.control,
-        candidate=args.candidate,
-        header=args.user_header,
-        cookie=args.user_cookie,
-        timeout=args.timeout,
+    who = {"header": args.user_header, "cookie": args.user_cookie}
+    app = (
+        Decider(router, **who)
+        if args.decide_only
+        else Proxy(
+            router, control=args.control, candidate=args.candidate, timeout=args.timeout, **who
+        )
     )
-    print(f"Routing on http://{args.host}:{args.port}", file=sys.stderr, flush=True)
+    print(
+        f"{'Deciding' if args.decide_only else 'Routing'} on http://{args.host}:{args.port}",
+        file=sys.stderr,
+        flush=True,
+    )
     uvicorn.run(
         app,
         host=args.host,
