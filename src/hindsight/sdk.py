@@ -844,6 +844,12 @@ class Connection:
         raise ReportError(self._scrub(f"Rollout request failed, {problem}"), status) from None
 
 
+def _report_stage(view: Mapping[str, Any]) -> int | None:
+    """The stage that wants results now, if any. Servers before 2.2 do not say."""
+    now = view.get("report_stage", view["stage"] if view["state"] == "running" else None)
+    return None if now is None else int(now)
+
+
 class RolloutReporter:
     """Adds up what each unit did in each arm and posts it to a running rollout.
 
@@ -851,6 +857,8 @@ class RolloutReporter:
     after it was first exposed. Keep a single reporter per rollout: two would count shared users
     twice. Units still waiting when the stage changes are discarded, because they were split at the
     old share. State is held in memory; after a restart, pending units are lost.
+
+    It goes on after a rollout that keeps a holdback. Then each unit counts once per period.
     """
 
     def __init__(
@@ -887,6 +895,7 @@ class RolloutReporter:
         self._sent: set[str] = set()
         self._outbox: _Increment | None = None
         self._stage: int | None = None
+        self._period: int | None = None
         self._discarded = 0  # not yet reported by a flush
         self.ignored = 0  # records for units already reported, discarded or never exposed
 
@@ -940,6 +949,14 @@ class RolloutReporter:
             self._outbox = None
         return count
 
+    def _renew(self, view: Mapping[str, Any]) -> None:
+        """After the rollout, a new period counts every unit afresh."""
+        period = view.get("period") if view.get("watching") else None
+        if period is not None and period != self._period:
+            with self._lock:
+                self._sent.clear()
+            self._period = period
+
     def _take(self, order: list[str], stage: int) -> _Increment | None:
         cutoff = time.monotonic() - self.window
         with self._lock:
@@ -974,17 +991,18 @@ class RolloutReporter:
             try:
                 state, stage = str(view["state"]), int(view["stage"])
                 order = [str(m["name"]) for m in view["metrics"]]
-                share = float(view["traffic_share"])
+                share, now = float(view["traffic_share"]), _report_stage(view)
             except (KeyError, TypeError, ValueError):
                 raise ReportError("The server's rollout description is not understood") from None
             if set(order) != set(self.metrics):
                 raise ContractError(f"The rollout measures {order}, not {list(self.metrics)}")
-            if state != "running" or (self._stage is not None and stage != self._stage):
+            if now is None or (self._stage is not None and now != self._stage):
                 self._discarded += self._discard()
-            self._stage = stage
+            self._stage = stage = stage if now is None else now
+            self._renew(view)
             sent = [0, 0]
             fresh = False
-            while state == "running":
+            while now == stage:
                 if self._outbox is None:
                     if fresh:
                         break
@@ -1003,7 +1021,8 @@ class RolloutReporter:
                 sent[0] += self._outbox.candidate
                 sent[1] += self._outbox.control
                 self._outbox = None
-                state = str(view.get("state", state))
+                state, now = str(view.get("state", state)), _report_stage(view)
+                self._renew(view)
             decision = view.get("decision")
             with self._lock:
                 pending = len(self._pending)

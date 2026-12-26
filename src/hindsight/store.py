@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,7 +22,7 @@ from typing import Any
 from .audit import primary_of, state_problem, text_digest
 from .errors import ContractError
 
-VERSION = 9
+VERSION = 11
 ABANDONED = timedelta(days=1)  # no evaluation runs this long, so its process is gone
 
 _TABLES = (
@@ -180,6 +180,45 @@ _V9 = (
 )""",
 )
 
+# A finished rollout may be watched against users who keep the old model: whether it is, the totals
+# of each period, and what they say.
+_V10 = (
+    "ALTER TABLE rollouts ADD COLUMN watching INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE rollouts ADD COLUMN periods TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE rollouts ADD COLUMN health TEXT",
+)
+
+# Judging the same model again on newer logs. `recheck_batches` remembers which files were dealt
+# with, so that the server need not read them again. It is bookkeeping, outside the audit trail.
+_V11 = (
+    "ALTER TABLE evaluations ADD COLUMN recheck_id TEXT",
+    "ALTER TABLE evaluations ADD COLUMN batch TEXT",
+    "ALTER TABLE evaluations ADD COLUMN look INTEGER",
+    "CREATE INDEX by_recheck ON evaluations (recheck_id, seq) WHERE recheck_id IS NOT NULL",
+    """CREATE TABLE rechecks (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  evaluation_id TEXT NOT NULL REFERENCES evaluations (id),
+  project TEXT NOT NULL,
+  name TEXT NOT NULL,
+  folder TEXT,
+  every_days INTEGER NOT NULL,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  late INTEGER NOT NULL DEFAULT 0,
+  stopped_at TEXT
+)""",
+    "CREATE INDEX rechecks_by_evaluation ON rechecks (evaluation_id)",
+    """CREATE TABLE recheck_batches (
+  recheck_id TEXT NOT NULL REFERENCES rechecks (id),
+  batch TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  error TEXT,
+  at TEXT NOT NULL,
+  PRIMARY KEY (recheck_id, batch)
+)""",
+)
+
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 KEY_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,100}")
 RESERVED_NAMES = frozenset({"local", "bootstrap", "cli", "system"})
@@ -312,7 +351,9 @@ class Store:
                 *(_V6 if version < 6 else ()),
                 *(_V7 if version < 7 else ()),
                 *(_V8 if version < 8 else ()),
-                *_V9,
+                *(_V9 if version < 9 else ()),
+                *(_V10 if version < 10 else ()),
+                *_V11,
             ):
                 db.execute(statement)
             if version >= 2:  # _to_v2 has just written them otherwise
@@ -385,11 +426,13 @@ class Store:
         rules: str,
         project: str = "default",
         actor: str = "cli",
-    ) -> tuple[str, int, bool]:
-        """Record a run.
+        place: Callable[[sqlite3.Connection, str, str], dict[str, Any]] | None = None,
+    ) -> tuple[str, int, bool, dict[str, Any]]:
+        """Record a run. `place` may give it a place in a series, or refuse it.
 
         Returns its id, how many other candidates used this log first, and whether the log has
-        only ever been judged under these same rules. Both count across all projects.
+        only ever been judged under these same rules. Both count across all projects. Last comes its
+        place in the series, if any.
         """
         run = uuid.uuid4().hex
         with self.write() as db:  # two simultaneous runs cannot claim the same slot
@@ -415,6 +458,7 @@ class Store:
                     actor,
                 ),
             )
+            series = place(db, run, fingerprint) if place else {}
             previous = db.execute(
                 """
                 WITH first AS (
@@ -444,9 +488,10 @@ class Store:
                     "policy_sha256": text_digest(policy_toml),
                     "candidate_sha256": candidate_sha,
                     "rules_id": rules,
+                    **series,
                 },
             )
-        return run, int(previous), first_rules == rules
+        return run, int(previous), first_rules == rules, series
 
     def finish(
         self, run: str, report: dict[str, Any], signature: dict[str, str] | None = None
@@ -477,7 +522,8 @@ class Store:
             )
 
     @staticmethod
-    def _fail(db: sqlite3.Connection, run: str, error: str) -> None:
+    def _fail(db: sqlite3.Connection, run: str, error: str, again: bool = False) -> None:
+        """`again` means that the files are not to blame, so the server may read them once more."""
         row = db.execute(
             "SELECT actor FROM evaluations WHERE id = ? AND status = 'running'", (run,)
         ).fetchone()
@@ -486,6 +532,12 @@ class Store:
                 "UPDATE evaluations SET status = 'failed', error = ? WHERE id = ?", (error, run)
             )
             add_event(db, row["actor"], "evaluation.failed", run, {"error": error})
+            if again:
+                db.execute(
+                    "DELETE FROM recheck_batches WHERE (recheck_id, batch) IN "
+                    "(SELECT recheck_id, batch FROM evaluations WHERE id = ?)",
+                    (run,),
+                )
 
     @staticmethod
     def _origin(db: sqlite3.Connection, fingerprint: str) -> str:
@@ -510,11 +562,11 @@ class Store:
             "SELECT id FROM evaluations WHERE status = 'running' AND created_at < ?", (oldest,)
         ).fetchall()
         for row in rows:
-            self._fail(db, row["id"], "This run never finished. Submit it again.")
+            self._fail(db, row["id"], "This run never finished. Submit it again.", True)
 
-    def fail(self, run: str, error: str) -> None:
+    def fail(self, run: str, error: str, again: bool = False) -> None:
         with self.write() as db:
-            self._fail(db, run, error)
+            self._fail(db, run, error, again)
 
     def fail_interrupted(self) -> None:
         """Call only after claim_server: every unfinished server run belongs to a dead process."""
@@ -527,6 +579,7 @@ class Store:
                     db,
                     row["id"],
                     "The server stopped during this evaluation. Submit it again.",
+                    True,
                 )
 
     def claim_server(self) -> sqlite3.Connection:
@@ -750,11 +803,13 @@ class Store:
             newest = int(db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0])
             rows = db.execute(
                 "SELECT e.seq, e.at, e.action, e.subject, e.detail, "  # noqa: S608 - only marks
-                "COALESCE(v.name, r.name) AS name, COALESCE(v.project, r.project) AS project, "
+                "COALESCE(v.name, r.name, c.name) AS name, "
+                "COALESCE(v.project, r.project, c.project) AS project, v.look, "
                 "COALESCE(v.origin, o.origin) AS origin FROM events e "
                 "LEFT JOIN evaluations v ON v.id = e.subject "
                 "LEFT JOIN rollouts r ON r.id = e.subject "
-                "LEFT JOIN evaluations o ON o.id = r.evaluation_id "
+                "LEFT JOIN rechecks c ON c.id = e.subject "
+                "LEFT JOIN evaluations o ON o.id = COALESCE(r.evaluation_id, c.evaluation_id) "
                 f"WHERE e.seq > ? AND e.action IN ({marks}) ORDER BY e.seq LIMIT ?",
                 (after, *actions, limit),
             ).fetchall()

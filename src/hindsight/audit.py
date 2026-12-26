@@ -11,6 +11,9 @@ import json
 import sqlite3
 from typing import Any
 
+from . import aging
+from .rollout import RolloutPlan
+
 ENDINGS = {
     "rollout.completed": "completed",
     "rollout.rolled_back": "rolled_back",
@@ -101,6 +104,7 @@ class _Rollout:
         zero = [0.0] * len(self.limits)
         arm = {"count": 0, "total": zero, "total_squares": zero}
         self.seals: list[str | None] = []  # None: recorded before decisions were sealed
+        self.watching, self.periods, self.health = False, [], None  # type: ignore[var-annotated]
         self.stages = [{"share": start["plan"]["stages"][0], "candidate": arm, "control": arm}]
 
     def add(self, action: str, detail: dict[str, Any]) -> None:
@@ -121,6 +125,13 @@ class _Rollout:
             self.stages.append({**last, "share": detail["share"]})
         elif action in ENDINGS:
             self.state = ENDINGS[action]
+            self.watching = self.state == "completed" and self.start["plan"].get("holdback", 0) > 0
+        elif action == "rollout.watched":
+            plan = RolloutPlan(min_units_per_stage=self.start["plan"]["min_units_per_stage"])
+            self.periods = aging.add(self.periods, detail, aging.period_units(plan))
+            self.health = detail["health_sha256"]
+        elif action == "rollout.watch_ended":
+            self.watching = False
 
 
 def _decision_problem(
@@ -151,11 +162,20 @@ def state_problem(db: sqlite3.Connection) -> str | None:
     approved: set[tuple[str, str]] = set()
     policies: dict[tuple[str, int], tuple[str, ...]] = {}
     rollouts: dict[str, _Rollout] = {}
+    series: dict[str, dict[str, Any]] = {}
     saved = {r["id"]: r["metrics"] for r in db.execute("SELECT id, metrics FROM rollouts")}
     for e in db.execute("SELECT actor, action, subject, detail FROM events ORDER BY seq"):
         action, subject, detail = e["action"], e["subject"], json.loads(e["detail"])
         if action == "evaluation.started":
             begun[subject] = {**detail, "actor": e["actor"]}
+            if "recheck_id" in detail:
+                series[detail["recheck_id"]]["late"] = False
+        elif action == "recheck.started":
+            series[subject] = {**detail, "actor": e["actor"], "late": False, "stopped": False}
+        elif action == "recheck.late":
+            series[subject]["late"] = True
+        elif action == "recheck.stopped":
+            series[subject]["stopped"] = True
         elif action == "project.created":
             projects[subject] = detail["name"]
         elif action == "project.approvals_changed":
@@ -191,6 +211,8 @@ def state_problem(db: sqlite3.Connection) -> str | None:
             continue
         start = begun.pop(row["id"])
         now = {**dict(row), "policy_sha256": text_digest(row["policy_toml"])}
+        if row["recheck_id"] and "recheck_id" not in start:
+            return f"{where} became a re-check without a record"
         if changed := [k for k, v in start.items() if now.get(k) != v]:
             return f"{where} has an altered {changed[0]}"
         if row["id"] in failed and row["status"] != "failed":
@@ -223,6 +245,15 @@ def state_problem(db: sqlite3.Connection) -> str | None:
         gone = min(policies)
         return f"Policy {gone[0]}, version {gone[1]}, was removed"
 
+    for row in db.execute("SELECT * FROM rechecks"):
+        names = ("evaluation_id", "project", "name", "folder", "every_days", "actor")
+        kept = {k: row[k] for k in names}
+        kept |= {"late": bool(row["late"]), "stopped": row["stopped_at"] is not None}
+        if series.pop(row["id"], None) != kept:
+            return f"Re-check {row['id']} differs from its record"
+    if series:
+        return f"Re-check {min(series)} was removed"
+
     if derived != {r["fingerprint"]: r["parent"] for r in db.execute("SELECT * FROM derived_logs")}:
         return "The record of which logs were cut from others was altered"
 
@@ -235,7 +266,8 @@ def state_problem(db: sqlite3.Connection) -> str | None:
         return f"Key {min(created)} was removed"
 
     for row in db.execute(
-        "SELECT id, evaluation_id, state, stage, plan, metrics, totals, decision FROM rollouts"
+        "SELECT id, evaluation_id, state, stage, plan, metrics, totals, decision, watching, "
+        "periods, health FROM rollouts"
     ):
         where, seen = f"Rollout {row['id']}", rollouts.pop(row["id"], None)
         if seen is None:
@@ -250,6 +282,12 @@ def state_problem(db: sqlite3.Connection) -> str | None:
             return f"{where} is not in the state its events lead to"
         if json.loads(row["totals"]) != seen.stages:
             return f"{where} has totals that differ from its observations"
+        if bool(row["watching"]) != seen.watching:
+            return f"{where} is watched, or no longer watched, without a record"
+        if json.loads(row["periods"]) != seen.periods:
+            return f"{where} has later totals that differ from its observations"
+        if (text_digest(row["health"]) if row["health"] else None) != seen.health:
+            return f"{where} has an altered judgement of how the model does now"
         if problem := _decision_problem(db, row, seen.seals):
             return f"{where} {problem}"
     if rollouts:

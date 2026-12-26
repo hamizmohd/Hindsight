@@ -9,6 +9,15 @@
   {"name": "a completed rollout stays completed without the server", "steps": [
     {"answer": {"state": "completed", "traffic_share": 1}, "state": "completed", "share": 1, "counts": false},
     {"wait": 9999, "answer": 500, "state": "completed", "share": 1, "counts": false}]},
+  {"name": "with a holdback, a completed rollout still counts, keeps its share in silence, and can stop", "steps": [
+    {"answer": {"state": "running", "traffic_share": 0.5}, "state": "running", "share": 0.5, "counts": true},
+    {"answer": {"state": "completed", "traffic_share": 0.95}, "state": "completed", "share": 0.95, "counts": true, "reports": ["running", "completed"]},
+    {"wait": 9999, "answer": 500, "state": "completed", "share": 0.95, "counts": true},
+    {"answer": {"state": "aborted", "traffic_share": 0}, "state": "aborted", "share": 0, "counts": false}]},
+  {"name": "when the holdback ends, everyone gets the new model for good", "steps": [
+    {"answer": {"state": "completed", "traffic_share": 0.95}, "state": "completed", "share": 0.95, "counts": true},
+    {"answer": {"state": "completed", "traffic_share": 1}, "state": "completed", "share": 1, "counts": false},
+    {"answer": {"state": "aborted", "traffic_share": 0}, "state": "completed", "share": 1, "counts": false}]},
   {"name": "keeps the share for 60 seconds of silence, then the current model, then recovers", "steps": [
     {"answer": {"state": "running", "traffic_share": 0.5}, "state": "running", "share": 0.5, "counts": true},
     {"wait": 59, "answer": 500, "state": "running", "share": 0.5, "counts": true},
@@ -22,7 +31,7 @@
     {"answer": {"state": "running", "traffic_share": true}, "state": "unknown", "share": 0, "counts": false},
     {"answer": {"state": "running", "traffic_share": null}, "state": "unknown", "share": 0, "counts": false},
     {"answer": {"state": "paused", "traffic_share": 0.5}, "state": "unknown", "share": 0, "counts": false},
-    {"answer": {"state": "completed", "traffic_share": 0.5}, "state": "unknown", "share": 0, "counts": false},
+    {"answer": {"state": "completed", "traffic_share": 0.4}, "state": "unknown", "share": 0, "counts": false},
     {"answer": {"id": "r2", "state": "running", "traffic_share": 0.5}, "state": "unknown", "share": 0, "counts": false}]},
   {"name": "a refused report does not hide a stop, and is tried again", "steps": [
     {"answer": {"state": "running", "traffic_share": 0.5}, "state": "running", "share": 0.5, "counts": true},

@@ -45,6 +45,13 @@ class _Seen:
 
     @property
     def final(self) -> bool:
+        """Whether nothing can change any more. A holdback can still end, and so can its model."""
+        return self.state in ENDED or (self.state == "completed" and self.share == 1)
+
+    @property
+    def lasting(self) -> bool:
+        """Whether it holds without news. During a rollout, silence means the old model. After it,
+        the old model may no longer be ready for everyone, so the last share stays."""
         return self.state != "running"
 
     def age(self) -> float:
@@ -61,7 +68,7 @@ def _understand(view: dict[str, Any], rollout_id: str) -> tuple[float, str]:
         return 0.0, str(state)
     if isinstance(share, bool) or not isinstance(share, int | float) or not 0 <= share <= 1:
         raise ReportError("The server gave no usable traffic share")
-    if state == "running" or (state == "completed" and share == 1):
+    if state == "running" or (state == "completed" and share >= 0.5):  # the largest holdback
         return float(share), str(state)
     raise ReportError("The server's rollout description is not understood")
 
@@ -71,7 +78,8 @@ class Router:
 
     The first read happens here, so creating it can take up to `timeout` seconds. After that, a
     share that could not be confirmed for `max_age` seconds is no longer used. A rollout that was
-    stopped stays stopped, whatever the server says later. `route` never raises.
+    stopped stays stopped, whatever the server says later. One that finished keeps its last share
+    while the server is silent. `route` never raises.
 
     With a key of the role `router` it also tells the server how many requests it sent where, so
     that Hindsight can see whether a stop was followed. No user ids are sent.
@@ -134,7 +142,7 @@ class Router:
 
     def _trusted(self) -> _Seen | None:
         seen = self._seen
-        return seen if seen and (seen.final or seen.age() <= self.max_age) else None
+        return seen if seen and (seen.lasting or seen.age() <= self.max_age) else None
 
     @property
     def share(self) -> float:

@@ -47,13 +47,14 @@ def _word(
     patience = timedelta(seconds=report["max_age"])
     heard = _time(report["at"])
     if row["state"] not in STOPPED:
-        if report["state"] == row["state"] == "completed":
+        if report["state"] == row["state"] == "completed" and report["share"] == share == 1:
             return "following"  # it needs no more answers
         if clock - heard > patience + timedelta(seconds=5):
             return "silent"
         return "following" if report["share"] == share else "changing"
     stopped = _time(row["updated_at"])
-    if heard < stopped - patience:
+    # Without news a router falls back to the current model, but a finished rollout it keeps.
+    if heard < stopped - patience and report["state"] != "completed":
         return None
     if report["state"] in STOPPED and not report["candidate"] and not report["share"]:
         return "stopped"

@@ -11,10 +11,11 @@ import os
 import socket
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, policies, service, signing
+from . import __version__, policies, rechecks, service, signing
 from .auth import LOOPBACK, ROLES, create_key
 from .config import parse_policy
 from .data import file_sha256
@@ -245,6 +246,20 @@ def _parser() -> argparse.ArgumentParser:
     for command in (leaf(saved, "list"), q, r, t):
         command.add_argument("--project", default="default")
 
+    again = group("recheck", "judge the same model again on newer logs")
+    q = leaf(again, "start", "expect a new log every few days, judged by the same rules")
+    q.add_argument("evaluation_id")
+    q.add_argument("--every", type=int, default=7, metavar="DAYS")
+    q.add_argument("--folder", help="where the server finds new logs, inside HINDSIGHT_INBOX")
+    q = leaf(again, "judge", "judge one new log; exit codes as for evaluate")
+    q.add_argument("id")
+    q.add_argument("--logs", type=Path, required=True)
+    q.add_argument("--candidate", type=Path, required=True)
+    q.add_argument("--recent", type=Path)
+    q.add_argument("--batch", help="a name for this log, such as its date")
+    leaf(again, "list")
+    leaf(again, "stop").add_argument("id")
+
     signs = group("signing", "sign verdicts, to prove who issued them")
     signs.add_parser("new", help="make a key pair").add_argument("path", type=Path)
 
@@ -257,13 +272,17 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--min-units", type=int)
     r.add_argument("--decisions-per-unit", type=float, help="needed when a limit is not 0")
     r.add_argument("--alpha", type=float)
+    r.add_argument(
+        "--holdback", type=float, help="share that keeps the old model afterwards, e.g. 0.05"
+    )
     r = leaf(rollouts, "observe", "add one increment")
     r.add_argument("id")
     r.add_argument("--file", required=True, help="JSON with key, candidate, control; - for stdin")
-    r = leaf(rollouts, "status", "exit 0 running or completed, 1 rolled back or aborted")
+    r = leaf(rollouts, "status", "exit 0 if all is well, 1 if stopped or aged")
     r.add_argument("id")
     r.add_argument("--json", action="store_true")
     leaf(rollouts, "advance").add_argument("id")
+    leaf(rollouts, "end-watch", "give the new model to everyone held back").add_argument("id")
     r = leaf(rollouts, "abort")
     r.add_argument("id")
     r.add_argument("--reason", required=True)
@@ -275,6 +294,8 @@ def _print_rollout(r: dict[str, Any]) -> None:
     print(f"Candidate traffic {r['traffic_share'] * 100:g}%, stage {r['stage'] + 1}")
     if r["decision"]:
         print(f"{r['decision']['action']}: {r['decision']['reason']}")
+    if r["watching"]:
+        print(f"Since then: {(r['health'] or {}).get('reason', 'no results yet')}")
     for router in r["routers"]:
         print(
             f"Router {router['name']}: {router['status']}, {router['candidate']:,} requests to the "
@@ -296,6 +317,8 @@ def _rollout(args: argparse.Namespace, store: Store) -> int:
             plan["decisions_per_unit"] = args.decisions_per_unit
         if args.alpha is not None:
             plan["alpha"] = args.alpha
+        if args.holdback is not None:
+            plan["holdback"] = args.holdback
         result = service.start_rollout(store, args.evaluation_id, plan, "cli")
     elif args.action == "observe":
         text = (
@@ -311,6 +334,8 @@ def _rollout(args: argparse.Namespace, store: Store) -> int:
         result = service.observe(store, args.id, key, candidate, control, "cli", body.get("stage"))
     elif args.action == "advance":
         result = service.advance(store, args.id, "cli")
+    elif args.action == "end-watch":
+        result = service.end_watch(store, args.id, "cli")
     elif args.action == "abort":
         result = service.abort(store, args.id, args.reason, "cli")
     else:
@@ -319,7 +344,8 @@ def _rollout(args: argparse.Namespace, store: Store) -> int:
             print(json.dumps(result, indent=2))
         else:
             _print_rollout(result)
-        return 1 if result["state"] in ("rolled_back", "aborted") else 0
+        aged = result["watching"] and (result["health"] or {}).get("word") == "aged"
+        return 1 if aged or result["state"] in ("rolled_back", "aborted") else 0
     _print_rollout(result)
     return 0
 
@@ -511,6 +537,38 @@ def _policy(args: argparse.Namespace, store: Store) -> int:
     return 0
 
 
+def _recheck(args: argparse.Namespace, store: Store) -> int:
+    if args.action == "judge":
+        project, policy, _ = rechecks.rules(store, args.id)
+        job = prepare(
+            store,
+            args.logs,
+            args.candidate,
+            policy,
+            "cli",
+            project=project,
+            recent=args.recent,
+            batch=rechecks.Batch(args.id, args.batch or f"{datetime.now(UTC):%Y-%m-%d %H:%M:%S}"),
+        )
+        report = execute(store, job)
+        _print(report)
+        return EXIT[report["verdict"]]
+    if args.action == "start":
+        made = rechecks.start(
+            store, args.evaluation_id, "cli", every_days=args.every, folder=args.folder
+        )
+        print(f"Re-check {made['id']} of {made['name']}, a new log every {made['every_days']} days")
+    elif args.action == "stop":
+        rechecks.stop(store, args.id, "cli")
+        print(f"Stopped {args.id}")
+    else:
+        for r in rechecks.listed(store):
+            state = "stopped" if r["stopped_at"] else "no new log" if r["late"] else "active"
+            newest = r["verdict"] or "no result yet"
+            print(f"{r['id']}  {state:<10}  {len(r['checks'])} checks  {newest}  {r['name']}")
+    return 0
+
+
 def _saved_policy(store: Store, project: str, wanted: str) -> str:
     name, at, version = wanted.partition("@")
     if at and not (version.isascii() and version.isdigit() and len(version) < 10):
@@ -533,6 +591,8 @@ def _admin(args: argparse.Namespace) -> int:
         return 0 if result["ok"] else 1
     if args.command == "policy":
         return _policy(args, store)
+    if args.command == "recheck":
+        return _recheck(args, store)
     if args.command == "project":
         store.set_approvals(args.project, args.needed, "cli")
         print(f"Approvals needed by other people in '{args.project}': {args.needed}")
@@ -566,6 +626,10 @@ def _serve(host: str, port: int, db: Path) -> int:
     except DatabaseInUse as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    inbox = Path(given) if (given := os.environ.get("HINDSIGHT_INBOX")) else None
+    if inbox and not inbox.is_dir():
+        print(f"error: HINDSIGHT_INBOX is not a folder: {inbox}", file=sys.stderr)
+        return EXIT_ERROR
     if key := signing.configured_key():
         print(f"Signing with {signing.fingerprint(signing.public_key(key))}", file=sys.stderr)
     app = create_app(
@@ -574,6 +638,7 @@ def _serve(host: str, port: int, db: Path) -> int:
         allowed_hosts=hosts,
         webhook=os.environ.get("HINDSIGHT_WEBHOOK_URL") or None,
         webhook_secret=os.environ.get("HINDSIGHT_WEBHOOK_SECRET") or None,
+        inbox=inbox,
     )
     if host in LOOPBACK:
         print(f"Open http://localhost:{port} in your browser.", file=sys.stderr, flush=True)

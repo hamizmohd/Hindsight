@@ -185,7 +185,7 @@ looking. A log allows three candidates by default, so do not spend them on exper
     path: hindsight.db
     key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
     restore-keys: hindsight-
-- uses: hamizmohd/Hindsight@v2.1.0   # or a path to a checkout of this repository
+- uses: hamizmohd/Hindsight@v2.2.0   # or a path to a checkout of this repository
   with:
     logs: log.parquet
     candidate: candidate.parquet
@@ -324,6 +324,77 @@ reporter.flush()  # every few minutes; safe to repeat after errors
   the old share. Advance when most of the stage's data has been sent.
 - The reporter keeps its state in memory. After a restart, users not yet sent are lost, and users
   already sent would be counted again if you replayed their events. Do not replay.
+
+### Afterwards: notice when the model ages
+
+Models age: customers, prices and seasons change. Once everyone has the new model, nobody can tell that from a quiet
+month. So keep a few users on the old one, for example 5%:
+
+```
+hindsight rollout start <evaluation id> --holdback 0.05
+```
+
+After the rollout your router gets a share of 95% instead of 100%, and your reporter goes on. Nothing else changes in
+your code. Hindsight cuts the traffic into periods and says after each report whether the model is still better, has
+aged, or cannot be told. `hindsight rollout status` then also exits with 1 for an aged model, and an alert goes out.
+It never stops a finished model by itself. You choose: `rollout abort` returns to the old model, `rollout end-watch`
+gives the new one to everyone.
+
+- **The old model must stay ready** for as long as you hold users back. While Hindsight is silent, routers keep the
+  last share, because the old model may no longer be able to serve everyone.
+- **Update routers and reporters to 2.2 first.** Older ones do not understand a holdback and send everyone to the old
+  model once the rollout is finished.
+- **Without a reporter kit**, send `stage` as the number in `report_stage`, only for users who were routed since the
+  end, and each user once in a `period`. Both numbers are in `GET /api/rollouts/<id>`.
+- **A small holdback sees large declines only.** With 2,000 held-back users in a period and a conversion of 20%, a
+  model that fell from 3 points better to 5 points worse was found within a period, one that fell to 3 points worse in
+  three out of four cases within the second year, and one that fell to 1 point worse almost never. Hold back more
+  users, or raise `min_units_per_stage`, if that matters to you.
+
+## 7. Check the model again on newer logs
+
+A verdict describes the log it was made from. While a model waits for its rollout, or when the first log could not
+settle the question, let Hindsight judge it again on every new log, by the same rules:
+
+```
+hindsight recheck start <evaluation id> --every 7
+```
+
+Then send each new log together with the same model's probabilities for it, from the job that exports it:
+
+```
+curl -f -H "Authorization: Bearer $HINDSIGHT_KEY" \
+  -F logs=@logs.parquet -F candidate=@candidate.parquet -F batch=2027-week-01 \
+  https://hindsight.example/api/rechecks/<re-check id>/logs
+```
+
+Without a server, `hindsight recheck judge <re-check id> --logs ... --candidate ...` does the same and ends with the
+exit codes of `evaluate`.
+
+**Or let the server fetch them.** Start it with `HINDSIGHT_INBOX` set to a folder, and give the re-check a name inside
+it with `--folder offers`. Each log is then a folder of its own:
+
+```
+<HINDSIGHT_INBOX>/offers/2027-week-01/logs.parquet
+<HINDSIGHT_INBOX>/offers/2027-week-01/candidate.parquet
+```
+
+- Files are judged once they have not changed for about 20 seconds. If yours take longer to write, write to a folder
+  whose name ends in `.tmp` and rename it when it is complete.
+- Hindsight only reads them. It never moves, changes or deletes your files.
+- A log that cannot be used is shown with the reason, and read again once its files change.
+
+What follows from a re-check:
+
+- **If the newest one blocks the model, no earlier approval can start a rollout.** Rollouts that already run are not
+  touched, because live results tell more than a log.
+- An alert goes out for every result, for a log that cannot be used, and when no new log came in time plus one day.
+- Judging often does not lead to a wrong answer by luck: each re-check may spend a smaller part of the allowed error.
+  Later ones therefore need somewhat clearer evidence. A log counts once, also under another name.
+
+Two limits. Hindsight cannot see whether the probabilities really come from the same model, so export them with the
+same model version. And the comparison is always with the system that made the log. Once the new model serves everyone,
+its own log cannot tell whether it ages: use a holdback for that.
 
 ## Common mistakes
 

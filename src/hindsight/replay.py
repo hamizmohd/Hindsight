@@ -32,6 +32,7 @@ def replay(
         previous, same = int(inputs["previous_candidates"]), bool(inputs["same_rules"])
         wanted = {"logs": record["logs_sha256"], "candidate": record["candidate_sha256"]}
         wanted["recent"] = inputs["recent_sha256"]
+        look = None if inputs.get("recheck") is None else int(inputs["recheck"])
     except (KeyError, TypeError, ValueError) as exc:
         raise ContractError(
             "This is not a record that can be replayed. Download it as JSON from a finished "
@@ -44,7 +45,7 @@ def replay(
             )
         if path is not None and file_sha256(path) != wanted[kind]:
             raise ContractError(f"{path.name} is not the file this verdict was based on")
-    fresh = judge_job(Job("", logs, candidate, parse_policy(text), previous, same, recent))
+    fresh = judge_job(Job("", logs, candidate, parse_policy(text), previous, same, recent, look))
     differences = _differences(report, json.loads(json.dumps(fresh)), "")
     return {
         "recorded": report["verdict"],

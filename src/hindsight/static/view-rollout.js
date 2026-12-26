@@ -18,7 +18,7 @@ export async function rolloutView(ctx) {
     const text = JSON.stringify(r) + ago(r.updated_at); // the age moves on even when nothing else does
     if (text === seen) return;
     seen = text;
-    const now = `${stateWord(r.state)}. ${plain(r.decision?.reason ?? "")}`;
+    const now = `${stateWord(r.state)}. ${rolloutReason(r, "")}`;
     if (summary && now !== summary) {
       announce.textContent = r.state === "rolled_back"
         ? `Rolled back. Your router should now send the new model no traffic. ${plain(r.decision?.reason ?? "")}`
@@ -77,7 +77,7 @@ export async function rolloutView(ctx) {
 }
 
 /** Whether anything may still change: live results, or routers that have not confirmed a stop. */
-const open = (r) => r.state === "running" || (r.routers.length > 0 && r.state !== "completed" && !r.router_checked);
+const open = (r) => r.state === "running" || r.watching || (r.routers.length > 0 && r.state !== "completed" && !r.router_checked);
 
 const people = (r) => unitName(r.unit ?? "user_id");
 
@@ -94,8 +94,8 @@ const figures = (r, names) => listed(names.map((n) => {
 const metricOf = (decision, name) => decision?.metrics?.find((m) => m.name === name);
 
 function stageTrack(r) {
-  const stages = [...r.plan.stages, 1];
-  const current = r.state === "completed" ? stages.length - 1 : Math.min(r.stage, stages.length - 1);
+  const stages = [...r.plan.stages, r.watching || r.state === "running" ? 1 - (r.plan.holdback ?? 0) : 1];
+  const current = r.state === "completed" || r.decision?.action === "complete" ? stages.length - 1 : Math.min(r.stage, stages.length - 1);
   return el("ol", { class: "stages", "aria-label": "Rollout steps" }, stages.map((share, i) => {
     let phase = i < current ? "done" : i === current ? "current" : "next";
     let word = { done: "Passed", current: "Now", next: "Next" }[phase];
@@ -135,6 +135,11 @@ function story(r) {
     const by = r.aborted;
     return [by ? `Stopped by ${by.by} ${ago(r.updated_at)}: ${by.reason}` : `Stopped by a person ${ago(r.updated_at)}.`,
       followed(r) ?? el("p", {}, "Your router should send everyone to the current model. This rollout cannot restart.")];
+  }
+  if (r.watching) {
+    const held = percent(r.plan.holdback), word = r.health?.word;
+    if (!word) return [`The gain is proven. ${held} of ${plural(one)} keep the old model, so that Hindsight can tell when the new one ages.`, el("p", {}, "No results since the rollout yet.")];
+    return [r.health.reason, word === "aged" ? el("p", {}, el("strong", {}, "Next: "), "evaluate a newer model on a fresh log. If the old model is safer until then, stop this one.") : null];
   }
   if (r.state === "completed") {
     return [plain(r.decision?.reason ?? "Every requirement held on live traffic."),
@@ -176,6 +181,7 @@ function view(ctx, r, controls) {
         el("p", { class: "reason" }, reason), more, buttons(ctx, r, controls)),
       el("div", { class: "proof" }, el("p", { class: "muted" }, "Traffic your router should send to the new model"),
         el("p", { class: "value" }, percent(r.traffic_share)), stageTrack(r))),
+    since(r),
     metrics(r),
     routers(r),
     history(r),
@@ -201,7 +207,8 @@ function settings(r) {
   const times = r.plan.decisions_per_unit ?? 1, one = people(r);
   return el("div", { class: "stack" },
     facts([[`Fewest ${plural(one)} per group and step`, count(r.plan.min_units_per_stage)],
-      ["Risk of stopping a good model", percent(r.plan.alpha)], ["Project", r.project]]),
+      ["Risk of stopping a good model", percent(r.plan.alpha)],
+      ["Kept on the old model afterwards", r.plan.holdback ? percent(r.plan.holdback) : "Nobody"], ["Project", r.project]]),
     times !== 1 ? el("p", { class: "sub" }, `The policy sets limits per decision. One ${one} makes ${times} decisions during this ` +
       `rollout, so the limits here are ${times} times those in the evaluation report.`) : null);
 }
@@ -231,6 +238,7 @@ function buttons(ctx, r, controls) {
     return ctx.can("submitter") ? el("div", {}, control("checked", "I checked: it gets no traffic", "primary",
       (node) => controls.send(node, "router-checked", undefined, "Recorded in the audit log."))) : null;
   }
+  if (r.watching && ctx.can("submitter")) return watchButtons(r, controls);
   if (r.state !== "running") return null;
   if (!ctx.can("submitter")) return el("p", { class: "muted" }, "Your role can watch this rollout but not operate it.");
   const from = percent(r.plan.stages[r.stage]), next = percent(r.plan.stages[r.stage + 1] ?? 1);
@@ -252,8 +260,44 @@ function buttons(ctx, r, controls) {
     last ? el("p", { class: "sub" }, "Last step: it completes by itself once the gain is proven.") : null);
 }
 
+function watchButtons(r, controls) {
+  const held = percent(r.plan.holdback), one = people(r), aged = r.health?.word === "aged";
+  const end = control("end-watch", "Give it to everyone", "", async (node) => {
+    const answer = await confirmDialog({ title: `Give the new model to the last ${held} too?`, confirm: "Give it to everyone", body: [
+      ...(aged ? [el("div", {}, status("warn", "The newest results say that this model has aged."))] : []),
+      "Hindsight can then no longer tell whether the model ages, because nobody is left to compare with. This cannot be undone."] });
+    if (answer != null) await controls.send(node, "end-watch", undefined, "Everyone gets the new model.");
+  });
+  const stop = control("abort", "Stop the new model", aged ? "primary" : "", async (node) => {
+    const reason = await confirmDialog({ title: "Stop the new model?", confirm: "Stop the new model", danger: true, input: "Reason",
+      suggest: ["It has aged", "Alert from monitoring", "Problem in the new model"],
+      body: `Your router should then send everyone to the old model. Make sure it can serve all ${plural(one)}: now it serves ${held}. This cannot be undone.` });
+    if (reason) await controls.send(node, "abort", { reason }, "The new model is stopped.");
+  });
+  return el("div", { class: "actions" }, stop, end);
+}
+
+const WORDS = { good: ["good", "Still better"], aged: ["bad", "Aged"], mismatch: ["bad", "Wrong split"], unclear: ["neutral", "Not clear"] };
+
+/** After the rollout: every period on its own, newest first, so that a late decline is not averaged away. */
+function since(r) {
+  const seen = r.health?.periods ?? [];
+  if (!seen.length) return null;
+  const one = people(r), rows = seen.map((p, i) => [`Period ${i + 1}${p.full ? "" : ", open"}`, status(...WORDS[p.word]),
+    ...r.metrics.map((m) => {
+      const at = metricOf(p, m.name), read = reads(r, m, [at.estimate, at.low, at.high]);
+      return isNum(at.estimate) ? el("div", {}, read.effect(at.estimate), el("div", { class: "sub" }, read.range(at.low, at.high))) : "–";
+    }), `${count(r.periods[i].candidate)} / ${count(r.periods[i].control)}`]).reverse();
+  const show = (some, caption) => table(caption, [{ label: "Period", row: true }, { label: "Result" }, ...r.metrics.map((m) => ({ label: m.name, num: true })),
+    { label: `New / old, ${plural(one)}`, num: true }], some, { stack: true });
+  return section("Since the rollout", `Each period is judged on its own ${plural(one)} against those who kept the old model. ` +
+    `The next one begins once ${count(r.period_units)} ${plural(one)} have been seen in the smaller group.`,
+  show(rows.slice(0, 6), "Periods since the rollout"), rows.length > 6 ? el("details", { "data-key": "periods" },
+    el("summary", {}, `Show ${rows.length - 6} earlier`), show(rows.slice(6), "Earlier periods")) : null);
+}
+
 function simulation(ctx, r, controls) {
-  if (!r.simulatable || r.state !== "running" || !ctx.can("submitter")) return null;
+  if (!r.simulatable || !(r.state === "running" || r.watching) || !ctx.can("submitter")) return null;
   const simulate = (effect, label) =>
     control(`simulate-${effect}`, label, "small", (node) => controls.send(node, "simulate", { effect }));
   return section("Simulated traffic", "This rollout comes from a demo, so you can invent its live results.",
@@ -269,7 +313,7 @@ function liveOutcome(r, m, latest) {
 
 function metrics(r) {
   const entries = r.history ?? [], times = r.plan.decisions_per_unit ?? 1;
-  return section("Live results", `Change per ${people(r)} compared with the current model. You can look as often as you like without ` +
+  return section(r.watching || r.periods?.length ? "Results during the rollout" : "Live results", `Change per ${people(r)} compared with the current model. You can look as often as you like without ` +
     "raising the chance of a false alarm." + (times > 1 && r.metrics.some((m) => m.min_improvement) ? ` One ${people(r)} makes ${times} ` +
       `decisions here, so limits are ${times} times those in the report.` : ""),
   results("Live results", [{ label: "Metric", row: true }, ...EFFECT], r.metrics.map((m) => {

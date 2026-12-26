@@ -35,20 +35,33 @@ ACTIONS = (
     "rollout.split_mismatch",
     "rollout.completed",
     "rollout.aborted",
+    "rollout.aged",
+    "rollout.watch_mismatch",
     "rollout.router_problem",
     "rollout.router_followed",
+    "recheck.late",
+    "recheck.refused",
 )
 VERDICTS = {
     "approve": "was approved",
     "block": "was blocked",
     "insufficient_evidence": "could not be judged: not enough evidence",
 }
+RECHECKED = {
+    "approve": "was checked again and still passes",
+    "block": "was checked again and is now blocked",
+    "insufficient_evidence": "was checked again, without enough evidence for an answer",
+}
 MESSAGES = {
+    "recheck.late": "got no new log to be checked again",
+    "recheck.refused": "could not be checked again: the new log is not usable",
     "evaluation.failed": "could not be evaluated",
     "rollout.rolled_back": "was rolled back. Check that your router sends it no traffic",
     "rollout.split_mismatch": "has a wrong traffic split. The rollout is on hold",
     "rollout.completed": "finished its rollout",
     "rollout.aborted": "had its rollout aborted. Check that your router sends it no traffic",
+    "rollout.aged": "is no longer good enough",
+    "rollout.watch_mismatch": "can no longer be compared with the old model",
     "rollout.router_problem": "was stopped, but may still get traffic",
     "rollout.router_followed": "gets no more traffic from any router that reports to Hindsight",
 }
@@ -176,14 +189,17 @@ class Alerts:
         detail, action = event["detail"], event["action"]
         verdict = detail.get("verdict")
         if action == "evaluation.finished":
-            what = VERDICTS.get(str(verdict), "was evaluated")
+            words = VERDICTS if event["look"] is None else RECHECKED
+            what = words.get(str(verdict), "was evaluated")
         else:
             what = MESSAGES[action]
         name = event["name"] or event["subject"]
         demo = "[Demo] " if event["origin"] == "demo" else ""
         # An error text can quote customer data from the file, so it is shown only in the app.
         reason = detail.get("reason") or (
-            "Open Hindsight for the reason." if action == "evaluation.failed" else ""
+            "Open Hindsight for the reason."
+            if action in ("evaluation.failed", "recheck.refused")
+            else ""
         )
         text = f"{demo}{name} {what}." + (f" {reason}" if reason else "")
         return {

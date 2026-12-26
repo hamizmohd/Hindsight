@@ -129,6 +129,7 @@ class RolloutPlan:
     min_units_per_stage: int = 500  # in each arm
     alpha: float = 0.05
     max_split_imbalance_p: float = 0.0001  # sample ratio mismatch alarm
+    holdback: float = 0.0  # share that keeps the old model afterwards, see ``aging``
 
     def __post_init__(self) -> None:
         stages = self.stages
@@ -147,6 +148,10 @@ class RolloutPlan:
         p = self.max_split_imbalance_p
         if not _is_number(p) or not 0 < p < 1:
             raise ContractError("max_split_imbalance_p must be above 0 and below 1")
+        if self.holdback != 0 or isinstance(self.holdback, bool):
+            check_holdback(self.holdback)
+            if 1 - self.holdback < stages[-1]:
+                raise ContractError("The last stage already leaves fewer users than the holdback")
 
 
 class Action(StrEnum):
@@ -186,6 +191,11 @@ class Decision:
             "metrics": [asdict(m) for m in self.metrics],
             "split_mismatch": self.split_mismatch,
         }
+
+
+def check_holdback(holdback: object) -> None:
+    if not _is_number(holdback) or not 0.001 <= holdback <= 0.5:  # type: ignore[operator]
+        raise ContractError("holdback, the share that keeps the old model, must be 0.001 to 0.5")
 
 
 def _is_count(value: object) -> bool:
@@ -342,10 +352,7 @@ def _split_log_evidence(counts: Float, shares: Float) -> Float:
     return out
 
 
-def decide(
-    plan: RolloutPlan, metrics: Sequence[LiveMetric], history: Sequence[StageTotals]
-) -> Decision:
-    """Judge the rollout from everything seen so far. Safe to call after every observation."""
+def check_metrics(metrics: Sequence[LiveMetric]) -> None:
     m = len(metrics)
     if m == 0:
         raise ContractError("A rollout needs at least one metric")
@@ -356,20 +363,22 @@ def decide(
             raise ContractError(f"Metric {metric.name!r}: min_improvement must be a finite number")
     if len({metric.name for metric in metrics}) != m:
         raise ContractError("Metric names must be unique")
-    if not history:
-        raise ContractError("History is empty; add the current stage's totals")
-    if len(history) > len(plan.stages):
-        raise ContractError(
-            f"History has {len(history)} stages but the plan has only {len(plan.stages)}"
-        )
-    for k, (seen, planned) in enumerate(zip(history, plan.stages, strict=False)):
-        if not _is_number(seen.share) or not math.isclose(seen.share, planned, rel_tol=1e-9):
-            raise ContractError(f"Stage {k} share must be {planned:g}, as in the plan")
 
-    counts, totals, squares = _per_stage(history, m)
-    stage = len(history) - 1
-    r = _tuning(plan)
-    statuses, failed, unproven = [], [], []
+
+def judge_metrics(
+    metrics: Sequence[LiveMetric],
+    counts: Float,
+    totals: Float,
+    squares: Float,
+    r: float,
+    alpha: float,
+) -> tuple[MetricStatus, ...]:
+    """Compare every metric with its limit. Arrays as from ``_per_stage``.
+
+    ``alpha`` bounds the chance that any metric at its limit ever fails, and the chance that all
+    of them ever pass at once although one misses its limit.
+    """
+    out = []
     enough = counts[:, (counts > 0).all(axis=0)].sum(axis=1).min() >= MIN_ARM_UNITS
     zero_one = (totals >= 0).all(axis=(0, 2)) & np.isclose(
         totals.sum(axis=(0, 2)), squares.sum(axis=(0, 2)), rtol=1e-12, atol=0
@@ -380,32 +389,52 @@ def decide(
             metric.sign * totals[:, j],
             squares[:, j],
             r,
-            (plan.alpha * (1 if metric.events_per_unit is None else 1 - _QUIET), plan.alpha / m),
+            (alpha * (1 if metric.events_per_unit is None else 1 - _QUIET), alpha / len(metrics)),
         )
         outcome = "uncertain"
         if ready and high < metric.min_improvement:
             outcome = "fail"
-            failed.append(metric.name)
         elif ready and low > metric.min_improvement:
             outcome = "pass"
         elif not ready and metric.events_per_unit is not None and enough and zero_one[j]:
             quiet = _quiet_low(
-                counts, totals[:, j], metric.sign, metric.events_per_unit, _QUIET * plan.alpha
+                counts, totals[:, j], metric.sign, metric.events_per_unit, _QUIET * alpha
             )
             low = np.asarray(quiet)
             if quiet > metric.min_improvement:
                 outcome = "pass"
-        if outcome != "pass":
-            unproven.append(metric.name)
         point, lower, upper = (None if math.isnan(v) else float(v) for v in (estimate, low, high))
-        statuses.append(MetricStatus(metric.name, point, lower, upper, outcome))
+        out.append(MetricStatus(metric.name, point, lower, upper, outcome))
+    return tuple(out)
+
+
+def decide(
+    plan: RolloutPlan, metrics: Sequence[LiveMetric], history: Sequence[StageTotals]
+) -> Decision:
+    """Judge the rollout from everything seen so far. Safe to call after every observation."""
+    check_metrics(metrics)
+    if not history:
+        raise ContractError("History is empty; add the current stage's totals")
+    if len(history) > len(plan.stages):
+        raise ContractError(
+            f"History has {len(history)} stages but the plan has only {len(plan.stages)}"
+        )
+    for k, (seen, planned) in enumerate(zip(history, plan.stages, strict=False)):
+        if not _is_number(seen.share) or not math.isclose(seen.share, planned, rel_tol=1e-9):
+            raise ContractError(f"Stage {k} share must be {planned:g}, as in the plan")
+
+    counts, totals, squares = _per_stage(history, len(metrics))
+    stage = len(history) - 1
+    statuses = judge_metrics(metrics, counts, totals, squares, _tuning(plan), plan.alpha)
+    failed = [s.name for s in statuses if s.outcome == "fail"]
+    unproven = [s.name for s in statuses if s.outcome != "pass"]
 
     shares = np.array(plan.stages[: stage + 1])
     mismatch = bool(_split_log_evidence(counts, shares) >= -math.log(plan.max_split_imbalance_p))
     candidate, control = (int(c) for c in counts[:, stage])
 
     def result(action: Action, reason: str) -> Decision:
-        return Decision(action, reason, stage, tuple(statuses), mismatch)
+        return Decision(action, reason, stage, statuses, mismatch)
 
     if failed:
         reason = (

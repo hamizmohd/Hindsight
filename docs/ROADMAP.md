@@ -1,7 +1,7 @@
 # Roadmap
 
 Version 1 answered one question well: may this model go live? The work since removes the reasons why a team
-could not use it. Version 2.1.0 has everything that is ticked below. Each milestone closes a gap named in
+could not use it. Version 2.2.0 has everything that is ticked below. Each milestone closes a gap named in
 [COMPARISON.md](COMPARISON.md) or found while preparing real logs.
 
 Two rules hold throughout: everything stays free and runs on your own computer, and nothing ships without a
@@ -51,8 +51,8 @@ Hindsight says what the share should be. Something has to send the users.
 
 ## 6. After the rollout
 
-- [ ] Keep watching a finished rollout, and say when the model has aged
-- [ ] Judge the same model again on a schedule, as new logs arrive
+- [x] Keep watching a finished rollout, and say when the model has aged (2.2.0)
+- [x] Judge the same model again on a schedule, as new logs arrive (2.2.0)
 - [x] A page per model: every verdict, rollout and limit it ever had
 
 ## 7. More than one server
