@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -32,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import ReleasePolicy
+from .database import Database, Row
 from .errors import ContractError
 from .store import KEY_NAME, SLUG, Conflict, NotFound, Store, add_event, now
 
@@ -127,8 +127,8 @@ def stop(store: Store, recheck_id: str, actor: str) -> dict[str, Any]:
         return _view(db, _row(db, recheck_id))
 
 
-def _row(db: sqlite3.Connection, recheck_id: str) -> sqlite3.Row:
-    row: sqlite3.Row | None = db.execute(
+def _row(db: Database, recheck_id: str) -> Row:
+    row: Row | None = db.execute(
         "SELECT c.*, e.policy_toml, e.origin, e.logs_fingerprint FROM rechecks c "
         "JOIN evaluations e ON e.id = c.evaluation_id WHERE c.id = ?",
         (recheck_id,),
@@ -138,21 +138,21 @@ def _row(db: sqlite3.Connection, recheck_id: str) -> sqlite3.Row:
     return row
 
 
-def _active(db: sqlite3.Connection, recheck_id: str) -> sqlite3.Row:
+def _active(db: Database, recheck_id: str) -> Row:
     row = _row(db, recheck_id)
     if row["stopped_at"]:
         raise Conflict("This re-check was stopped. Start a new one.")
     return row
 
 
-def _due(db: sqlite3.Connection, row: sqlite3.Row) -> datetime:
+def _due(db: Database, row: Row) -> datetime:
     last = db.execute(
         "SELECT MAX(created_at) FROM evaluations WHERE recheck_id = ?", (row["id"],)
     ).fetchone()[0]
     return datetime.fromisoformat(last or row["created_at"]) + timedelta(days=row["every_days"])
 
 
-def _view(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+def _view(db: Database, row: Row) -> dict[str, Any]:
     checks = db.execute(
         "SELECT id, created_at, batch, look, status, verdict, error, primary_metric "
         "FROM evaluations WHERE recheck_id = ? ORDER BY seq DESC LIMIT ?",
@@ -192,21 +192,19 @@ def one(store: Store, recheck_id: str) -> dict[str, Any]:
 
 def listed(store: Store, project: str | None = None, active: bool = False) -> list[dict[str, Any]]:
     with store.read() as db:
-        return _listed(db, "(? IS NULL OR c.project = ?)", (project, project), active)
+        return _listed(db, "c.project = COALESCE(?, c.project)", (project,), active)
 
 
-def of_model(db: sqlite3.Connection, project: str, name: str) -> list[dict[str, Any]]:
+def of_model(db: Database, project: str, name: str) -> list[dict[str, Any]]:
     return _listed(db, "c.project = ? AND c.name = ?", (project, name), False)
 
 
-def _listed(
-    db: sqlite3.Connection, where: str, args: tuple[Any, ...], active: bool
-) -> list[dict[str, Any]]:
+def _listed(db: Database, where: str, args: tuple[Any, ...], active: bool) -> list[dict[str, Any]]:
     rows = db.execute(
         "SELECT c.*, e.origin FROM rechecks c "  # noqa: S608 - fixed clauses
         "JOIN evaluations e ON e.id = c.evaluation_id "
-        f"WHERE {where} AND (NOT ? OR c.stopped_at IS NULL) ORDER BY c.seq DESC LIMIT 200",
-        (*args, active),
+        f"WHERE {where} AND (? = 0 OR c.stopped_at IS NULL) ORDER BY c.seq DESC LIMIT 200",
+        (*args, int(active)),
     ).fetchall()
     return [_view(db, r) for r in rows]
 
@@ -221,7 +219,7 @@ def rules(store: Store, recheck_id: str) -> tuple[str, str, str]:
         return row["project"], row["policy_toml"], row["origin"]
 
 
-def claim(db: sqlite3.Connection, run: str, batch: Batch, fingerprint: str) -> dict[str, Any]:
+def claim(db: Database, run: str, batch: Batch, fingerprint: str) -> dict[str, Any]:
     """Give this run its place in the series. Call inside the transaction that records the run."""
     if not KEY_NAME.fullmatch(batch.name) or not batch.name.isprintable():
         raise ContractError("The name of a log needs 1 to 100 printable characters")
@@ -253,10 +251,11 @@ def claim(db: sqlite3.Connection, run: str, batch: Batch, fingerprint: str) -> d
     return place
 
 
-def _remember(db: sqlite3.Connection, batch: Batch, error: str | None) -> None:
+def _remember(db: Database, batch: Batch, error: str | None) -> None:
     db.execute(
-        "INSERT OR REPLACE INTO recheck_batches (recheck_id, batch, signature, error, at) "
-        "VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO recheck_batches (recheck_id, batch, signature, error, at) "
+        "VALUES (?, ?, ?, ?, ?) ON CONFLICT (recheck_id, batch) DO UPDATE SET "
+        "signature = excluded.signature, error = excluded.error, at = excluded.at",
         (batch.recheck, batch.name, batch.signature, error, now()),
     )
 
@@ -274,7 +273,7 @@ def refuse(store: Store, batch: Batch, error: str) -> None:
         )
 
 
-def newer_block(db: sqlite3.Connection, evaluation: sqlite3.Row) -> dict[str, Any] | None:
+def newer_block(db: Database, evaluation: Row) -> dict[str, Any] | None:
     """The newest re-check of this model, if it was judged later than `evaluation` and blocked."""
     row = db.execute(
         "SELECT id, batch, verdict, created_at FROM evaluations WHERE verdict IS NOT NULL "
@@ -316,8 +315,8 @@ def watch(store: Store, awake: datetime) -> None:
             add_event(db, "system", "recheck.late", row["id"], {"reason": reason})
 
 
-def _overdue(db: sqlite3.Connection, clock: datetime) -> list[tuple[sqlite3.Row, datetime]]:
-    rows = db.execute("SELECT * FROM rechecks WHERE stopped_at IS NULL AND NOT late").fetchall()
+def _overdue(db: Database, clock: datetime) -> list[tuple[Row, datetime]]:
+    rows = db.execute("SELECT * FROM rechecks WHERE stopped_at IS NULL AND late = 0").fetchall()
     return [(r, due) for r in rows if clock > (due := _due(db, r)) + GRACE]
 
 

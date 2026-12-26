@@ -3,6 +3,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from tamper import edit, edit_events
 
 from hindsight.errors import ContractError
 from hindsight.store import Conflict, NotFound, Store
@@ -79,6 +80,7 @@ def begin(store, candidate="c", **kw):
     return store.begin(**{**args, **kw})
 
 
+@pytest.mark.sqlite
 def test_v1_database_migrates_with_its_rows(tmp_path):
     path = tmp_path / "v1.db"
     v1_database(path)
@@ -106,6 +108,7 @@ def test_v1_database_migrates_with_its_rows(tmp_path):
     assert len(store.projects()) == 1
 
 
+@pytest.mark.sqlite
 def test_processes_opening_one_v1_database_migrate_it_once(tmp_path):
     path = tmp_path / "v1.db"
     v1_database(path)
@@ -114,6 +117,7 @@ def test_processes_opening_one_v1_database_migrate_it_once(tmp_path):
     assert [e["action"] for e in stores[0].events()] == ["database.migrated"]
 
 
+@pytest.mark.sqlite
 def test_newer_database_is_refused(tmp_path):
     path = tmp_path / "n.db"
     db = sqlite3.connect(path)
@@ -165,12 +169,9 @@ def test_verify_names_the_first_broken_event(tmp_path, sql, broken):
     store = Store(tmp_path / "a.db")
     for i in range(3):
         begin(store, str(i))
-    with pytest.raises(sqlite3.IntegrityError, match="append-only"), store.write() as db:
-        db.execute(sql)
-    with store.write() as db:  # an attacker with the file can drop the triggers
-        db.execute("DROP TRIGGER events_no_update")
-        db.execute("DROP TRIGGER events_no_delete")
-        db.execute(sql)
+    with pytest.raises(Exception, match="append-only"):
+        edit(store, sql)
+    edit_events(store, sql)
     result = store.verify_events()
     assert (result["ok"], result["first_broken"]) == (False, broken)
 
@@ -205,6 +206,7 @@ def test_list_filters_and_search_is_literal(tmp_path):
     assert store.recent(verdict="approve") == []
 
 
+@pytest.mark.sqlite
 def test_lists_learn_which_metrics_are_rates_when_an_older_database_is_opened(tmp_path):
     from test_rollout_api import approved
 

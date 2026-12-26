@@ -180,18 +180,18 @@ looking. A log allows three candidates by default, so do not spend them on exper
 ### In GitHub Actions
 
 ```yaml
-- uses: actions/cache/restore@v4    # brings back the candidate budget and the fixed rules
+- uses: actions/cache/restore@v6    # brings back the candidate budget and the fixed rules
   with:
     path: hindsight.db
     key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
     restore-keys: hindsight-
-- uses: hamizmohd/Hindsight@v2.2.0   # or a path to a checkout of this repository
+- uses: hamizmohd/Hindsight@v2.3.0   # or a path to a checkout of this repository
   with:
     logs: log.parquet
     candidate: candidate.parquet
     policy: policy.toml
     report: report.html
-- uses: actions/cache/save@v4
+- uses: actions/cache/save@v6
   if: always()                      # a blocked model must be remembered too
   with:
     path: hindsight.db

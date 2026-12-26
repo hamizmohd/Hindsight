@@ -7,6 +7,7 @@ import pyarrow as pa
 import pyarrow.csv as pa_csv
 import pyarrow.parquet as pq
 import pytest
+import tamper
 from fastapi.testclient import TestClient
 from test_rollout_api import BASE, PLAN, app, approved, arm, observation, start
 
@@ -15,12 +16,13 @@ from hindsight.api import create_app
 from hindsight.auth import create_key
 from hindsight.config import parse_policy
 from hindsight.data import log_fingerprint
+from hindsight.database import _TABLES
 from hindsight.demo import write_demo
 from hindsight.errors import ContractError
 from hindsight.majority import Majority
 from hindsight.rollout import ArmTotals, LiveMetric, RolloutPlan, StageTotals, decide
 from hindsight.sdk import write_candidate
-from hindsight.store import _TABLES, Conflict, DatabaseInUse, Store
+from hindsight.store import Conflict, DatabaseInUse, Store
 
 __all__ = ["app"]
 
@@ -205,10 +207,7 @@ def test_verify_notices_edited_state(app, edit):
     key = create_key(store, "reader", "viewer", "x")
     store.revoke_key(key["id"], "x", bootstrap=True)
     assert store.verify_events()["ok"], store.verify_events()["message"]
-    db = sqlite3.connect(store.path)
-    assert db.execute(EDITS[edit]).rowcount
-    db.commit()
-    db.close()
+    assert tamper.edit(store, EDITS[edit])
     result = store.verify_events()
     assert not result["ok"] and "does not match" in result["message"]
 
@@ -216,10 +215,7 @@ def test_verify_notices_edited_state(app, edit):
 def test_an_edited_verdict_cannot_start_a_rollout(app):
     _, store = app
     run = approved(store, "block")
-    db = sqlite3.connect(store.path)
-    db.execute("UPDATE evaluations SET verdict = 'approve'")
-    db.commit()
-    db.close()
+    tamper.edit(store, "UPDATE evaluations SET verdict = 'approve'")
     with pytest.raises(Conflict, match="different verdict"):
         service.start_rollout(store, run, PLAN, "x")
 
@@ -267,6 +263,7 @@ def test_misspelt_form_fields_and_bad_recent_files_are_refused(app, tmp_path):
 # Database
 
 
+@pytest.mark.sqlite
 def test_an_old_file_is_not_upgraded_under_a_running_server(tmp_path):
     path = tmp_path / "old.db"
     db = sqlite3.connect(path)

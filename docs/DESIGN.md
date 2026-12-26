@@ -206,6 +206,23 @@ As before, a slight decline can stay unseen. Larger logs help most.
 A newer block stops an older approval from starting a rollout. It does not stop a rollout that already runs, because
 there live users are compared directly.
 
+## Two databases, one set of rules
+
+Everything outside `database.py` and `postgres.py` writes SQL that SQLite and PostgreSQL both understand. The whole
+test suite runs on each.
+
+- **Writes happen one after another on both.** In PostgreSQL every change first takes one advisory lock, and only then
+  reads. Two runs cannot claim the same slot of the error budget, and the audit chain never forks. Judging a log takes
+  seconds and saving the verdict takes milliseconds, so this is not what limits speed.
+- **Reading sees one moment**, through a read-only snapshot.
+- **The events are protected by triggers** against changes, deletion and emptying. Whoever owns the database can remove
+  triggers, on either engine. The audit check finds what was done then, also if the newest events were cut off.
+- **Copying keeps every number**, so the audit chain ends in the same hash. The copy is one transaction. Before it is
+  saved, every row is read back and compared, and the whole audit check runs on it. A history that is not intact is
+  refused, because a copy could no longer show, for example, that its newest events were cut off.
+- **One server per database.** The lock belongs to a connection. If that connection is lost, the server takes the lock
+  again within seconds, and logs an error if another server was quicker.
+
 ## Recomputing a verdict
 
 A saved report names the hashes of its files and everything else the verdict depended on: the policy, how many

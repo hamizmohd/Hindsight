@@ -188,6 +188,27 @@ Hindsight will not listen on a network without a token. Put HTTPS in front of it
 key with `hindsight keys create --name ci --role submitter`. Viewers read, submitters evaluate and
 run rollouts, admins manage projects and keys.
 
+**PostgreSQL.** One file is enough for most teams, and nothing needs to be installed. If you already run PostgreSQL
+(14 or newer) and want its backups, install the driver and give Hindsight an empty database or schema of its own:
+
+```
+pip install "hindsight[postgres] @ git+https://github.com/hamizmohd/Hindsight"
+HINDSIGHT_DB=postgresql://hindsight@db.example/hindsight hindsight serve
+```
+
+Put the password in `PGPASSWORD` or a `.pgpass` file, so that it does not appear in the list of running programs.
+Connect directly: a pooler such as PgBouncer in transaction mode breaks the lock that allows only one server.
+
+To bring along what you already have, stop the server and copy the file:
+
+```
+hindsight copy hindsight.db postgresql://hindsight@db.example/hindsight
+```
+
+This copies everything, with the whole audit history. The copy is compared with the original before it is saved, and
+the original is only read. Then set `HINDSIGHT_DB` for the server and for every command. It works in the other
+direction too.
+
 **Alerts.** Set `HINDSIGHT_WEBHOOK_URL` and restart the server. It then sends a message when a model is
 rolled back, blocked or approved, or when the traffic split is wrong. With `HINDSIGHT_WEBHOOK_SECRET`
 every message is signed, so the receiver can tell that it is genuine. Settings has a test button.
@@ -287,6 +308,8 @@ pytest -n auto && ruff check . && mypy
 | `following.py` | whether the routers followed a stop |
 | `flags.py`, `models.py` | answers for flag tools; the page of one model |
 | `store.py`, `audit.py`, `auth.py` | history, budget, audit trail, keys |
+| `database.py`, `postgres.py` | the two places data can live, behind one interface |
+| `moving.py` | copies everything to another database, and checks the copy |
 | `rechecks.py` | the same model judged again on newer logs, within one error budget |
 | `aging.py` | whether a finished model still beats the old one |
 | `alerts.py` | messages to a webhook, sent at least once |

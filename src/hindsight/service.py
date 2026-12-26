@@ -6,7 +6,6 @@ import hashlib
 import json
 import logging
 import math
-import sqlite3
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -29,6 +28,7 @@ from .compare import MAX_CANDIDATES, Comparison, compare
 from .config import ReleasePolicy, parse_policy, rules_id
 from .continuous import evaluate_continuous
 from .data import FileSource, file_sha256, log_fingerprint
+from .database import Database, Row
 from .drift import check_recent, compare_contexts
 from .errors import ContractError
 from .following import STOPPED
@@ -248,8 +248,8 @@ def _parse_plan(given: Mapping[str, Any] | None) -> RolloutPlan:
     return RolloutPlan(**values)
 
 
-def _row(db: sqlite3.Connection, rollout_id: str) -> sqlite3.Row:
-    row: sqlite3.Row | None = db.execute(
+def _row(db: Database, rollout_id: str) -> Row:
+    row: Row | None = db.execute(
         "SELECT r.*, e.origin FROM rollouts r JOIN evaluations e ON e.id = r.evaluation_id "
         "WHERE r.id = ?",
         (rollout_id,),
@@ -259,7 +259,7 @@ def _row(db: sqlite3.Connection, rollout_id: str) -> sqlite3.Row:
     return row
 
 
-def share_of(row: sqlite3.Row) -> float:
+def share_of(row: Row) -> float:
     """The share of users that should meet the new model now."""
     plan = json.loads(row["plan"])
     if row["state"] == "running":
@@ -269,7 +269,7 @@ def share_of(row: sqlite3.Row) -> float:
     return 0.0
 
 
-def _report_stage(row: sqlite3.Row) -> int | None:
+def _report_stage(row: Row) -> int | None:
     """Watching counts as one more stage, so that late results of the last one are refused."""
     if row["watching"]:
         return len(json.loads(row["plan"])["stages"])
@@ -280,7 +280,7 @@ def _period_units(plan: Mapping[str, Any]) -> int:
     return aging.period_units(_parse_plan(plan))
 
 
-def _view(db: sqlite3.Connection, row: sqlite3.Row, history: bool = True) -> dict[str, Any]:
+def _view(db: Database, row: Row, history: bool = True) -> dict[str, Any]:
     plan = json.loads(row["plan"])
     state = row["state"]
     share = share_of(row)
@@ -364,14 +364,14 @@ def list_rollouts(
 ) -> list[dict[str, Any]]:
     with store.read() as db:
         ids = db.execute(
-            "SELECT id FROM rollouts WHERE (? IS NULL OR project = ?) AND (? IS NULL OR state = ?) "
-            "ORDER BY seq DESC LIMIT ? OFFSET ?",
-            (project, project, state, state, limit, offset),
+            "SELECT id FROM rollouts WHERE project = COALESCE(?, project) "
+            "AND state = COALESCE(?, state) ORDER BY seq DESC LIMIT ? OFFSET ?",
+            (project, state, limit, offset),
         ).fetchall()
         return [_view(db, _row(db, r["id"]), history=False) for r in ids]
 
 
-def rollouts_of(db: sqlite3.Connection, runs: list[str]) -> list[dict[str, Any]]:
+def rollouts_of(db: Database, runs: list[str]) -> list[dict[str, Any]]:
     """The rollouts of these evaluations, newest first."""
     marks = ",".join("?" * len(runs))
     ids = db.execute(
@@ -524,7 +524,7 @@ def _totals(stage: Mapping[str, Any]) -> StageTotals:
     return StageTotals(stage["share"], candidate, control)
 
 
-def _last_decision(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+def _last_decision(db: Database, row: Row) -> dict[str, Any]:
     """The saved decision, refused if it is not the one the audit trail recorded."""
     if not row["decision"]:
         return {}
@@ -541,7 +541,7 @@ def _last_decision(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     return decision
 
 
-def _live(row: sqlite3.Row) -> list[LiveMetric]:
+def _live(row: Row) -> list[LiveMetric]:
     return [
         LiveMetric(
             m["name"],
@@ -554,8 +554,8 @@ def _live(row: sqlite3.Row) -> list[LiveMetric]:
 
 
 def _judge(
-    db: sqlite3.Connection,
-    row: sqlite3.Row,
+    db: Database,
+    row: Row,
     stages: list[dict[str, Any]],
     actor: str,
     action: str,
@@ -593,7 +593,7 @@ def _judge(
             text,
             canonical(stages),
             at,
-            state == "completed" and plan.holdback > 0,
+            int(state == "completed" and plan.holdback > 0),
             row["id"],
         ),
     )
@@ -608,14 +608,14 @@ def _judge(
         add_event(db, actor, f"rollout.{state}", row["id"], {"reason": decision.reason})
 
 
-def _running(row: sqlite3.Row) -> None:
+def _running(row: Row) -> None:
     if row["state"] != "running":
         raise Conflict(f"This rollout is {row['state'].replace('_', ' ')}; that is final")
 
 
 def _watch(
-    db: sqlite3.Connection,
-    row: sqlite3.Row,
+    db: Database,
+    row: Row,
     increment: Mapping[str, Mapping[str, Any]],
     key: str,
     actor: str,
@@ -643,8 +643,8 @@ def _watch(
 
 
 def _add_increment(
-    db: sqlite3.Connection,
-    row: sqlite3.Row,
+    db: Database,
+    row: Row,
     increment: Mapping[str, Mapping[str, Any]],
     key: str,
     actor: str,

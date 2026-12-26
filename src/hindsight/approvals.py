@@ -10,17 +10,17 @@ those names needs one approval more, since one of the approvers may have submitt
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .audit import finished_event, migrated_rows, verdict_problem
+from .database import Database, Row
 from .store import RESERVED_NAMES, Conflict, NotFound, Store, add_event, now
 
 WAITING = timedelta(days=30)  # older ones are no longer brought to anyone's attention
 
 
-def standing(db: sqlite3.Connection, evaluation: sqlite3.Row) -> dict[str, Any]:
+def standing(db: Database, evaluation: Row) -> dict[str, Any]:
     """How many approvals this evaluation needs, and who gave one."""
     needed = db.execute(
         "SELECT approvals_needed FROM projects WHERE slug = ?", (evaluation["project"],)
@@ -42,7 +42,7 @@ def standing(db: sqlite3.Connection, evaluation: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _refusal(evaluation: sqlite3.Row, state: dict[str, Any], actor: str) -> str | None:
+def _refusal(evaluation: Row, state: dict[str, Any], actor: str) -> str | None:
     """Why this person cannot approve, or None."""
     if not state["needed"]:
         return "This project does not ask for approvals"
@@ -55,11 +55,9 @@ def _refusal(evaluation: sqlite3.Row, state: dict[str, Any], actor: str) -> str 
     return None
 
 
-def _open(db: sqlite3.Connection, run: str) -> sqlite3.Row:
+def _open(db: Database, run: str) -> Row:
     """An evaluation that can still gain or lose approvals."""
-    row: sqlite3.Row | None = db.execute(
-        "SELECT * FROM evaluations WHERE id = ?", (run,)
-    ).fetchone()
+    row: Row | None = db.execute("SELECT * FROM evaluations WHERE id = ?", (run,)).fetchone()
     if row is None:
         raise NotFound("No such evaluation")
     if row["status"] != "done" or row["verdict"] != "approve":
@@ -137,7 +135,7 @@ def waiting(store: Store, actor: str, limit: int = 50) -> list[dict[str, Any]]:
         return found
 
 
-def require(db: sqlite3.Connection, evaluation: sqlite3.Row) -> list[str]:
+def require(db: Database, evaluation: Row) -> list[str]:
     """Refuse a rollout that lacks approvals. Returns who approved, for the record."""
     state = standing(db, evaluation)
     given = [g["by"] for g in state["given"]]

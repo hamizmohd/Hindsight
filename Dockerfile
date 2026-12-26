@@ -5,7 +5,7 @@ COPY src ./src
 # ssh-keygen signs verdicts.
 RUN apt-get update && apt-get install -y --no-install-recommends openssh-client \
     && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir . && useradd --create-home app && mkdir /data && chown app /data
+RUN pip install --no-cache-dir ".[postgres]" && useradd --create-home app && mkdir /data && chown app /data
 USER app
 ENV HINDSIGHT_DB=/data/hindsight.db
 VOLUME /data

@@ -1,6 +1,6 @@
-"""SQLite storage: evaluations, projects, keys, rollouts and a hash-chained audit trail.
+"""Storage: evaluations, projects, keys, rollouts and a hash-chained audit trail.
 
-Every logical change is one BEGIN IMMEDIATE transaction that includes its audit event, so the
+Every logical change is one transaction, one after another, that includes its audit event, so the
 trail can never disagree with the data, whether the CLI or the server made the change.
 """
 
@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sqlite3
 import threading
 import time
 import uuid
@@ -20,213 +19,17 @@ from pathlib import Path
 from typing import Any
 
 from .audit import primary_of, state_problem, text_digest
+from .database import VERSION, Database, DatabaseInUse, Engine, Lock, by_seq, engine_of
 from .errors import ContractError
 
-VERSION = 11
 ABANDONED = timedelta(days=1)  # no evaluation runs this long, so its process is gone
 
-_TABLES = (
-    """CREATE TABLE IF NOT EXISTS evaluations (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  id TEXT NOT NULL UNIQUE,
-  created_at TEXT NOT NULL,
-  origin TEXT NOT NULL,
-  name TEXT NOT NULL,
-  logs_sha256 TEXT NOT NULL,
-  logs_fingerprint TEXT NOT NULL,
-  candidate_sha256 TEXT NOT NULL,
-  policy_toml TEXT NOT NULL,
-  rules_id TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed')),
-  verdict TEXT,
-  error TEXT,
-  report TEXT
-)""",
-    "CREATE INDEX IF NOT EXISTS by_logs ON evaluations (logs_fingerprint, candidate_sha256)",
-)
-
-# Applied once, on top of the v1 tables above, for new and old files alike.
-_V2 = (
-    "ALTER TABLE evaluations ADD COLUMN project TEXT NOT NULL DEFAULT 'default'",
-    "ALTER TABLE evaluations ADD COLUMN actor TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE evaluations ADD COLUMN primary_metric TEXT",
-    "CREATE INDEX by_project ON evaluations (project, seq)",
-    "CREATE TABLE projects (slug TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL)",
-    """CREATE TABLE keys (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
-  role TEXT NOT NULL CHECK (role IN ('viewer', 'submitter', 'admin')),
-  secret_sha256 TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  revoked_at TEXT
-)""",
-    """CREATE TABLE events (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  at TEXT NOT NULL,
-  actor TEXT NOT NULL,
-  action TEXT NOT NULL,
-  subject TEXT NOT NULL,
-  detail TEXT NOT NULL,
-  hash TEXT NOT NULL
-)""",
-    "CREATE TRIGGER events_no_update BEFORE UPDATE ON events "
-    "BEGIN SELECT RAISE(ABORT, 'events are append-only'); END",
-    "CREATE TRIGGER events_no_delete BEFORE DELETE ON events "
-    "BEGIN SELECT RAISE(ABORT, 'events are append-only'); END",
-    """CREATE TABLE rollouts (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  id TEXT NOT NULL UNIQUE,
-  evaluation_id TEXT NOT NULL UNIQUE REFERENCES evaluations (id),
-  project TEXT NOT NULL,
-  name TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('running', 'rolled_back', 'completed', 'aborted')),
-  stage INTEGER NOT NULL,
-  plan TEXT NOT NULL,
-  metrics TEXT NOT NULL,
-  decision TEXT,
-  totals TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-)""",
-    """CREATE TABLE rollout_history (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  rollout_id TEXT NOT NULL,
-  at TEXT NOT NULL,
-  stage INTEGER NOT NULL,
-  share REAL NOT NULL,
-  decision TEXT NOT NULL
-)""",
-    "CREATE INDEX history_by_rollout ON rollout_history (rollout_id, seq)",
-    """CREATE TABLE observations (
-  rollout_id TEXT NOT NULL,
-  key TEXT NOT NULL,
-  body_sha256 TEXT NOT NULL,
-  at TEXT NOT NULL,
-  PRIMARY KEY (rollout_id, key)
-)""",
-)
-
-_V3 = (
-    "CREATE INDEX events_by_subject ON events (subject, action)",
-    "CREATE INDEX by_first_use ON evaluations (logs_fingerprint, seq, status, rules_id)",
-    "CREATE INDEX by_candidate ON evaluations (logs_fingerprint, candidate_sha256, status, seq)",
-    "CREATE INDEX by_verdict ON evaluations (project, verdict)",
-    "CREATE INDEX unfinished ON evaluations (created_at) WHERE status = 'running'",
-    "DROP INDEX by_logs",
-)
-
-# A log cut from another one shares its budget and rules.
-_V4 = ("CREATE TABLE derived_logs (fingerprint TEXT PRIMARY KEY, parent TEXT NOT NULL)",)
-
-# The last event sent as an alert. Bookkeeping, not history, so it is outside the audit trail.
-_V5 = ("CREATE TABLE alert_position (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL)",)
-
-_V6 = ("ALTER TABLE evaluations ADD COLUMN signature TEXT",)
-
-# How many other people must approve a model before its rollout, and who did.
-_V7 = (
-    "ALTER TABLE projects ADD COLUMN approvals_needed INTEGER NOT NULL DEFAULT 0",
-    """CREATE TABLE approvals (
-  evaluation_id TEXT NOT NULL REFERENCES evaluations (id),
-  actor TEXT NOT NULL,
-  at TEXT NOT NULL,
-  PRIMARY KEY (evaluation_id, actor)
-)""",
-)
 MAX_APPROVALS = 5
-
-# Release policies by name. A version is never changed or removed, only followed by another.
-_V8 = (
-    """CREATE TABLE policies (
-  project TEXT NOT NULL REFERENCES projects (slug),
-  name TEXT NOT NULL,
-  version INTEGER NOT NULL,
-  policy_toml TEXT NOT NULL,
-  rules_id TEXT NOT NULL,
-  note TEXT NOT NULL,
-  actor TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  PRIMARY KEY (project, name, version)
-)""",
-)
-
-# A role for routers, which report but change nothing, and the last report of each router. Reports
-# come every few seconds, so they are status, not history. What follows from them is an event.
-_V9 = (
-    """CREATE TABLE new_keys (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
-  role TEXT NOT NULL CHECK (role IN ('viewer', 'router', 'submitter', 'admin')),
-  secret_sha256 TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  revoked_at TEXT
-)""",
-    "INSERT INTO new_keys (id, name, role, secret_sha256, created_at, revoked_at) "
-    "SELECT id, name, role, secret_sha256, created_at, revoked_at FROM keys ORDER BY rowid",
-    "DROP TABLE keys",
-    "ALTER TABLE new_keys RENAME TO keys",
-    """CREATE TABLE router_reports (
-  rollout_id TEXT NOT NULL REFERENCES rollouts (id),
-  router TEXT NOT NULL,
-  name TEXT NOT NULL,
-  at TEXT NOT NULL,
-  state TEXT NOT NULL,
-  share REAL NOT NULL,
-  candidate INTEGER NOT NULL,
-  control INTEGER NOT NULL,
-  without_id INTEGER NOT NULL,
-  max_age REAL NOT NULL,
-  told INTEGER NOT NULL,
-  PRIMARY KEY (rollout_id, router)
-)""",
-)
-
-# A finished rollout may be watched against users who keep the old model: whether it is, the totals
-# of each period, and what they say.
-_V10 = (
-    "ALTER TABLE rollouts ADD COLUMN watching INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE rollouts ADD COLUMN periods TEXT NOT NULL DEFAULT '[]'",
-    "ALTER TABLE rollouts ADD COLUMN health TEXT",
-)
-
-# Judging the same model again on newer logs. `recheck_batches` remembers which files were dealt
-# with, so that the server need not read them again. It is bookkeeping, outside the audit trail.
-_V11 = (
-    "ALTER TABLE evaluations ADD COLUMN recheck_id TEXT",
-    "ALTER TABLE evaluations ADD COLUMN batch TEXT",
-    "ALTER TABLE evaluations ADD COLUMN look INTEGER",
-    "CREATE INDEX by_recheck ON evaluations (recheck_id, seq) WHERE recheck_id IS NOT NULL",
-    """CREATE TABLE rechecks (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  id TEXT NOT NULL UNIQUE,
-  evaluation_id TEXT NOT NULL REFERENCES evaluations (id),
-  project TEXT NOT NULL,
-  name TEXT NOT NULL,
-  folder TEXT,
-  every_days INTEGER NOT NULL,
-  actor TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  late INTEGER NOT NULL DEFAULT 0,
-  stopped_at TEXT
-)""",
-    "CREATE INDEX rechecks_by_evaluation ON rechecks (evaluation_id)",
-    """CREATE TABLE recheck_batches (
-  recheck_id TEXT NOT NULL REFERENCES rechecks (id),
-  batch TEXT NOT NULL,
-  signature TEXT NOT NULL,
-  error TEXT,
-  at TEXT NOT NULL,
-  PRIMARY KEY (recheck_id, batch)
-)""",
-)
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 KEY_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,100}")
 RESERVED_NAMES = frozenset({"local", "bootstrap", "cli", "system"})
 _GENESIS = ""
-
-
-class DatabaseInUse(RuntimeError):
-    pass
 
 
 class NotFound(ContractError):
@@ -251,9 +54,7 @@ def _chain(previous: str, event: dict[str, Any]) -> str:
     return hashlib.sha256((previous + canonical(event)).encode()).hexdigest()
 
 
-def add_event(
-    db: sqlite3.Connection, actor: str, action: str, subject: str, detail: dict[str, Any]
-) -> None:
+def add_event(db: Database, actor: str, action: str, subject: str, detail: dict[str, Any]) -> None:
     """Call only inside the write transaction that makes the change being recorded."""
     last = db.execute("SELECT seq, hash FROM events ORDER BY seq DESC LIMIT 1").fetchone()
     event = {
@@ -279,43 +80,65 @@ def add_event(
     )
 
 
+def check(engine: Engine, db: Database) -> dict[str, Any]:
+    """Recompute the chain. Edits and gaps show; a consistent rewrite of the file does not."""
+    previous, expected, broken = _GENESIS, 1, None
+    for row in by_seq(db, "SELECT * FROM events", 1000):
+        try:
+            event = {k: row[k] for k in ("seq", "at", "actor", "action", "subject")}
+            event["detail"] = json.loads(row["detail"])
+            intact = row["seq"] == expected and _chain(previous, event) == row["hash"]
+        except (ValueError, TypeError):
+            intact = False
+        if not intact:
+            broken = expected if row["seq"] > expected else row["seq"]
+            break
+        previous, expected = row["hash"], expected + 1
+    if broken is None and engine.highest_event(db) >= expected:
+        broken = expected  # the end was cut off
+    altered = None
+    if broken is None:
+        try:
+            altered = state_problem(db)
+        except (ValueError, TypeError, KeyError, IndexError):
+            altered = "Some saved data can no longer be read"
+    return {
+        "ok": broken is None and altered is None,
+        "checked": expected - 1,
+        "first_broken": broken,
+        "head": previous or None,
+        "message": (
+            f"{altered}. The events are intact, but the saved data does not match them."
+            if altered
+            else f"All {expected - 1} events are intact and match the saved data. "
+            "This detects edits and deletions, not a full rewrite of the database file."
+            if broken is None
+            else f"The audit trail is broken at event {broken}: it was edited or removed."
+        ),
+    }
+
+
 class Store:
-    def __init__(self, path: Path):
-        self.path = path
+    def __init__(self, target: Path | str):
+        """A file, or the address of a PostgreSQL database."""
+        self.target, self.engine = target, engine_of(target)
         self._writing = threading.Lock()
         self._verifying = threading.Lock()
         self._verified: tuple[float, dict[str, Any]] | None = None
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
-            self._enable_wal(db)
+        self.engine.prepare()
         self._migrate()
 
-    @staticmethod
-    def _enable_wal(db: sqlite3.Connection) -> None:
-        # Changing the journal mode ignores the busy timeout, so a CLI and a server that start
-        # together on a new file need an explicit retry.
-        for attempt in range(100):
-            try:
-                db.execute("PRAGMA journal_mode = WAL")
-                return
-            except sqlite3.OperationalError:
-                if attempt == 99:
-                    raise
-                time.sleep(0.05)
+    def close(self) -> None:
+        self.engine.close()
 
     def _migrate(self) -> None:
         for attempt in range(40):
             with self.read() as db:
-                version = db.execute("PRAGMA user_version").fetchone()[0]
-                old_file = (
-                    version < VERSION
-                    and db.execute(
-                        "SELECT 1 FROM sqlite_master WHERE name = 'evaluations'"
-                    ).fetchone()
-                )
+                version = self.engine.version(db)
+                old = version < VERSION and self.engine.holds_data(db)
             if version == VERSION:
                 return
-            if not old_file:
+            if not old:
                 self._upgrade()
                 return
             # An older server that is still running would keep writing rows in the old format. The
@@ -335,49 +158,33 @@ class Store:
 
     def _upgrade(self) -> None:
         with self.write() as db:  # re-check: another process may have migrated meanwhile
-            version = db.execute("PRAGMA user_version").fetchone()[0]
+            version = self.engine.version(db)
             if version == VERSION:
                 return
             if version > VERSION:
                 raise ContractError(
-                    f"{self.path} was written by a newer Hindsight. Upgrade this installation."
+                    f"{self.engine.name} was written by a newer Hindsight. "
+                    "Upgrade this installation."
                 )
-            if version < 2:
-                self._to_v2(db)
-            for statement in (
-                *(_V3 if version < 3 else ()),
-                *(_V4 if version < 4 else ()),
-                *(_V5 if version < 5 else ()),
-                *(_V6 if version < 6 else ()),
-                *(_V7 if version < 7 else ()),
-                *(_V8 if version < 8 else ()),
-                *(_V9 if version < 9 else ()),
-                *(_V10 if version < 10 else ()),
-                *_V11,
-            ):
+            for statement in self.engine.statements(version):
                 db.execute(statement)
-            if version >= 2:  # _to_v2 has just written them otherwise
-                self._summarise(db)
-            db.execute(f"PRAGMA user_version = {VERSION}")
+            runs = self._summarise(db)
+            if version < 2:
+                db.execute(
+                    "INSERT INTO projects (slug, name, created_at) "
+                    "VALUES ('default', 'Default', ?)",
+                    (now(),),
+                )
+                if runs:
+                    last = db.execute("SELECT MAX(seq) FROM evaluations").fetchone()[0]
+                    detail = {"evaluations": runs, "last_seq": last}
+                    add_event(db, "system", "database.migrated", "database", detail)
+            self.engine.set_version(db)
 
     @staticmethod
-    def _to_v2(db: sqlite3.Connection) -> None:
-        for statement in (*_TABLES, *_V2):
-            db.execute(statement)
-        db.execute(
-            "INSERT INTO projects (slug, name, created_at) VALUES ('default', 'Default', ?)",
-            (now(),),
-        )
-        runs = Store._summarise(db)
-        if runs:
-            last = db.execute("SELECT MAX(seq) FROM evaluations").fetchone()[0]
-            detail = {"evaluations": runs, "last_seq": last}
-            add_event(db, "system", "database.migrated", "database", detail)
-
-    @staticmethod
-    def _summarise(db: sqlite3.Connection) -> int:
+    def _summarise(db: Database) -> int:
         """Save every report's main result in the current format. Returns how many runs exist."""
-        ids = [r["id"] for r in db.execute("SELECT id FROM evaluations")]
+        ids = [r["id"] for r in db.execute("SELECT id FROM evaluations").fetchall()]
         for run in ids:  # one report in memory at a time
             row = db.execute("SELECT report FROM evaluations WHERE id = ?", (run,)).fetchone()
             try:
@@ -388,28 +195,16 @@ class Store:
         return len(ids)
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
-        db.row_factory = sqlite3.Row
-        try:
-            yield db
-        finally:
-            db.close()  # closing rolls back anything left uncommitted
-
-    @contextmanager
-    def write(self) -> Iterator[sqlite3.Connection]:
+    def write(self) -> Iterator[Database]:
         """One atomic change. The write lock is taken first, so what is read stays true."""
         # Threads queue here in turn. SQLite's own waiting is a sleep that can starve a writer.
-        with self._writing, self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+        with self._writing, self.engine.writing() as db:
             yield db
-            db.execute("COMMIT")
 
     @contextmanager
-    def read(self) -> Iterator[sqlite3.Connection]:
+    def read(self) -> Iterator[Database]:
         """A consistent snapshot across several queries."""
-        with self._connect() as db:
-            db.execute("BEGIN")
+        with self.engine.reading() as db:
             yield db
 
     # Evaluations
@@ -426,7 +221,7 @@ class Store:
         rules: str,
         project: str = "default",
         actor: str = "cli",
-        place: Callable[[sqlite3.Connection, str, str], dict[str, Any]] | None = None,
+        place: Callable[[Database, str, str], dict[str, Any]] | None = None,
     ) -> tuple[str, int, bool, dict[str, Any]]:
         """Record a run. `place` may give it a place in a series, or refuse it.
 
@@ -522,7 +317,7 @@ class Store:
             )
 
     @staticmethod
-    def _fail(db: sqlite3.Connection, run: str, error: str, again: bool = False) -> None:
+    def _fail(db: Database, run: str, error: str, again: bool = False) -> None:
         """`again` means that the files are not to blame, so the server may read them once more."""
         row = db.execute(
             "SELECT actor FROM evaluations WHERE id = ? AND status = 'running'", (run,)
@@ -540,7 +335,7 @@ class Store:
                 )
 
     @staticmethod
-    def _origin(db: sqlite3.Connection, fingerprint: str) -> str:
+    def _origin(db: Database, fingerprint: str) -> str:
         row = db.execute(
             "SELECT parent FROM derived_logs WHERE fingerprint = ?", (fingerprint,)
         ).fetchone()
@@ -552,10 +347,14 @@ class Store:
             parent = self._origin(db, parent)
             if fingerprint == parent or self._origin(db, fingerprint) == parent:
                 return
-            db.execute("INSERT OR REPLACE INTO derived_logs VALUES (?, ?)", (fingerprint, parent))
+            db.execute(
+                "INSERT INTO derived_logs (fingerprint, parent) VALUES (?, ?) "
+                "ON CONFLICT (fingerprint) DO UPDATE SET parent = excluded.parent",
+                (fingerprint, parent),
+            )
             add_event(db, actor, "log.derived", fingerprint, {"parent": parent})
 
-    def _fail_abandoned(self, db: sqlite3.Connection) -> None:
+    def _fail_abandoned(self, db: Database) -> None:
         """A killed command cannot clean up, and its run would keep a slot in the budget."""
         oldest = (datetime.now(UTC) - ABANDONED).isoformat(timespec="seconds")
         rows = db.execute(
@@ -582,20 +381,9 @@ class Store:
                     True,
                 )
 
-    def claim_server(self) -> sqlite3.Connection:
-        """Allow one server per database. The OS drops the lock even if the process crashes."""
-        lock = sqlite3.connect(
-            self.path.with_name(self.path.name + "-server"),
-            timeout=0,
-            isolation_level=None,
-            check_same_thread=False,
-        )
-        try:
-            lock.execute("BEGIN EXCLUSIVE")
-        except sqlite3.OperationalError as exc:
-            lock.close()
-            raise DatabaseInUse(f"Another Hindsight server is already using {self.path}") from exc
-        return lock
+    def claim_server(self) -> Lock:
+        """Allow one server per database."""
+        return self.engine.claim_server()
 
     def get(self, run: str) -> dict[str, Any] | None:
         with self.read() as db:
@@ -621,7 +409,7 @@ class Store:
         q: str | None = None,
         before: int | None = None,
     ) -> list[dict[str, Any]]:
-        where, args = ["1"], list[Any]()
+        where, args = ["1 = 1"], list[Any]()
         for clause, value in (
             ("project = ?", project),
             ("verdict = ?", verdict),
@@ -632,7 +420,7 @@ class Store:
                 args.append(value)
         if q:
             escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            where.append("(name LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\')")
+            where.append("(LOWER(name) LIKE LOWER(?) ESCAPE '\\' OR id LIKE LOWER(?) ESCAPE '\\')")
             args += [f"%{escaped}%", f"{escaped}%"]
         with self.read() as db:
             rows = db.execute(
@@ -829,8 +617,8 @@ class Store:
         with self.read() as db:
             rows = db.execute(
                 "SELECT seq, at, actor, action, subject, detail, hash FROM events "
-                "WHERE ? IS NULL OR seq < ? ORDER BY seq DESC LIMIT ?",
-                (before, before, limit),
+                "WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+                (2**62 if before is None else before, limit),
             ).fetchall()
         items = []
         for row in rows:
@@ -855,44 +643,5 @@ class Store:
             return result
 
     def verify_events(self) -> dict[str, Any]:
-        """Recompute the chain. Edits and gaps show; a consistent rewrite of the file does not."""
-        previous, expected, broken = _GENESIS, 1, None
         with self.read() as db:
-            for row in db.execute("SELECT * FROM events ORDER BY seq"):
-                try:
-                    event = {k: row[k] for k in ("seq", "at", "actor", "action", "subject")}
-                    event["detail"] = json.loads(row["detail"])
-                    intact = row["seq"] == expected and _chain(previous, event) == row["hash"]
-                except (ValueError, TypeError):
-                    intact = False
-                if not intact:
-                    broken = expected if row["seq"] > expected else row["seq"]
-                    break
-                previous, expected = row["hash"], expected + 1
-            if broken is None:
-                # AUTOINCREMENT remembers the highest number used, which exposes a cut-off tail.
-                used = db.execute(
-                    "SELECT seq FROM sqlite_sequence WHERE name = 'events'"
-                ).fetchone()
-                if used and used[0] >= expected:
-                    broken = expected
-            altered = None
-            if broken is None:
-                try:
-                    altered = state_problem(db)
-                except (ValueError, TypeError, KeyError, IndexError):
-                    altered = "Some saved data can no longer be read"
-        return {
-            "ok": broken is None and altered is None,
-            "checked": expected - 1,
-            "first_broken": broken,
-            "head": previous or None,
-            "message": (
-                f"{altered}. The events are intact, but the saved data does not match them."
-                if altered
-                else f"All {expected - 1} events are intact and match the saved data. "
-                "This detects edits and deletions, not a full rewrite of the database file."
-                if broken is None
-                else f"The audit trail is broken at event {broken}: it was edited or removed."
-            ),
-        }
+            return check(self.engine, db)

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.0 (26 December 2026)
+
+- PostgreSQL (14 or newer) can hold the data instead of a file: set `HINDSIGHT_DB` to its address. The file stays the
+  default, its format does not change, and the driver is an extra that only PostgreSQL users install.
+- `hindsight copy` brings an existing file to PostgreSQL, or back, with the whole audit history. It checks the copy
+  before saving it, and never changes the original.
+- When the database cannot be reached, the server answers 503 and says so, and commands end with code 3.
+
 ## 2.2.0 (26 December 2026)
 
 **Before you upgrade, copy your database file.** It is upgraded when 2.2.0 first opens it, and 2.1.0 cannot open it
