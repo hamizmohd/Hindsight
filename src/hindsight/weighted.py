@@ -8,7 +8,7 @@ one-sided error rate and sign convention as engine.py.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +23,7 @@ from .engine import HIST_EDGES, Diagnostics, Estimates, Interval, MetricEstimate
 from .errors import ContractError
 from .gate import Check, Report, Verdict, _decisions_needed, _evidence_checks, _outcome
 from .majority import Majority
-from .quantiles import norm_ppf, t_ppf
+from .quantiles import harm_margin, norm_ppf, t_ppf
 from .sensitivity import Sensitivity
 
 Bool = npt.NDArray[np.bool_]
@@ -181,12 +181,26 @@ class Accumulator:
             se = float(_se(replicates))
             return Interval(point, se, point - critical * se, point + critical * se)
 
+        two_values = (self.at_low + self.at_high == self.values) & (self.high > self.low)
+        # Harm is spread evenly over the parts: d in all is d / parts in each.
+        fill = present.sum(axis=0) / n
+        parts = float(fill.sum())
+        spread = _ratio(fill**2 * self.weight_sq, weight.sum(axis=0) ** 2).sum() / parts**2
+
         results = []
         for j, metric in enumerate(policy.metrics):
             s = metric.sign
             main = interval(
                 s * float(value[j] - logged[j]), s * (value_loo[:, j] - logged_loo[:, j])
             )
+            plain = main
+            if two_values[j]:
+                size = float(self.high[j] - self.low[j])
+                bad = self.low[j] if s > 0 else self.high[j]
+                rate = 1 - abs(value[j] / parts - bad) / size
+                unit = size * parts
+                margin = harm_margin(critical, main.se / unit, float(rate), float(spread))
+                main = replace(main, low=main.estimate - margin * unit)
             ips = interval(
                 s * float(unbiased[j] - logged[j]), s * (unbiased_loo[:, j] - logged_loo[:, j])
             )
@@ -196,7 +210,7 @@ class Accumulator:
                     logged_mean=float(logged[j]),
                     candidate_mean=float(value[j]),
                     dr=main,  # the interval the verdict uses; there is no outcome model here
-                    snips=main,
+                    snips=plain,
                     ips=ips,
                     disagreement_z=gap / float(gap_se[j]) if gap_se[j] > 1e-15 else 0.0,
                 )

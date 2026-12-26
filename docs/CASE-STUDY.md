@@ -96,6 +96,7 @@ An approval is a reason to start a small rollout. It is not a replacement for on
 | Fashion site | `open_bandit.py` (free 413 MB dataset) |
 | Email experiment | `email_experiment.py` (free dataset) |
 | Error rates | `calibration.py --trials 2000` |
+| Rare failures, small groups | `rare_harm.py` |
 | Textbook comparison | `textbook_comparison.py --trials 400` |
 | Lists and prices, suggestions, drift, rollouts | `choices_calibration.py`, `improve_calibration.py`, `drift_calibration.py`, `rollout_calibration.py` |
 | Size, load and crashes | `scale.py size`, `crowd`, `crash` |

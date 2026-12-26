@@ -10,7 +10,7 @@ decisions. Standard errors come from a delete-one-bucket jackknife over those su
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -20,7 +20,7 @@ from .drift import TemporalDrift, TemporalReport
 from .errors import ContractError
 from .majority import Majority
 from .opinions import Opinions, OpinionSums
-from .quantiles import t_ppf
+from .quantiles import harm_margin, t_ppf
 from .segments import Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
 
@@ -256,6 +256,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         se = _jackknife(replicates)
         return Interval(point, se, point - critical * se, point + critical * se)
 
+    two_values = (above + below == n) & (high > low)
     results = []
     for j, metric in enumerate(policy.metrics):
         sign = metric.sign
@@ -271,11 +272,18 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         ips_reps = (_leave_one_out(ips) - r_loo) / n_loo
         gap_se = _jackknife(dr_reps - snips_reps)
         gap = dr_point - snips_point
+        effect = interval(sign * dr_point, sign * dr_reps)
+        if two_values[j]:
+            bad = low[j] if sign > 0 else high[j]
+            rate = 1 - abs(dr.sum() / n - bad) / (high[j] - low[j])
+            size = float(high[j] - low[j])
+            margin = harm_margin(critical, effect.se / size, float(rate), weight_sq / n**2)
+            effect = replace(effect, low=effect.estimate - margin * size)
         results.append(
             MetricEstimate(
                 logged_mean=float(logged),
                 candidate_mean=float(dr.sum() / n),
-                dr=interval(sign * dr_point, sign * dr_reps),
+                dr=effect,
                 snips=interval(sign * snips_point, sign * snips_reps),
                 ips=interval(sign * (ips.sum() / n - logged), sign * ips_reps),
                 disagreement_z=float(gap / gap_se) if gap_se > 1e-15 else 0.0,
@@ -292,7 +300,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         temporal=temporal.result() if temporal else None,
         opinions=others.result(main.name, main.sign, main.min_improvement, cfg.effective_alpha),
         sums=BucketSums(count, dr_sum),
-        segments=groups.results(),
+        segments=groups.results(low, high, two_values),
         sensitivity=analyse(
             outcomes,
             results[primary].logged_mean,

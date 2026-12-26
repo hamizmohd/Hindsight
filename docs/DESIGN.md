@@ -53,6 +53,21 @@ between fitting and scoring. The jackknife treats the fitted `q` as fixed.
 A metric passes when its one-sided lower bound beats `min_improvement`. Every metric must pass, so
 having several metrics does not inflate false approvals.
 
+**Rare failures.** A model that is lucky with a rare failure shows few cases, and so a small standard error, exactly
+when it looks good. For yes/no metrics the lower bound therefore uses the variance the model would have at that bound
+(a score interval). It is never narrower than the usual one and hardly differs for common results. Measured with the
+model exactly at its limit, where at most 5% may be approved (`python benchmarks/rare_harm.py`):
+
+| Failures today and then | up to 2.7.1 | now |
+|---|---|---|
+| 0.3% and 1.3% | 10.2% | 2.8% |
+| 1.0% and 2.0% | 8.2% | 3.1% |
+| 0.3% and 0.8% | 10.4% | 3.9% |
+| 0.2% and 2.2% | 7.4% | 3.4% |
+
+Amounts of money and other numbers with more than two values do not get this bound. With a few very large values, their
+interval can still be too narrow.
+
 ## When it refuses
 
 | Check | Failure it prevents |
@@ -84,6 +99,11 @@ with the same jackknife. A group blocks the release only if its whole interval l
 `segment_min_improvement`. The error rate is shared over every judged group and metric (Bonferroni),
 so checking 50 groups does not produce false blocks. Small groups are shown but never judged, and
 the report says how many were left out: silence would read as "every group is fine".
+
+Harm needs less evidence than safety. To call a group fine, it must show `evidence.min_events` events. To call it harmed,
+five are enough, if the interval agrees: a small group shows few cases even when a failure has become a hundred times as
+common. In simulated logs where failures rose from 0.1% to 12% in a group of 800 users, 98% were blocked, against
+51% up to 2.7.1.
 
 With `pairs = true`, every combination of two columns is judged as well, such as German tablet users. More
 groups share the same error rate, so each one needs more data to be proven harmed.
@@ -362,6 +382,9 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
 - **The budget is a guard, not a lock.** Reordering or converting a log does not reset it, but dropping
   rows does. The half that `improve` holds out keeps
   the budget of its log. Logs judged with version 0.1 count afresh after the upgrade.
+- **Harm that begins late in a long rollout** shows slowly, because all results since the start are judged together.
+  If errors rise from 2% to 6% after 20,000 good users in each group, the rollback needs about 15,000 more. After the
+  rollout, a holdback judges each period alone.
 - **Combinations of groups** are checked only with `pairs = true`, and never three columns at once.
 - **Time order.** The freshness check trusts that the log is in time order. A change that began in
   the last few percent of the log is diluted.
