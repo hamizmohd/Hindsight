@@ -4,8 +4,8 @@
 
 The database does not change.
 
-- A kit for Java 17 or newer: the router, reporter, explorer and decision logger, without dependencies. Every user meets
-  the same model as in the Python and JavaScript kits.
+- Kits for Java 17 and Go 1.22, or newer: the router, reporter, explorer and decision logger, without dependencies.
+  Every user meets the same model as in the Python and JavaScript kits.
 
 ## 2.5.0 (26 December 2026)
 

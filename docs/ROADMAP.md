@@ -48,7 +48,7 @@ Hindsight says what the share should be. Something has to send the users.
 
 - [x] The logging and rollout kit for JavaScript and TypeScript
 - [x] The same for Java (2.6.0)
-- [ ] The same for Go
+- [x] The same for Go (2.6.0)
 - [x] One set of test cases that every kit must pass
 
 ## 6. After the rollout
