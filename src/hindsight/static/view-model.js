@@ -27,7 +27,7 @@ export async function modelView(ctx) {
   if (ctx.params.has("recheck")) {
     const form = ctx.main.querySelector('[data-key="start-recheck"]');
     if (form) form.open = true;
-    form?.scrollIntoView({ block: "center" });
+    setTimeout(() => form?.scrollIntoView({ block: "center" })); // a new page first goes to its top
   }
   ctx.poll(async () => { // often while a log is being judged, otherwise now and then
     const active = m.rechecks.find((c) => !c.stopped_at);
