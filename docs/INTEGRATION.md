@@ -185,7 +185,7 @@ looking. A log allows three candidates by default, so do not spend them on exper
     path: hindsight.db
     key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
     restore-keys: hindsight-
-- uses: hamizmohd/Hindsight@v2.5.0   # or a path to a checkout of this repository
+- uses: hamizmohd/Hindsight@v2.6.0   # or a path to a checkout of this repository
   with:
     logs: log.parquet
     candidate: candidate.parquet

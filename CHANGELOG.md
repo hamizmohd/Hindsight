@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.6.0 (in progress)
+## 2.6.0 (26 December 2026)
 
 The database does not change.
 
