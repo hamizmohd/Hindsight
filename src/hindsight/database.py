@@ -45,6 +45,7 @@ class Database(Protocol):
     """A connection inside a transaction. Parameters are always written as `?`."""
 
     def execute(self, sql: str, args: Sequence[Any] = (), /) -> Result: ...
+    def executemany(self, sql: str, rows: Sequence[Sequence[Any]], /) -> Any: ...
 
 
 class Lock(Protocol):
@@ -82,6 +83,9 @@ class Engine(Protocol):
 
     def highest_event(self, db: Database) -> int:
         """The highest event number ever used, which exposes a trail whose end was cut off."""
+
+    def continue_numbers(self, db: Database) -> None:
+        """After rows were copied with their numbers, new ones must follow the highest."""
 
     def claim_server(self) -> Lock:
         """Allow one server per database. A crash must release it."""
@@ -398,6 +402,9 @@ class Sqlite:
         # AUTOINCREMENT remembers it, also after rows were deleted.
         used = db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'events'").fetchone()
         return int(used[0]) if used else 0
+
+    def continue_numbers(self, db: Database) -> None:
+        """AUTOINCREMENT does so by itself."""
 
     def claim_server(self) -> _FileLock:
         """The OS drops the lock even if the process crashes."""

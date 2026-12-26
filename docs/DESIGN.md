@@ -217,6 +217,9 @@ test suite runs on each.
 - **Reading sees one moment**, through a read-only snapshot.
 - **The events are protected by triggers** against changes, deletion and emptying. Whoever owns the database can remove
   triggers, on either engine. The audit check finds what was done then, also if the newest events were cut off.
+- **Copying keeps every number**, so the audit chain ends in the same hash. The copy is one transaction. Before it is
+  saved, every row is read back and compared, and the whole audit check runs on it. A history that is not intact is
+  refused, because a copy could no longer show, for example, that its newest events were cut off.
 - **One server per database.** The lock belongs to a connection. If that connection is lost, the server takes the lock
   again within seconds, and logs an error if another server was quicker.
 

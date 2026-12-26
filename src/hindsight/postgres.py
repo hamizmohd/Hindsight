@@ -229,14 +229,24 @@ def _translated(sql: str) -> bytes:  # bytes, as psycopg takes only literals as 
     return _MARKS.sub(lambda m: _TO.get(m[0], m[0].replace("%", "%%")), sql).encode()
 
 
+def _savable(args: Sequence[Any]) -> None:
+    if any(isinstance(a, str) and "\0" in a for a in args):
+        raise ContractError("Text cannot contain a NUL character")
+
+
 class _Connection:
     def __init__(self, raw: psycopg.Connection[Any]):
         self.raw = raw
 
     def execute(self, sql: str, args: Sequence[Any] = ()) -> psycopg.Cursor[Any]:
-        if any(isinstance(a, str) and "\0" in a for a in args):
-            raise ContractError("Text cannot contain a NUL character")
+        _savable(args)
         return self.raw.execute(_translated(sql), args)
+
+    def executemany(self, sql: str, rows: Sequence[Sequence[Any]]) -> None:
+        for args in rows:
+            _savable(args)
+        with self.raw.cursor() as cursor:
+            cursor.executemany(_translated(sql), rows)
 
 
 class _ServerLock:
@@ -401,6 +411,13 @@ class Postgres:
 
     def highest_event(self, db: Database) -> int:
         return int(db.execute("SELECT seq FROM last_event").fetchone()[0])
+
+    def continue_numbers(self, db: Database) -> None:
+        for table in ("evaluations", "rollouts", "rollout_history", "rechecks"):
+            db.execute(
+                f"SELECT setval(pg_get_serial_sequence('{table}', 'seq'), MAX(seq)) "  # noqa: S608
+                f"FROM {table} HAVING MAX(seq) IS NOT NULL"
+            )
 
     def claim_server(self) -> _ServerLock:
         return _ServerLock(self)

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .audit import primary_of, state_problem, text_digest
-from .database import VERSION, Database, DatabaseInUse, Lock, by_seq, engine_of
+from .database import VERSION, Database, DatabaseInUse, Engine, Lock, by_seq, engine_of
 from .errors import ContractError
 
 ABANDONED = timedelta(days=1)  # no evaluation runs this long, so its process is gone
@@ -78,6 +78,44 @@ def add_event(db: Database, actor: str, action: str, subject: str, detail: dict[
             _chain(last["hash"] if last else _GENESIS, event),
         ),
     )
+
+
+def check(engine: Engine, db: Database) -> dict[str, Any]:
+    """Recompute the chain. Edits and gaps show; a consistent rewrite of the file does not."""
+    previous, expected, broken = _GENESIS, 1, None
+    for row in by_seq(db, "SELECT * FROM events", 1000):
+        try:
+            event = {k: row[k] for k in ("seq", "at", "actor", "action", "subject")}
+            event["detail"] = json.loads(row["detail"])
+            intact = row["seq"] == expected and _chain(previous, event) == row["hash"]
+        except (ValueError, TypeError):
+            intact = False
+        if not intact:
+            broken = expected if row["seq"] > expected else row["seq"]
+            break
+        previous, expected = row["hash"], expected + 1
+    if broken is None and engine.highest_event(db) >= expected:
+        broken = expected  # the end was cut off
+    altered = None
+    if broken is None:
+        try:
+            altered = state_problem(db)
+        except (ValueError, TypeError, KeyError, IndexError):
+            altered = "Some saved data can no longer be read"
+    return {
+        "ok": broken is None and altered is None,
+        "checked": expected - 1,
+        "first_broken": broken,
+        "head": previous or None,
+        "message": (
+            f"{altered}. The events are intact, but the saved data does not match them."
+            if altered
+            else f"All {expected - 1} events are intact and match the saved data. "
+            "This detects edits and deletions, not a full rewrite of the database file."
+            if broken is None
+            else f"The audit trail is broken at event {broken}: it was edited or removed."
+        ),
+    }
 
 
 class Store:
@@ -605,39 +643,5 @@ class Store:
             return result
 
     def verify_events(self) -> dict[str, Any]:
-        """Recompute the chain. Edits and gaps show; a consistent rewrite of the file does not."""
-        previous, expected, broken = _GENESIS, 1, None
         with self.read() as db:
-            for row in by_seq(db, "SELECT * FROM events", 1000):
-                try:
-                    event = {k: row[k] for k in ("seq", "at", "actor", "action", "subject")}
-                    event["detail"] = json.loads(row["detail"])
-                    intact = row["seq"] == expected and _chain(previous, event) == row["hash"]
-                except (ValueError, TypeError):
-                    intact = False
-                if not intact:
-                    broken = expected if row["seq"] > expected else row["seq"]
-                    break
-                previous, expected = row["hash"], expected + 1
-            if broken is None and self.engine.highest_event(db) >= expected:
-                broken = expected  # the end was cut off
-            altered = None
-            if broken is None:
-                try:
-                    altered = state_problem(db)
-                except (ValueError, TypeError, KeyError, IndexError):
-                    altered = "Some saved data can no longer be read"
-        return {
-            "ok": broken is None and altered is None,
-            "checked": expected - 1,
-            "first_broken": broken,
-            "head": previous or None,
-            "message": (
-                f"{altered}. The events are intact, but the saved data does not match them."
-                if altered
-                else f"All {expected - 1} events are intact and match the saved data. "
-                "This detects edits and deletions, not a full rewrite of the database file."
-                if broken is None
-                else f"The audit trail is broken at event {broken}: it was edited or removed."
-            ),
-        }
+            return check(self.engine, db)

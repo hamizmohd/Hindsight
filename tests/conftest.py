@@ -9,6 +9,7 @@ import pytest
 
 import hindsight.cli
 import hindsight.database
+import hindsight.moving
 import hindsight.store
 from hindsight.config import Metric, ReleasePolicy, Statistics
 
@@ -39,7 +40,8 @@ if POSTGRES:
         _engines.append(engine)
         return engine
 
-    hindsight.store.engine_of = hindsight.cli.engine_of = _redirected
+    for module in (hindsight.store, hindsight.cli, hindsight.moving):
+        module.engine_of = _redirected
 
 
 @pytest.fixture(autouse=True)

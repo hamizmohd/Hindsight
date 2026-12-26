@@ -188,6 +188,10 @@ def _parser() -> argparse.ArgumentParser:
     d.add_argument("--out", type=Path, default=Path("demo"))
     d.add_argument("--format", choices=["csv", "parquet"], default="csv")
 
+    y = sub.add_parser("copy", help="copy all data to another database, such as PostgreSQL")
+    y.add_argument("source", type=_place, metavar="FROM", help="a file or a postgresql:// address")
+    y.add_argument("target", type=_place, metavar="TO", help="a new file or an empty database")
+
     s = sub.add_parser("serve", help="run the web interface and API")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8321)
@@ -616,6 +620,18 @@ def _admin(args: argparse.Namespace) -> int:
     return 0
 
 
+def _copy(source: Path | str, target: Path | str) -> int:
+    from .moving import copy
+
+    counts = copy(source, target)
+    print(
+        f"Copied {counts['evaluations']} evaluations, {counts['rollouts']} rollouts and all "
+        f"{counts['events']} events. The copy matches the original, which was not changed."
+    )
+    print("Now point HINDSIGHT_DB or --db at the copy, everywhere. Nothing keeps the two in step.")
+    return 0
+
+
 def _serve(host: str, port: int, db: Path | str) -> int:
     import uvicorn
 
@@ -739,6 +755,8 @@ def main(argv: list[str] | None = None) -> int:
             paths = write_demo(args.scenario, args.out, fmt=args.format)
             print("Wrote " + ", ".join(map(str, paths)))
             return 0
+        if args.command == "copy":
+            return _copy(args.source, args.target)
         if args.command == "check":
             return _check(args)
         if args.command == "import":
