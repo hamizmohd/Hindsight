@@ -3,7 +3,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.hamizmohd</groupId>
   <artifactId>hindsight-kit</artifactId>
-  <version>2.7.0</version>
+  <version>2.7.1</version>
   <name>Hindsight for Java</name>
   <description>Log decisions, follow a rollout and report its results to a Hindsight server.</description>
   <licenses>
