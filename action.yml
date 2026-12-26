@@ -42,7 +42,7 @@ runs:
   using: composite
   steps:
     # Later steps of the caller keep their own Python.
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       id: python
       with:
         update-environment: false
