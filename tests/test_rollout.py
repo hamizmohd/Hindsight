@@ -370,3 +370,45 @@ def test_signed_metric_centred_on_zero_can_still_roll_back():
     margin = (LiveMetric("margin", 1.0, 0.0),)
     d = decide(PLAN, margin, [StageTotals(0.01, totals(-0.1), totals(0.001, 495_000))])
     assert d.action is Action.ROLLBACK
+
+
+ERRORS = (LiveMetric("errors", -1.0, -0.01, 1.0),)  # at most 1 more error per 100 users
+
+
+@pytest.mark.parametrize("failures", [25, 50])  # 5% and 10%, against 0.1% today
+def test_rare_errors_in_a_small_arm_roll_back(failures):
+    d = decide(PLAN, ERRORS, stages((500, failures, 49500, 50)))
+    assert d.action is Action.ROLLBACK
+    assert d.metrics[0].outcome == "fail"
+
+
+def test_a_drop_from_a_near_perfect_rate_rolls_back():
+    delivered = (LiveMetric("delivered", 1.0, -0.01, 1.0),)
+    d = decide(PLAN, delivered, stages((500, 450, 49500, 49450)))
+    assert d.action is Action.ROLLBACK
+
+
+def test_one_rare_error_does_not_roll_back():
+    d = decide(PLAN, ERRORS, stages((500, 1, 49500, 50)))
+    assert d.action is Action.ADVANCE
+    assert d.reason.endswith("Not proven yet: errors.")  # advancing is not an all-clear
+
+
+def test_advancing_with_everything_proven_names_nothing():
+    d = decide(PLAN, CONV, stages((5000, 500, 495_000, 24_750)))
+    assert d.action is Action.ADVANCE
+    assert "Not proven" not in d.reason
+
+
+def test_harm_in_fewer_users_than_the_floor_does_not_roll_back():
+    d = decide(PLAN, ERRORS, stages((90, 45, 8910, 9)))
+    assert d.metrics[0].high < ERRORS[0].min_improvement  # only the floor holds it back
+    assert d.metrics[0].outcome != "fail"
+    assert d.action is Action.HOLD
+
+
+def test_few_events_still_cannot_prove_a_gain():
+    # Better by this bound, but only 5 events are expected in the smaller arm.
+    d = decide(PLAN, CONV, stages((500, 40, 49500, 460)))
+    assert d.metrics[0].low > 0
+    assert d.metrics[0].outcome == "uncertain"

@@ -3,6 +3,7 @@
 import gzip
 import http.client
 import socket
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -39,7 +40,13 @@ class Fixed:
 def running(app):
     listener = socket.create_server(("127.0.0.1", 0))
     server = uvicorn.Server(
-        uvicorn.Config(app, log_level="critical", ws="none", proxy_headers=False)
+        uvicorn.Config(
+            app,
+            log_level="critical",
+            ws="none",
+            proxy_headers=False,
+            timeout_graceful_shutdown=3,  # see hindsight.cli.STOPPING
+        )
     )
     thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]})
     thread.start()
@@ -178,6 +185,50 @@ def test_an_answer_streams_and_a_visitor_who_leaves_stops_the_model(world):
     link.sock and link.sock.close()
     link.close()
     assert new.left.wait(10)
+
+
+@pytest.mark.parametrize("command", ["serve", "route"])
+def test_a_connection_that_was_cut_does_not_keep_the_server_from_stopping(
+    monkeypatch, tmp_path, command
+):
+    """On Windows, Python then fails to count it as closed. Here that happens every time."""
+    servers, port = [], free()
+
+    class Known(uvicorn.Server):
+        def __init__(self, config):
+            super().__init__(config)
+            servers.append(self)
+
+    def cut(*_):
+        raise ConnectionResetError
+
+    monkeypatch.setattr(uvicorn, "Server", Known)
+    monkeypatch.setattr(sys.modules["uvicorn.main"], "Server", Known)  # for uvicorn.run
+    monkeypatch.setattr("hindsight.cli.STOPPING", 1)
+    words = {
+        "serve": ["serve", "--db", str(tmp_path / "a.db")],
+        "route": [
+            "route",
+            "r",
+            "--server",
+            "http://127.0.0.1:9",
+            "--decide-only",
+            "--user-header",
+            "X",
+        ],
+    }[command]
+    thread = threading.Thread(target=main, args=([*words, "--port", str(port)],), daemon=True)
+    thread.start()
+    end = time.monotonic() + 30
+    while not (servers and servers[0].started) and time.monotonic() < end:
+        time.sleep(0.02)
+    with socket.create_connection(("127.0.0.1", port)) as visitor:
+        visitor.sendall(b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        assert visitor.recv(1000)
+        monkeypatch.setattr(socket.socket, "shutdown", cut)
+        servers[0].should_exit = True
+        thread.join(15)
+    assert not thread.is_alive()
 
 
 def test_health(world):

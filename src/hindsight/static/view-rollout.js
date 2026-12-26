@@ -3,7 +3,7 @@ import { bandChart, miniScales } from "./charts.js";
 import { action, bigState, busy, confirmDialog, crumbs, el, errorBox, facts, outcome, outcomeWord, roleText, section,
   stateTone, stateWord, status, swap, table, toast, when } from "./dom.js";
 import { ago, count, counted, dateTime, isNum, percent, plural, reader, unitName, dated, listed } from "./format.js";
-import { EFFECT, advice, effect, failedNames, modelHref, plain, results, reportHref, rolloutReason, silent, unconfirmed, weakSpots } from "./shared.js";
+import { EFFECT, advice, effect, failedNames, modelHref, plain, results, reportHref, rolloutReason, silent, unconfirmed, unproven, weakSpots } from "./shared.js";
 
 const POLL_MS = 5000;
 
@@ -160,7 +160,8 @@ function story(r) {
       el("p", {}, el("strong", {}, "Better: "), `stay at ${percent(at)} until more ${plural(one)} have been seen.`)];
   }
   if (r.decision.action === "advance") {
-    return [`Enough ${plural(one)} so far, and no metric is confidently worse than its limit.`];
+    const open = unproven(r);
+    return [`Enough ${plural(one)} so far, and no metric is confidently worse than its limit.${open.length ? ` Not proven yet: ${open.join(", ")}.` : ""}`];
   }
   if (fewest < need) {
     const small = r.units.candidate <= r.units.control ? "new model" : "current model";
