@@ -37,6 +37,53 @@ def node(*args, **more):
     return done.stdout
 
 
+JAVAC, JAVA = shutil.which("javac"), shutil.which("java")
+needs_java = pytest.mark.skipif(not JAVAC and not os.environ.get("CI"), reason="needs Java")
+
+
+@pytest.fixture(scope="session")
+def java(tmp_path_factory):
+    """Compiles the kit once, with every warning as an error, and runs its programs."""
+    out = tmp_path_factory.mktemp("java")
+    sources = [*(KITS / "java").rglob("*.java"), *(Path(__file__).parent / "java").glob("*.java")]
+    strict = ["--release", "17", "-encoding", "UTF-8", "-Xlint:all", "-Werror"]
+
+    def run(*command):
+        done = subprocess.run(
+            [str(c) for c in command], capture_output=True, text=True, errors="replace", timeout=100
+        )
+        assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+        return done.stdout
+
+    run(JAVAC, *strict, "-d", out, *sources)
+    return lambda name, *args: run(JAVA, "-cp", out, name, *args)
+
+
+GO = shutil.which("go")
+needs_go = pytest.mark.skipif(not GO and not os.environ.get("CI"), reason="needs Go")
+
+
+@pytest.fixture(scope="session")
+def go(tmp_path_factory):
+    """Builds the program that uses the Go kit once, and runs it."""
+    program = tmp_path_factory.mktemp("go") / "kitruns.exe"
+    here = Path(__file__).parent / "go"
+    subprocess.run([str(GO), "build", "-o", str(program), "."], cwd=here, check=True, timeout=100)
+
+    def run(*args):
+        done = subprocess.run(
+            [str(program), *map(str, args)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=100,
+        )
+        assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+        return done.stdout
+
+    return run
+
+
 def test_the_answers_never_change():
     spec = importlib.util.spec_from_file_location("make", KITS / "cases" / "make.py")
     make = importlib.util.module_from_spec(spec)
@@ -80,6 +127,12 @@ def test_router_cases(case, server, clock):  # noqa: F811
 def test_the_kit_has_the_version_of_the_server():
     package = json.loads((KITS / "javascript" / "package.json").read_text(encoding="utf-8"))
     assert package["version"] == __version__
+    for name in ("pom.xml", "README.md"):
+        text = (KITS / "java" / name).read_text(encoding="utf-8")
+        assert f"  <version>{__version__}</version>" in text
+    # Go takes the version from a tag of its own, kits/go/vX.Y.Z, which each release needs.
+    text = (KITS / "go" / "README.md").read_text(encoding="utf-8")
+    assert f"/kits/go/v{__version__[0]}@v{__version__}\n" in text
 
 
 @needs_node
@@ -87,9 +140,44 @@ def test_the_javascript_kit():
     node("--test", cwd=KITS / "javascript")
 
 
+@needs_java
+def test_the_java_kit(java):
+    assert java("io.github.hamizmohd.hindsight.KitTest", KITS / "cases").count("ok  ") == 16
+
+
+@needs_go
+def test_the_go_kit():
+    done = subprocess.run(
+        [str(GO), "test", "-count=1", "."],
+        cwd=KITS / "go",
+        env={**os.environ, "HINDSIGHT_CASES": "needed"},
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=100,
+    )
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+
+
 @needs_node
 def test_decisions_logged_in_javascript_export_like_any_other(tmp_path):
     node(Path(__file__).parent / "kit_log.mjs", tmp_path / "log")
+    exports_like_any_other(tmp_path)
+
+
+@needs_java
+def test_decisions_logged_in_java_export_like_any_other(tmp_path, java):
+    java("KitRuns", "log", tmp_path / "log")
+    exports_like_any_other(tmp_path)
+
+
+@needs_go
+def test_decisions_logged_in_go_export_like_any_other(tmp_path, go):
+    go("log", tmp_path / "log")
+    exports_like_any_other(tmp_path)
+
+
+def exports_like_any_other(tmp_path):
     logger = DecisionLogger(tmp_path / "log")
     logger.log_outcome(
         logger.log_decision("a", 0.5, {"big": 1, "half": 2, "city": "x"}, unit="p"), {"clicked": 1}
@@ -99,6 +187,36 @@ def test_decisions_logged_in_javascript_export_like_any_other(tmp_path):
     second = (tmp_path / "out.csv").read_text(encoding="utf-8").splitlines()[2]
     assert '"Zürich"' in second and second.endswith(",0")
     logger.close()
+
+
+@needs_java
+def test_a_java_service_follows_a_real_rollout(tmp_path, java):
+    said = follows_a_real_rollout(tmp_path, lambda *w: java("KitRuns", "service", *w), "java")
+    assert said == {"state": "ABORTED", "arm": "CONTROL"}
+
+
+@needs_go
+def test_a_go_service_follows_a_real_rollout(tmp_path, go):
+    said = follows_a_real_rollout(tmp_path, lambda *w: go("service", *w), "go")
+    assert said == {"state": "aborted", "arm": "control", "share": 0}
+
+
+def follows_a_real_rollout(tmp_path, run, name):
+    store = Store(tmp_path / "a.db")
+    rollout = service.start_rollout(store, approved(store), PLAN, "ana")
+    metrics = [m["name"] for m in rollout["metrics"]]
+    keys = [create_key(store, r, r, "cli")["secret"] for r in ("router", "submitter")]
+    with running(create_app(tmp_path / "a.db", token="t" * 32)) as port:
+        url = f"http://127.0.0.1:{port}"
+        said = json.loads(run(url, rollout["id"], *metrics, *keys))
+    share = rollout["traffic_share"]
+    new = sum(assign(f"u{i}", rollout["id"], share) == "candidate" for i in range(1000))
+    seen = service.rollout_view(store, rollout["id"])
+    sent = {arm: said.pop(arm) for arm in ("candidate", "control")}
+    assert seen["units"] == sent == {"candidate": new, "control": 1000 - new}
+    assert seen["router_checked"]["automatic"] and seen["routers"][0]["name"] == name
+    assert store.verify_events()["ok"]
+    return said
 
 
 @needs_node

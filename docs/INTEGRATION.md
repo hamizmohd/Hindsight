@@ -185,7 +185,7 @@ looking. A log allows three candidates by default, so do not spend them on exper
     path: hindsight.db
     key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
     restore-keys: hindsight-
-- uses: hamizmohd/Hindsight@v2.5.0   # or a path to a checkout of this repository
+- uses: hamizmohd/Hindsight@v2.6.0   # or a path to a checkout of this repository
   with:
     logs: log.parquet
     candidate: candidate.parquet
@@ -239,6 +239,9 @@ if route.counts:  # not for visitors without an id, or while Hindsight is silent
 
 **In JavaScript or TypeScript**, use the [kit for Node.js](../kits/javascript). It has the same router, reporter,
 explorer and logger, and gives every user the same model as the Python one.
+
+**In Java** 17 or newer, use the [kit for Java](../kits/java). It does the same, has no dependencies, and many threads
+can share it. **In Go** 1.22 or newer, the same is true of the [kit for Go](../kits/go).
 
 **With a feature-flag tool** that speaks OpenFeature: Hindsight answers the OpenFeature Remote Evaluation Protocol
 (OFREP), for which there are ready providers in many languages. Give the provider the address of your Hindsight

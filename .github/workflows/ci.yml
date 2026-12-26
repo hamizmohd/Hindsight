@@ -19,6 +19,28 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Build the Java kit
+        shell: bash
+        run: |
+          # Maven's server sometimes refuses a download. Only that is worth another try.
+          for pause in 30 60 0; do
+            mvn -B -q -U -f kits/java package 2>&1 | tee mvn.txt && exit 0
+            grep -q "Could not transfer" mvn.txt || exit 1
+            sleep $pause
+          done
+          exit 1
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.22"
+          cache: false
+      - run: test -z "$(gofmt -l .)" && go vet . && go test -race .
+        if: runner.os == 'Linux'
+        working-directory: kits/go
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .

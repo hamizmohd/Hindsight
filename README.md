@@ -52,7 +52,7 @@ approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instea
 | Is it going well in production? May I look every hour? | `hindsight rollout`, Rollouts page |
 | Has the new model aged since everyone got it? | `--holdback`, Rollouts page |
 | Does the verdict still hold on this week's log? | `hindsight recheck`, or the model's page |
-| Our service is not in Python | [A kit for JavaScript and TypeScript](kits/javascript), OpenFeature, or `hindsight route` for the rest |
+| Our service is not in Python | Kits for [JavaScript and TypeScript](kits/javascript), for [Java](kits/java) and for [Go](kits/go), OpenFeature, or `hindsight route` for the rest |
 | What happened to this model so far? | Its own page: every verdict, rollout and change of rules |
 | Did the traffic really stop? | The rollout page, from what each router reports |
 | Who sends the users to the right model? | `hindsight route`, or `hindsight.router` in Python |
