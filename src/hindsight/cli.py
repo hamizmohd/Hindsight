@@ -809,7 +809,7 @@ def main(argv: list[str] | None = None) -> int:
             if item["signature"]:
                 print(f"\nSigned with {item['signature']['fingerprint']}")
         return EXIT[report["verdict"]]
-    except (ContractError, DatabaseUnavailable, OSError, UnicodeDecodeError) as exc:
+    except (ContractError, DatabaseUnavailable, OSError, UnicodeDecodeError, DatabaseInUse) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as exc:  # a crash must never look like "block" (exit code 1)

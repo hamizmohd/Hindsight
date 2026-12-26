@@ -10,6 +10,7 @@ not change.
 - Each alert is sent by one server, and each log in the folder for re-checks is judged by one. If that server stops,
   another takes over.
 - `/readyz` tells a load balancer whether a server can reach its database.
+- `hindsight copy` no longer calls it an internal error when a server is still running. It stops, as before.
 
 ## 2.3.0 (26 December 2026)
 
