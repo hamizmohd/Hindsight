@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .audit import primary_of, state_problem, text_digest
-from .database import VERSION, Database, DatabaseInUse, Engine, Lock, Sqlite
+from .database import VERSION, Database, DatabaseInUse, Lock, by_seq, engine_of
 from .errors import ContractError
 
 ABANDONED = timedelta(days=1)  # no evaluation runs this long, so its process is gone
@@ -81,14 +81,17 @@ def add_event(db: Database, actor: str, action: str, subject: str, detail: dict[
 
 
 class Store:
-    def __init__(self, path: Path):
-        self.path = path
-        self.engine: Engine = Sqlite(path)
+    def __init__(self, target: Path | str):
+        """A file, or the address of a PostgreSQL database."""
+        self.target, self.engine = target, engine_of(target)
         self._writing = threading.Lock()
         self._verifying = threading.Lock()
         self._verified: tuple[float, dict[str, Any]] | None = None
         self.engine.prepare()
         self._migrate()
+
+    def close(self) -> None:
+        self.engine.close()
 
     def _migrate(self) -> None:
         for attempt in range(40):
@@ -157,16 +160,13 @@ class Store:
     def write(self) -> Iterator[Database]:
         """One atomic change. The write lock is taken first, so what is read stays true."""
         # Threads queue here in turn. SQLite's own waiting is a sleep that can starve a writer.
-        with self._writing, self.engine.connect() as db:
-            self.engine.begin_write(db)
+        with self._writing, self.engine.writing() as db:
             yield db
-            db.execute("COMMIT")
 
     @contextmanager
     def read(self) -> Iterator[Database]:
         """A consistent snapshot across several queries."""
-        with self.engine.connect() as db:
-            self.engine.begin_read(db)
+        with self.engine.reading() as db:
             yield db
 
     # Evaluations
@@ -608,7 +608,7 @@ class Store:
         """Recompute the chain. Edits and gaps show; a consistent rewrite of the file does not."""
         previous, expected, broken = _GENESIS, 1, None
         with self.read() as db:
-            for row in db.execute("SELECT * FROM events ORDER BY seq"):
+            for row in by_seq(db, "SELECT * FROM events", 1000):
                 try:
                     event = {k: row[k] for k in ("seq", "at", "actor", "action", "subject")}
                     event["detail"] = json.loads(row["detail"])

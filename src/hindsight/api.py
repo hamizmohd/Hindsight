@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import shutil
@@ -44,6 +45,7 @@ from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
 from .config import parse_policy
+from .database import DatabaseUnavailable, Lock, is_address
 from .demo import SCENARIOS, write_demo, write_newer
 from .errors import ContractError
 from .export import report_html, report_markdown
@@ -378,8 +380,29 @@ class NewRecheck(_Body):
     folder: str | None = None
 
 
+def _uploads_of(db: Path | str) -> Path:
+    """Where files wait to be judged. They stay on this computer, whatever the database is."""
+    if not is_address(db):
+        return Path(db).with_name(Path(db).name + "-uploads")
+    mark = hashlib.sha256(str(db).encode()).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"hindsight-{mark}-uploads"
+
+
+def _own(folder: Path) -> None:
+    """The folder for temporary files is shared on some systems, and logs are private."""
+    try:
+        folder.mkdir(mode=0o700, exist_ok=True)
+        safe = not folder.is_symlink() and (
+            not hasattr(os, "getuid") or folder.stat().st_uid == os.getuid()
+        )
+    except OSError:
+        safe = False
+    if not safe:
+        raise ContractError(f"The folder for uploads is not usable by this server alone: {folder}")
+
+
 def create_app(
-    db: Path,
+    db: Path | str,
     token: str | None = None,
     allowed_hosts: list[str] | None = None,
     max_upload: int = MAX_UPLOAD,
@@ -392,13 +415,14 @@ def create_app(
     # One worker: evaluations are CPU-bound and already use every core through BLAS.
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="evaluate")
     slots = threading.BoundedSemaphore(MAX_PENDING)
-    uploads = db.with_name(db.name + "-uploads")
+    uploads = _uploads_of(db)
     unclosed: set[str] = set()  # runs that ended while the database could not be written
 
-    def watch(leaving: threading.Event) -> None:
+    def watch(leaving: threading.Event, lock: Lock) -> None:
         awake = datetime.now(UTC)
         while not leaving.wait(WATCH_SECONDS):
             try:
+                lock.keep()
                 following.watch(store, awake)
                 rechecks.watch(store, awake)
             except Exception:  # a busy database now must not end the watch for good
@@ -417,13 +441,17 @@ def create_app(
         lock = store.claim_server()
         try:
             shutil.rmtree(uploads, ignore_errors=True)  # a killed server leaves customer data here
+            if is_address(db):
+                _own(uploads)
             store.fail_interrupted()
             if alerts:
                 await asyncio.to_thread(alerts.start)
             # The first evaluation should not wait for it, and neither should the first page.
             threading.Thread(target=quantiles.load, name="load", daemon=True).start()
             leaving = threading.Event()
-            threading.Thread(target=watch, args=(leaving,), name="routers", daemon=True).start()
+            threading.Thread(
+                target=watch, args=(leaving, lock), name="routers", daemon=True
+            ).start()
             if inbox:
                 threading.Thread(
                     target=collect, args=(leaving, inbox), name="logs", daemon=True
@@ -435,6 +463,7 @@ def create_app(
                 await asyncio.to_thread(alerts.stop)
         finally:
             lock.close()
+            store.close()
 
     app = FastAPI(
         title="Hindsight",
@@ -454,6 +483,11 @@ def create_app(
     async def refused(_: Request, exc: ContractError) -> JSONResponse:
         status = 404 if isinstance(exc, NotFound) else 409 if isinstance(exc, Conflict) else 422
         return JSONResponse({"detail": str(exc)}, status)
+
+    @app.exception_handler(DatabaseUnavailable)
+    async def away(_: Request, exc: DatabaseUnavailable) -> JSONResponse:
+        log.error("%s", exc)
+        return JSONResponse({"detail": "The database cannot be reached. Try again shortly."}, 503)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(_: Request, exc: RequestValidationError) -> JSONResponse:

@@ -192,7 +192,7 @@ def one(store: Store, recheck_id: str) -> dict[str, Any]:
 
 def listed(store: Store, project: str | None = None, active: bool = False) -> list[dict[str, Any]]:
     with store.read() as db:
-        return _listed(db, "(? IS NULL OR c.project = ?)", (project, project), active)
+        return _listed(db, "c.project = COALESCE(?, c.project)", (project,), active)
 
 
 def of_model(db: Database, project: str, name: str) -> list[dict[str, Any]]:

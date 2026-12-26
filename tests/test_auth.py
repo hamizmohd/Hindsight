@@ -2,6 +2,7 @@ import logging
 
 import pytest
 from fastapi.testclient import TestClient
+from tamper import edit_events
 
 from hindsight import __version__
 from hindsight.api import create_app
@@ -121,8 +122,6 @@ def test_cli_keys_and_audit(tmp_path, capsys, monkeypatch):
     assert secret.split("_")[2] not in listed
     assert main(["keys", "revoke", secret.split("_")[1], *db]) == 3
     assert main(["audit", "verify", *db]) == 0
-    with Store(tmp_path / "a.db").write() as raw:
-        raw.execute("DROP TRIGGER events_no_update")
-        raw.execute("UPDATE events SET actor = 'x'")
+    edit_events(Store(tmp_path / "a.db"), "UPDATE events SET actor = 'x'")
     assert main(["audit", "verify", *db]) == 1
     assert "broken at event 1" in capsys.readouterr().out

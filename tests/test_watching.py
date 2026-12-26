@@ -1,11 +1,10 @@
 """After a rollout with a holdback: the service, the routers and the reporters together."""
 
 import json
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 
 import pytest
+from tamper import edit
 from test_kits import needs_node, node
 from test_proxy import running
 from test_rollout_api import approved, arm
@@ -126,9 +125,8 @@ def test_nobody_can_hide_that_a_model_aged(store, change, problem):
     rollout = finished(store)
     send(store, rollout, "a", 0.2, 0.6)
     assert store.verify()["ok"], store.verify()
-    with closing(sqlite3.connect(store.path)) as db, db:
-        db.execute(f"UPDATE rollouts SET {change}")  # noqa: S608 - from the list above
-    checked = Store(store.path).verify()
+    edit(store, f"UPDATE rollouts SET {change}")  # noqa: S608 - from the list above
+    checked = Store(store.target).verify()
     assert not checked["ok"] and problem in json.dumps(checked)
 
 
@@ -167,8 +165,7 @@ def test_a_silent_router_is_never_forgotten_after_a_finished_rollout(store):
     rollout = finished(store)
     service.report_router(store, rollout, report("completed", 0.9), "edge")
     assert service.rollout_view(store, rollout)["routers"][0]["status"] == "following"
-    with closing(sqlite3.connect(store.path)) as db, db:
-        db.execute("UPDATE router_reports SET at = '2020-01-01T00:00:00+00:00'")
+    edit(store, "UPDATE router_reports SET at = '2020-01-01T00:00:00+00:00'")
     assert service.rollout_view(store, rollout)["routers"][0]["status"] == "silent"
     stopped = service.abort(store, rollout, "aged", "ana")
     assert stopped["routers"] and stopped["router_checked"] is None

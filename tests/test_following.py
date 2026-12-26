@@ -231,6 +231,7 @@ def test_the_command_shows_routers(tmp_path, store, rollout, capsys):
     assert "Router shop: following, 20 requests" in capsys.readouterr().out
 
 
+@pytest.mark.sqlite
 def test_a_file_from_2_0_is_upgraded_with_its_keys(tmp_path):
     path = tmp_path / "a.db"
     secret = create_key(Store(path), "ana", "admin", "cli")["secret"]

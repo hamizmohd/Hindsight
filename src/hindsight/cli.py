@@ -19,7 +19,7 @@ from . import __version__, policies, rechecks, service, signing
 from .auth import LOOPBACK, ROLES, create_key
 from .config import parse_policy
 from .data import file_sha256
-from .database import DatabaseInUse
+from .database import DatabaseInUse, DatabaseUnavailable, engine_of, is_address
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
@@ -76,10 +76,14 @@ def _print(report: dict[str, Any]) -> None:
         print(f"  {'ok  ' if c['passed'] else 'FAIL'} {c['name']}: {c['detail']}")
 
 
+def _place(given: str) -> Path | str:
+    return given if is_address(given) else Path(given)
+
+
 def _parser() -> argparse.ArgumentParser:
     p = _Parser(prog="hindsight", description="Judge a decision model from logged decisions.")
     p.add_argument("--version", action="version", version=__version__)
-    default_db = Path(os.environ.get("HINDSIGHT_DB", "hindsight.db"))
+    default_db = _place(os.environ.get("HINDSIGHT_DB", "hindsight.db"))
     sub = p.add_subparsers(dest="command", required=True)
 
     e = sub.add_parser("evaluate", help="exit 0 approve, 1 block, 2 insufficient evidence, 3 error")
@@ -94,7 +98,7 @@ def _parser() -> argparse.ArgumentParser:
         "--recent", type=Path, help="recent contexts, to check the log still resembles traffic"
     )
     e.add_argument("--json", action="store_true", help="print the full report as JSON")
-    e.add_argument("--db", type=Path, default=default_db)
+    e.add_argument("--db", type=_place, default=default_db)
     e.add_argument("--project", default="default")
     e.add_argument("--report", type=Path, help="also write a .html, .md or .json report")
 
@@ -137,7 +141,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     c.add_argument("--project", default="default")
     c.add_argument("--json", action="store_true")
-    c.add_argument("--db", type=Path, default=default_db)
+    c.add_argument("--db", type=_place, default=default_db)
 
     i = sub.add_parser("improve", help="learn a better policy, then judge it on held-out decisions")
     i.add_argument("--logs", type=Path, required=True)
@@ -148,7 +152,7 @@ def _parser() -> argparse.ArgumentParser:
     i.add_argument("--out", type=Path, required=True, help="folder for the suggested policy")
     i.add_argument("--project", default="default")
     i.add_argument("--json", action="store_true")
-    i.add_argument("--db", type=Path, default=default_db)
+    i.add_argument("--db", type=_place, default=default_db)
 
     m = sub.add_parser(
         "import", help="turn JSON lines, SQLite, folders and other logs into one clean file"
@@ -187,7 +191,7 @@ def _parser() -> argparse.ArgumentParser:
     s = sub.add_parser("serve", help="run the web interface and API")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8321)
-    s.add_argument("--db", type=Path, default=default_db)
+    s.add_argument("--db", type=_place, default=default_db)
 
     w = sub.add_parser("route", help="send each user to the current or the new model")
     w.add_argument("rollout")
@@ -217,7 +221,7 @@ def _parser() -> argparse.ArgumentParser:
 
     def leaf(parent: Any, name: str, text: str | None = None) -> argparse.ArgumentParser:
         q: argparse.ArgumentParser = parent.add_parser(name, help=text)
-        q.add_argument("--db", type=Path, default=default_db)
+        q.add_argument("--db", type=_place, default=default_db)
         return q
 
     keys = group("keys", "manage API keys")
@@ -581,8 +585,8 @@ def _saved_policy(store: Store, project: str, wanted: str) -> str:
 def _admin(args: argparse.Namespace) -> int:
     # A mistyped path must not create an empty database that then "verifies".
     creates = (args.command, args.action) in {("keys", "create"), ("policy", "save")}
-    if not creates and not args.db.is_file():
-        raise ContractError(f"No database at {args.db}. Point --db or HINDSIGHT_DB at it.")
+    if not creates and not (engine := engine_of(args.db)).exists():
+        raise ContractError(f"No database at {engine.name}. Point --db or HINDSIGHT_DB at it.")
     store = Store(args.db)
     if args.command == "rollout":
         return _rollout(args, store)
@@ -612,7 +616,7 @@ def _admin(args: argparse.Namespace) -> int:
     return 0
 
 
-def _serve(host: str, port: int, db: Path) -> int:
+def _serve(host: str, port: int, db: Path | str) -> int:
     import uvicorn
 
     from .api import create_app
@@ -785,7 +789,7 @@ def main(argv: list[str] | None = None) -> int:
             if item["signature"]:
                 print(f"\nSigned with {item['signature']['fingerprint']}")
         return EXIT[report["verdict"]]
-    except (ContractError, OSError, UnicodeDecodeError) as exc:
+    except (ContractError, DatabaseUnavailable, OSError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as exc:  # a crash must never look like "block" (exit code 1)

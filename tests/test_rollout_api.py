@@ -220,7 +220,7 @@ def test_racing_requests_stay_consistent(tmp_path):
 
     def send(i):
         # Every key is sent twice at once, as a client retrying too early would.
-        return service.observe(Store(store.path), rollout, f"k{i // 2}", *ten, "x")
+        return service.observe(Store(store.target), rollout, f"k{i // 2}", *ten, "x")
 
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(send, range(20)))
@@ -232,7 +232,7 @@ def test_racing_requests_stay_consistent(tmp_path):
 
     def move(_):
         try:
-            service.advance(Store(store.path), rollout, "x")
+            service.advance(Store(store.target), rollout, "x")
             return True
         except service.Conflict:
             return False
@@ -245,7 +245,7 @@ def test_racing_requests_stay_consistent(tmp_path):
 
 def test_cli_and_server_share_a_rollout(app, tmp_path, capsys):
     client, store = app
-    db = ["--db", str(store.path)]
+    db = ["--db", str(store.target)]
     run = approved(store)
     command = ["rollout", "start", run, "--stages", "0.2,0.5", "--min-units", "100", *db]
     assert main(command) == 3  # the limits need to know what a unit is

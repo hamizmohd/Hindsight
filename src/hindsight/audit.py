@@ -11,7 +11,7 @@ import json
 from typing import Any
 
 from . import aging
-from .database import Database, Row
+from .database import Database, Row, by_seq
 from .rollout import RolloutPlan
 
 ENDINGS = {
@@ -162,7 +162,7 @@ def state_problem(db: Database) -> str | None:
     rollouts: dict[str, _Rollout] = {}
     series: dict[str, dict[str, Any]] = {}
     saved = {r["id"]: r["metrics"] for r in db.execute("SELECT id, metrics FROM rollouts")}
-    for e in db.execute("SELECT actor, action, subject, detail FROM events ORDER BY seq"):
+    for e in by_seq(db, "SELECT seq, actor, action, subject, detail FROM events", 1000):
         action, subject, detail = e["action"], e["subject"], json.loads(e["detail"])
         if action == "evaluation.started":
             begun[subject] = {**detail, "actor": e["actor"]}
@@ -201,7 +201,7 @@ def state_problem(db: Database) -> str | None:
             else:
                 rollouts[subject].add(action, detail)
 
-    for row in db.execute("SELECT * FROM evaluations"):
+    for row in by_seq(db, "SELECT * FROM evaluations", 50):
         where = f"Evaluation {row['id']}"
         if row["id"] not in begun:
             if row["seq"] > old:

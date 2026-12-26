@@ -53,7 +53,7 @@ def again(store, files, series, which, name=None):
     return judge(store, files, which, rechecks.Batch(series["id"], name or which))
 
 
-def age(store, table, days, where="1"):
+def age(store, table, days, where="1 = 1"):
     then = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")
     with store.write() as db:
         db.execute(f"UPDATE {table} SET created_at = ? WHERE {where}", (then,))  # noqa: S608
@@ -336,7 +336,10 @@ def test_sending_a_log(store, files, series, tmp_path):
         assert "recheck.started" in {e["action"] for e in page["timeline"]}
 
 
-def test_a_demo_can_age(tmp_path):
+def test_a_demo_can_age(tmp_path, monkeypatch):
+    # A few good logs in a hundred are refused by chance, so these must not be random ones.
+    seeds = iter(range(9))
+    monkeypatch.setattr("hindsight.api.secrets.randbelow", lambda _: next(seeds))
     with TestClient(create_app(tmp_path / "a.db"), base_url="http://localhost") as client:
         run = client.post("/api/demo/better").json()["id"]
         wait_for(lambda: client.get(f"/api/evaluations/{run}").json()["status"] == "done")

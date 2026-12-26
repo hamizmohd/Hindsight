@@ -8,14 +8,20 @@ from __future__ import annotations
 import sqlite3
 import time
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any, Protocol
+
+from .errors import ContractError
 
 VERSION = 11
 
 
 class DatabaseInUse(RuntimeError):
+    pass
+
+
+class DatabaseUnavailable(RuntimeError):
     pass
 
 
@@ -42,23 +48,25 @@ class Database(Protocol):
 
 
 class Lock(Protocol):
+    def keep(self) -> None:
+        """Take it again if it was lost. Raises DatabaseInUse if another server was quicker."""
+
     def close(self) -> None: ...
 
 
 class Engine(Protocol):
     name: str  # for messages, without any password
 
+    def exists(self) -> bool:
+        """Whether Hindsight has used this place before. Changes nothing."""
+
     def prepare(self) -> None:
         """Once, before anything else."""
 
-    @property
-    def connect(self) -> Any:
-        """A context manager that yields a connection and rolls back what was not committed."""
+    def writing(self) -> AbstractContextManager[Database]:
+        """One change, saved as a whole or not at all, while nobody else writes."""
 
-    def begin_write(self, db: Any) -> None:
-        """Take the one write lock first, so that whatever is read afterwards stays true."""
-
-    def begin_read(self, db: Any) -> None:
+    def reading(self) -> AbstractContextManager[Database]:
         """One consistent snapshot across several queries."""
 
     def version(self, db: Database) -> int:
@@ -77,6 +85,35 @@ class Engine(Protocol):
 
     def claim_server(self) -> Lock:
         """Allow one server per database. A crash must release it."""
+
+    def close(self) -> None:
+        """Let go of connections kept for later. Whatever comes next opens new ones."""
+
+
+def engine_of(target: Path | str) -> Engine:
+    if not is_address(target):
+        return Sqlite(Path(target))
+    try:
+        from .postgres import Postgres
+    except ImportError as exc:
+        raise ContractError(
+            "PostgreSQL needs its driver: pip install 'hindsight[postgres]'"
+        ) from exc
+    return Postgres(str(target))
+
+
+def is_address(target: Path | str) -> bool:
+    return isinstance(target, str) and target.startswith(("postgresql://", "postgres://"))
+
+
+def by_seq(db: Database, select: str, size: int = 200) -> Iterator[Any]:
+    """All rows of a table with a `seq`, in order, without holding them all in memory."""
+    last = -(2**62)
+    while rows := db.execute(
+        f"{select} WHERE seq > ? ORDER BY seq LIMIT ?", (last, size)
+    ).fetchall():
+        yield from rows
+        last = rows[-1]["seq"]
 
 
 _TABLES = (
@@ -273,6 +310,17 @@ _V11 = (
 )
 
 
+class _FileLock:
+    def __init__(self, held: sqlite3.Connection):
+        self._held = held
+
+    def keep(self) -> None:
+        """The OS holds it for as long as the process lives."""
+
+    def close(self) -> None:
+        self._held.close()
+
+
 class Sqlite:
     """One file. Nothing to install, and enough for a team on one server."""
 
@@ -281,7 +329,7 @@ class Sqlite:
 
     def prepare(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as db:
+        with self._connect() as db:
             # Changing the journal mode ignores the busy timeout, so a CLI and a server that start
             # together on a new file need an explicit retry.
             for attempt in range(100):
@@ -294,7 +342,7 @@ class Sqlite:
                     time.sleep(0.05)
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
@@ -302,11 +350,24 @@ class Sqlite:
         finally:
             db.close()  # closing rolls back anything left uncommitted
 
-    def begin_write(self, db: sqlite3.Connection) -> None:
-        db.execute("BEGIN IMMEDIATE")
+    @contextmanager
+    def writing(self) -> Iterator[Database]:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")  # takes the write lock before anything is read
+            yield db
+            db.execute("COMMIT")
 
-    def begin_read(self, db: sqlite3.Connection) -> None:
-        db.execute("BEGIN")
+    @contextmanager
+    def reading(self) -> Iterator[Database]:
+        with self._connect() as db:
+            db.execute("BEGIN")
+            yield db
+
+    def exists(self) -> bool:
+        return self.path.is_file()
+
+    def close(self) -> None:
+        """Nothing stays open between transactions."""
 
     def version(self, db: Database) -> int:
         return int(db.execute("PRAGMA user_version").fetchone()[0])
@@ -338,7 +399,7 @@ class Sqlite:
         used = db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'events'").fetchone()
         return int(used[0]) if used else 0
 
-    def claim_server(self) -> sqlite3.Connection:
+    def claim_server(self) -> _FileLock:
         """The OS drops the lock even if the process crashes."""
         lock = sqlite3.connect(
             self.path.with_name(self.path.name + "-server"),
@@ -351,4 +412,4 @@ class Sqlite:
         except sqlite3.OperationalError as exc:
             lock.close()
             raise DatabaseInUse(f"Another Hindsight server is already using {self.path}") from exc
-        return lock
+        return _FileLock(lock)
