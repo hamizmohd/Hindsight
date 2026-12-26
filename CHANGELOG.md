@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.0 (in progress)
+
+The database does not change.
+
+- Ready settings for nginx. It sends each user to their model and falls back to the current one when Hindsight, or the
+  new model, does not answer.
+- `hindsight route --decide-only` says which model a request belongs to, for a proxy that carries the traffic itself.
+
 ## 2.6.0 (26 December 2026)
 
 The database does not change.
