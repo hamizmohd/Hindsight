@@ -19,9 +19,10 @@ from pathlib import Path
 from typing import Any
 
 from .audit import primary_of, state_problem, text_digest
-from .database import VERSION, Database, DatabaseInUse, Engine, Lock, by_seq, engine_of
+from .database import VERSION, Database, DatabaseInUse, Engine, Lock, Presence, by_seq, engine_of
 from .errors import ContractError
 
+SERVED = ("api", "demo")  # origins of the runs that a server judges
 ABANDONED = timedelta(days=1)  # no evaluation runs this long, so its process is gone
 
 MAX_APPROVALS = 5
@@ -122,6 +123,7 @@ class Store:
     def __init__(self, target: Path | str):
         """A file, or the address of a PostgreSQL database."""
         self.target, self.engine = target, engine_of(target)
+        self.server: Presence | None = None
         self._writing = threading.Lock()
         self._verifying = threading.Lock()
         self._verified: tuple[float, dict[str, Any]] | None = None
@@ -230,7 +232,8 @@ class Store:
         place in the series, if any.
         """
         run = uuid.uuid4().hex
-        with self.write() as db:  # two simultaneous runs cannot claim the same slot
+        # Two simultaneous runs cannot claim the same slot.
+        with self._at_work(run, origin), self.write() as db:
             if not db.execute("SELECT 1 FROM projects WHERE slug = ?", (project,)).fetchone():
                 raise NotFound(f"No project '{project}'. Create it first or use 'default'.")
             self._fail_abandoned(db)
@@ -315,6 +318,7 @@ class Store:
                     **({"signature_sha256": text_digest(seal)} if seal else {}),
                 },
             )
+        self._let_go(run)
 
     @staticmethod
     def _fail(db: Database, run: str, error: str, again: bool = False) -> None:
@@ -366,24 +370,54 @@ class Store:
     def fail(self, run: str, error: str, again: bool = False) -> None:
         with self.write() as db:
             self._fail(db, run, error, again)
+        self._let_go(run)
+
+    # Servers
+
+    def claim_server(self) -> Lock:
+        """Allow no server while this is held."""
+        return self.engine.claim_server()
+
+    def join(self) -> Presence:
+        """Start as a server. Several may share a PostgreSQL database, but not a file."""
+        self.server = self.engine.join()
+        return self.server
+
+    @contextmanager
+    def _at_work(self, run: str, origin: str) -> Iterator[None]:
+        """Other servers must be able to tell that this run is in good hands before they see it."""
+        if self.server is None or origin not in SERVED:
+            yield
+            return
+        try:
+            self.server.hold(run)
+            yield
+        except BaseException:
+            self.server.let_go(run)
+            raise
+
+    def _let_go(self, run: str) -> None:
+        if self.server:
+            self.server.let_go(run)
 
     def fail_interrupted(self) -> None:
-        """Call only after claim_server: every unfinished server run belongs to a dead process."""
+        """Close the runs of servers that are gone. Call `join` first."""
+        if self.server is None:
+            raise RuntimeError("Only a server can tell which runs were interrupted")
+        find = "SELECT id FROM evaluations WHERE status = 'running' AND origin IN (?, ?)"
+        with self.read() as db:
+            if all(self.server.alive(db, r["id"]) for r in db.execute(find, SERVED).fetchall()):
+                return
         with self.write() as db:
-            rows = db.execute(
-                "SELECT id FROM evaluations WHERE status = 'running' AND origin IN ('api', 'demo')"
-            ).fetchall()
-            for row in rows:
+            for row in db.execute(find, SERVED).fetchall():
+                if self.server.alive(db, row["id"]):
+                    continue
                 self._fail(
                     db,
                     row["id"],
                     "The server stopped during this evaluation. Submit it again.",
                     True,
                 )
-
-    def claim_server(self) -> Lock:
-        """Allow one server per database."""
-        return self.engine.claim_server()
 
     def get(self, run: str) -> dict[str, Any] | None:
         with self.read() as db:
@@ -570,6 +604,10 @@ class Store:
 
     def alert_position(self) -> int:
         """Where sending stopped. A server that never sent alerts starts from now."""
+        with self.read() as db:
+            row = db.execute("SELECT seq FROM alert_position").fetchone()
+        if row:
+            return int(row["seq"])
         with self.write() as db:
             row = db.execute("SELECT seq FROM alert_position").fetchone()
             if row:

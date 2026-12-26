@@ -9,8 +9,9 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
+import uuid
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import lru_cache
 from typing import Any, LiteralString
 
@@ -21,6 +22,12 @@ from .database import VERSION, Database, DatabaseInUse, DatabaseUnavailable
 from .errors import ContractError
 
 IDLE = 8  # connections kept open between requests
+OURS = ("connect_timeout", "application_name", "tcp_user_timeout")  # defaults one may change
+DEAD_AFTER = {
+    "tcp_keepalives_idle": "15",
+    "tcp_keepalives_interval": "5",
+    "tcp_keepalives_count": "3",
+}
 
 # "C" compares text byte by byte, as SQLite does. `rowid` is what SQLite gives every table: the
 # order of insertion.
@@ -249,31 +256,69 @@ class _Connection:
             cursor.executemany(_translated(sql), rows)
 
 
-class _ServerLock:
-    """Held by a connection of its own, so it ends with the process, and with the network too."""
+class _Presence:
+    """Held by a connection of its own, so it ends with the process, and with the network too.
+
+    Every server shares one lock, which keeps out whoever must be alone, and holds one of its own
+    for each thing it works on. PostgreSQL releases them all when the connection ends."""
 
     def __init__(self, engine: Postgres):
+        self.id = uuid.uuid4().hex
         self._engine = engine
-        self._raw = self._take()
+        self._guard = threading.Lock()
+        self._wanted, self._held = {self.id}, set[str]()
+        with self._guard:
+            self._connect()
+            self._catch_up()
 
-    def _take(self) -> psycopg.Connection[Any]:
-        raw = self._engine.open()
-        try:
-            found = raw.execute("SELECT pg_try_advisory_lock(%s)", (self._engine.key("server"),))
-            if found.fetchone()[0]:  # type: ignore[index]
-                return raw
-        except BaseException:
-            raw.close()
-            raise
-        raw.close()
-        raise DatabaseInUse(f"Another Hindsight server is already using the {self._engine.name}")
+    def _connect(self) -> None:
+        self._raw = self._engine.server_connection(shared=True)
+        self._held = set()
 
-    def keep(self) -> None:
+    def _take(self, name: str) -> bool:
+        if name not in self._held:
+            found = self._raw.execute("SELECT pg_try_advisory_lock(%s)", (self._engine.key(name),))
+            if not found.fetchone()[0]:  # type: ignore[index]
+                return False
+            self._held.add(name)
+        return True
+
+    def _catch_up(self) -> None:
         try:
             self._raw.execute("SELECT 1")
         except psycopg.OperationalError:
             self._raw.close()
-            self._raw = self._take()
+            self._connect()
+        # After a cut, PostgreSQL may keep the old connection, with its locks, for a minute.
+        for name in self._wanted - self._held:
+            self._take(name)
+
+    def keep(self) -> None:
+        with self._guard:
+            self._catch_up()
+
+    def hold(self, name: str) -> None:
+        with self._guard:
+            self._wanted.add(name)
+            self._catch_up()
+
+    def let_go(self, name: str) -> None:
+        with self._guard:
+            self._wanted.discard(name)
+            if name in self._held:
+                self._held.discard(name)
+                with suppress(psycopg.OperationalError):  # then it is let go already
+                    self._raw.execute("SELECT pg_advisory_unlock(%s)", (self._engine.key(name),))
+
+    def alive(self, db: Database, name: str) -> bool:
+        # Taking it for the rest of this transaction works only if nobody holds it.
+        free = db.execute("SELECT pg_try_advisory_xact_lock(?)", (self._engine.key(name),))
+        return not free.fetchone()[0]
+
+    def leads(self, duty: str) -> bool:
+        with self._guard:
+            self._catch_up()
+            return self._take(f"duty/{duty}")
 
     def close(self) -> None:
         self._raw.close()
@@ -291,7 +336,8 @@ class Postgres:
                 "connect_timeout": 10,
                 "application_name": "hindsight",
                 "keepalives_idle": 30,
-                **{k: v for k, v in parts.items() if k in ("connect_timeout", "application_name")},
+                "tcp_user_timeout": 30_000,  # or a cut network holds a request for 15 minutes
+                **{k: v for k, v in parts.items() if k in OURS},
             },
         )
         where = f" on {parts['host']}" if parts.get("host") else ""
@@ -419,5 +465,34 @@ class Postgres:
                 f"FROM {table} HAVING MAX(seq) IS NOT NULL"
             )
 
-    def claim_server(self) -> _ServerLock:
-        return _ServerLock(self)
+    def server_connection(self, shared: bool) -> psycopg.Connection[Any]:
+        """Servers share this lock with each other, and with nobody who must be alone. Older
+        versions take it for themselves, so they do not run beside this one."""
+        raw = self.open()
+        try:
+            for setting, value in DEAD_AFTER.items():  # a computer that lost power says no goodbye
+                with suppress(psycopg.Error):
+                    raw.execute("SELECT set_config(%s, %s, false)", (setting, value))
+            found = raw.execute(
+                "SELECT pg_try_advisory_lock_shared(%s)"
+                if shared
+                else "SELECT pg_try_advisory_lock(%s)",
+                (self.key("server"),),
+            )
+            if found.fetchone()[0]:  # type: ignore[index]
+                return raw
+        except BaseException:
+            raw.close()
+            raise
+        raw.close()
+        raise DatabaseInUse(
+            f"The {self.name} is being copied or upgraded, or an older Hindsight server uses it"
+            if shared
+            else f"A Hindsight server is using the {self.name}. Stop every server first."
+        )
+
+    def claim_server(self) -> psycopg.Connection[Any]:
+        return self.server_connection(shared=False)
+
+    def join(self) -> _Presence:
+        return _Presence(self)

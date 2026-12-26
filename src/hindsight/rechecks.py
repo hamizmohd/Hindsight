@@ -260,6 +260,16 @@ def _remember(db: Database, batch: Batch, error: str | None) -> None:
     )
 
 
+def taken(store: Store, batch: Batch) -> bool:
+    """Whether a server has already dealt with exactly these files."""
+    with store.read() as db:
+        row = db.execute(
+            "SELECT signature FROM recheck_batches WHERE recheck_id = ? AND batch = ?",
+            (batch.recheck, batch.name),
+        ).fetchone()
+    return row is not None and row["signature"] == batch.signature
+
+
 def refuse(store: Store, batch: Batch, error: str) -> None:
     """A log from the folder that cannot be judged. It is tried again once its files change."""
     with store.write() as db:

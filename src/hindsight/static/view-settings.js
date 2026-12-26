@@ -38,7 +38,7 @@ function alertSection(ctx, initial) {
       toast("Test alert sent.");
     }));
     host.replaceChildren(a.last_error ? status("bad", `The last alert did not arrive: ${a.last_error}`) : status("good", `Alerts go to ${a.host}`),
-      el("p", { class: "sub" }, a.last_sent ? "Last sent " : "Nothing sent since the server started.", a.last_sent ? when(a.last_sent) : null),
+      el("p", { class: "sub" }, a.elsewhere ? "Another server sends them at the moment. This one takes over if it stops." : a.last_sent ? "Last sent " : "Nothing sent since the server started.", a.last_sent && !a.elsewhere ? when(a.last_sent) : null),
       el("div", {}, test));
   };
   draw(initial);

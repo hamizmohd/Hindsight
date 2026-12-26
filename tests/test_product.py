@@ -155,6 +155,7 @@ def test_restart_marks_interrupted_runs(tmp_path):
         policy_toml="",
         rules="r",
     )
+    store.join()
     store.fail_interrupted()
     assert store.get(run)["status"] == "failed"
 
@@ -172,6 +173,7 @@ def test_reformatting_a_log_does_not_reset_the_budget(tmp_path, files):
     assert log_fingerprint(tmp_path / "other.csv", policy) != original
 
 
+@pytest.mark.sqlite
 def test_second_server_cannot_touch_the_first_ones_runs(tmp_path):
     db = tmp_path / "x.db"
     with TestClient(create_app(db), base_url=BASE) as first:

@@ -24,7 +24,7 @@ LINES = "\n".join(map(json.dumps, ROWS)).encode()
 def client(tmp_path):
     app = create_app(tmp_path / "a.db", max_upload=200_000)
     with TestClient(app, base_url="http://localhost") as client:
-        client.left = lambda: list((tmp_path / "a.db-uploads").glob("*"))
+        client.left = lambda: list((tmp_path / "a.db-uploads").glob("*/*"))
         yield client
 
 

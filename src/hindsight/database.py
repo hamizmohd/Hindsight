@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
+import uuid
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
@@ -49,8 +50,27 @@ class Database(Protocol):
 
 
 class Lock(Protocol):
+    def close(self) -> None: ...
+
+
+class Presence(Protocol):
+    """One running server. What it holds is let go when its process ends, however it ends."""
+
+    id: str
+
     def keep(self) -> None:
-        """Take it again if it was lost. Raises DatabaseInUse if another server was quicker."""
+        """Call often: takes again what a lost connection has let go."""
+
+    def hold(self, name: str) -> None:
+        """Show the other servers that this one is at work on `name`."""
+
+    def let_go(self, name: str) -> None: ...
+
+    def alive(self, db: Database, name: str) -> bool:
+        """Whether any server holds `name`."""
+
+    def leads(self, duty: str) -> bool:
+        """Whether this server is the one that does this duty. It stays so until it stops."""
 
     def close(self) -> None: ...
 
@@ -88,7 +108,10 @@ class Engine(Protocol):
         """After rows were copied with their numbers, new ones must follow the highest."""
 
     def claim_server(self) -> Lock:
-        """Allow one server per database. A crash must release it."""
+        """Allow no server while this is held. Raises DatabaseInUse if one is running."""
+
+    def join(self) -> Presence:
+        """Start as a server. Raises DatabaseInUse if there may not be another one."""
 
     def close(self) -> None:
         """Let go of connections kept for later. Whatever comes next opens new ones."""
@@ -314,15 +337,30 @@ _V11 = (
 )
 
 
-class _FileLock:
-    def __init__(self, held: sqlite3.Connection):
-        self._held = held
+class _OnlyServer:
+    """The OS drops the lock even if the process crashes."""
+
+    def __init__(self, lock: sqlite3.Connection):
+        self.id = uuid.uuid4().hex
+        self._lock, self._held = lock, {self.id}
 
     def keep(self) -> None:
         """The OS holds it for as long as the process lives."""
 
+    def hold(self, name: str) -> None:
+        self._held.add(name)
+
+    def let_go(self, name: str) -> None:
+        self._held.discard(name)
+
+    def alive(self, db: Database, name: str) -> bool:
+        return name in self._held
+
+    def leads(self, duty: str) -> bool:
+        return True
+
     def close(self) -> None:
-        self._held.close()
+        self._lock.close()
 
 
 class Sqlite:
@@ -406,8 +444,11 @@ class Sqlite:
     def continue_numbers(self, db: Database) -> None:
         """AUTOINCREMENT does so by itself."""
 
-    def claim_server(self) -> _FileLock:
-        """The OS drops the lock even if the process crashes."""
+    def join(self) -> _OnlyServer:
+        """A file has one server."""
+        return self.claim_server()
+
+    def claim_server(self) -> _OnlyServer:
         lock = sqlite3.connect(
             self.path.with_name(self.path.name + "-server"),
             timeout=0,
@@ -419,4 +460,4 @@ class Sqlite:
         except sqlite3.OperationalError as exc:
             lock.close()
             raise DatabaseInUse(f"Another Hindsight server is already using {self.path}") from exc
-        return _FileLock(lock)
+        return _OnlyServer(lock)

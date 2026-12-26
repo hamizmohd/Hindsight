@@ -101,26 +101,26 @@ def test_a_restart_of_the_database_is_survived(place, admin):
     store.close()
 
 
-def test_a_lost_server_lock_is_taken_again_or_reported(place, admin):
+def test_whoever_must_be_alone_waits_for_every_server(place, admin):
     first, second = Store(f"{place}&application_name=hindsight-lost"), Store(place)
-    lock = first.claim_server()
-    with pytest.raises(DatabaseInUse):
+    one, two = first.join(), second.join()
+    with pytest.raises(DatabaseInUse, match="Stop every server"):
         second.claim_server()
-    lock.keep()
-    cut_off(admin)
-    lock.keep()  # nobody else took it meanwhile
+    two.close()
     with pytest.raises(DatabaseInUse):
         second.claim_server()
     cut_off(admin)
-    other = second.claim_server()
+    alone = second.claim_server()  # as if the first server had died
+    for _ in range(2):
+        with pytest.raises(DatabaseInUse, match="copied or upgraded"):
+            one.keep()
     with pytest.raises(DatabaseInUse):
-        lock.keep()
+        second.join()
+    alone.close()
+    one.keep()
     with pytest.raises(DatabaseInUse):
-        lock.keep()
-    other.close()
-    lock.keep()
-    lock.close()
-    second.claim_server().close()
+        second.claim_server()
+    one.close()
     first.close()
     second.close()
 

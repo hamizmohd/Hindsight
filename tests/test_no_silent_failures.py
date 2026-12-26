@@ -25,6 +25,7 @@ def test_a_starting_server_leaves_command_line_runs_alone(tmp_path, origin):
     logs, candidate, policy = paths(tmp_path / "in")
     store = Store(tmp_path / "s.db")
     job = prepare(store, logs, candidate, policy.read_text(encoding="utf-8"), origin)
+    store.join()
     store.fail_interrupted()
     report = execute(store, job)
     assert store.get(job.run)["verdict"] == report["verdict"]
