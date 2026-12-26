@@ -4,6 +4,13 @@
 
 The database does not change.
 
+- **A rollout could advise more traffic for a model that clearly harmed users.** This happened when a problem is rare
+  today, such as an error in 0.1% of cases, and the new model still had a small share of traffic. The rule against hasty
+  verdicts asked for ten expected events, and also held back rollbacks. A rollback now needs 100 users in each group and
+  no minimum number of events. Approvals are as strict as before. The check for aged models had the same fault.
+  All earlier versions with rollouts are affected. If one is running, look at its rare problems by hand. After the
+  update it may roll back when the next results arrive: that is the fix working.
+- The advice to go further now names the metrics that are not proven yet, and the dashboard no longer calls that safe.
 - On Windows, `hindsight serve` and `hindsight route` could hang when they were told to stop, if someone's connection had
   just been cut. They now stop after 30 seconds at the latest, also on other systems. Longer requests end then.
 

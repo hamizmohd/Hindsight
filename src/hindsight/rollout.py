@@ -38,10 +38,13 @@ Assumptions
 
     This is an *asymptotic* guarantee: the error rate approaches its nominal value as the sample
     at the first look grows. No rollback or completion is allowed until the smaller arm has
-    ``MIN_ARM_UNITS`` units and, for 0/1 metrics, ``MIN_EVENTS`` expected events and
-    non-events (at the rate of both arms together). From there it is reasonable for
-    conversion-like and mildly skewed outcomes. Very heavy tails (revenue dominated by a few
-    units) need far more, so cap or winsorise such metrics before adding them up.
+    ``MIN_ARM_UNITS`` units. For 0/1 metrics, passing by this bound also needs ``MIN_EVENTS``
+    expected events and non-events (at the rate of both arms together). A rollback does not: that
+    number stays low when a small candidate arm fails next to a large healthy one, so it would
+    hide the harm. The approximation is weakest there, and simulations support it, not a proof.
+    From these sizes on it is reasonable for conversion-like and mildly skewed outcomes. Very
+    heavy tails (revenue dominated by a few units) need far more, so cap or winsorise such
+    metrics before adding them up.
 
 Error budget (``alpha`` is per kind of mistake)
     * False rollback (every metric truly meets its limit): at most ``alpha`` over the whole
@@ -392,7 +395,9 @@ def judge_metrics(
             (alpha * (1 if metric.events_per_unit is None else 1 - _QUIET), alpha / len(metrics)),
         )
         outcome = "uncertain"
-        if ready and high < metric.min_improvement:
+        # Harm needs only the unit floor. Next to a large healthy arm, the expected number of
+        # events in a small one stays low however badly the candidate fails.
+        if enough and high < metric.min_improvement:
             outcome = "fail"
         elif ready and low > metric.min_improvement:
             outcome = "pass"
@@ -462,10 +467,12 @@ def decide(
             f"model and {control} with the current one.",
         )
     if stage < len(plan.stages) - 1:
+        # Going further is not an all-clear, so the reason names what is still open.
+        still = f" Not proven yet: {', '.join(unproven)}." if unproven else ""
         return result(
             Action.ADVANCE,
             f"Advance to {plan.stages[stage + 1] * 100:g}% of traffic: enough units, and no metric "
-            "is confidently worse than its limit.",
+            f"is confidently worse than its limit.{still}",
         )
     if not unproven:
         return result(

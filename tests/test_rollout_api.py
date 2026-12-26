@@ -1,10 +1,12 @@
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
 
+from hindsight import rollout as ro
 from hindsight import service
 from hindsight.api import create_app
 from hindsight.cli import main
@@ -180,6 +182,26 @@ def test_harm_rolls_back_for_good(app):
     assert (state["state"], state["traffic_share"]) == ("rolled_back", 0)
     assert client.post(f"{url}/advance").status_code == 409
     assert client.post(f"{url}/observations", json=observation("again")).status_code == 409
+
+
+def test_advice_from_before_an_update_is_judged_again_before_it_counts(app, monkeypatch):
+    client, store = app
+    rollout = start(client, store)["id"]
+    judge = ro.judge_metrics
+
+    def blind(*args):  # until 2.7.0, too few expected events hid even clear harm
+        return tuple(
+            replace(m, outcome="uncertain") if m.outcome == "fail" else m for m in judge(*args)
+        )
+
+    harm = observation("a", arm(400, complained=0.1), arm(1600, complained=0.001))
+    with monkeypatch.context() as old:
+        old.setattr(ro, "judge_metrics", blind)
+        seen = client.post(f"/api/rollouts/{rollout}/observations", json=harm).json()
+        assert seen["decision"]["action"] == "advance"
+    after = client.post(f"/api/rollouts/{rollout}/advance").json()
+    assert after["state"] == "rolled_back"
+    assert after["traffic_share"] == 0
 
 
 def test_abort_needs_a_reason(app):

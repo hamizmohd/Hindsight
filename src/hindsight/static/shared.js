@@ -65,6 +65,9 @@ export const weakSpots = (r) => (r.metrics ?? []).filter((m) => {
   return isNum(now) && now < Math.min(0, 0.7 * m.min_improvement);
 });
 
+/** Metrics that nothing has been proven about yet. Going further is allowed then, but it is no all-clear. */
+export const unproven = (r) => (r.decision?.metrics ?? []).filter((m) => m.outcome === "uncertain").map((m) => m.name);
+
 /** What one rollout needs from a person now, as [tone, words]. */
 export function advice(r) {
   if (r.watching) {
@@ -75,7 +78,8 @@ export function advice(r) {
   if (r.decision?.split_mismatch) return ["bad", "Traffic split is wrong"];
   if (silent(r)) return ["warn", "No new results"];
   const next = percent(r.plan.stages[r.stage + 1] ?? 1);
-  return { advance: weakSpots(r).length ? ["warn", `Allowed to go to ${next}, but results look weak`] : ["good", `Safe to go to ${next}`],
+  return { advance: weakSpots(r).length ? ["warn", `Allowed to go to ${next}, but results look weak`]
+    : unproven(r).length ? ["info", `Allowed to go to ${next}, not proven yet`] : ["good", `Safe to go to ${next}`],
     hold: ["neutral", "Collecting evidence"] }[r.decision?.action] ?? ["info", "Waiting for traffic"];
 }
 
