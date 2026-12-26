@@ -38,6 +38,15 @@ REPORT = {
     ],
 }
 
+BEFORE_RECHECKS = """
+DROP TABLE recheck_batches;
+DROP TABLE rechecks;
+DROP INDEX by_recheck;
+ALTER TABLE evaluations DROP COLUMN recheck_id;
+ALTER TABLE evaluations DROP COLUMN batch;
+ALTER TABLE evaluations DROP COLUMN look;
+"""
+
 
 def v1_database(path):
     db = sqlite3.connect(path)
@@ -217,6 +226,7 @@ def test_lists_learn_which_metrics_are_rates_when_an_older_database_is_opened(tm
     db.execute("ALTER TABLE rollouts DROP COLUMN watching")
     db.execute("ALTER TABLE rollouts DROP COLUMN periods")
     db.execute("ALTER TABLE rollouts DROP COLUMN health")
+    db.executescript(BEFORE_RECHECKS)
     db.execute("PRAGMA user_version = 4")
     db.commit()
     db.close()

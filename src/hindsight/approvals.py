@@ -120,7 +120,12 @@ def waiting(store: Store, actor: str, limit: int = 50) -> list[dict[str, Any]]:
             "SELECT e.* FROM evaluations e JOIN projects p ON p.slug = e.project "
             "LEFT JOIN rollouts r ON r.evaluation_id = e.id "
             "WHERE p.approvals_needed > 0 AND e.verdict = 'approve' AND e.origin != 'demo' "
-            "AND r.id IS NULL AND e.created_at >= ? ORDER BY e.seq DESC LIMIT ?",
+            "AND r.id IS NULL AND e.created_at >= ? "
+            # A re-check that confirms an approval asks nobody to approve again.
+            "AND NOT EXISTS (SELECT 1 FROM evaluations s WHERE s.verdict = 'approve' "
+            "AND s.seq < e.seq AND (s.recheck_id = e.recheck_id OR s.id = "
+            "(SELECT evaluation_id FROM rechecks WHERE id = e.recheck_id))) "
+            "ORDER BY e.seq DESC LIMIT ?",
             (since, limit),
         ).fetchall()
         found = []

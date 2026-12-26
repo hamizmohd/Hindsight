@@ -162,11 +162,20 @@ def state_problem(db: sqlite3.Connection) -> str | None:
     approved: set[tuple[str, str]] = set()
     policies: dict[tuple[str, int], tuple[str, ...]] = {}
     rollouts: dict[str, _Rollout] = {}
+    series: dict[str, dict[str, Any]] = {}
     saved = {r["id"]: r["metrics"] for r in db.execute("SELECT id, metrics FROM rollouts")}
     for e in db.execute("SELECT actor, action, subject, detail FROM events ORDER BY seq"):
         action, subject, detail = e["action"], e["subject"], json.loads(e["detail"])
         if action == "evaluation.started":
             begun[subject] = {**detail, "actor": e["actor"]}
+            if "recheck_id" in detail:
+                series[detail["recheck_id"]]["late"] = False
+        elif action == "recheck.started":
+            series[subject] = {**detail, "actor": e["actor"], "late": False, "stopped": False}
+        elif action == "recheck.late":
+            series[subject]["late"] = True
+        elif action == "recheck.stopped":
+            series[subject]["stopped"] = True
         elif action == "project.created":
             projects[subject] = detail["name"]
         elif action == "project.approvals_changed":
@@ -202,6 +211,8 @@ def state_problem(db: sqlite3.Connection) -> str | None:
             continue
         start = begun.pop(row["id"])
         now = {**dict(row), "policy_sha256": text_digest(row["policy_toml"])}
+        if row["recheck_id"] and "recheck_id" not in start:
+            return f"{where} became a re-check without a record"
         if changed := [k for k, v in start.items() if now.get(k) != v]:
             return f"{where} has an altered {changed[0]}"
         if row["id"] in failed and row["status"] != "failed":
@@ -233,6 +244,15 @@ def state_problem(db: sqlite3.Connection) -> str | None:
     if policies:
         gone = min(policies)
         return f"Policy {gone[0]}, version {gone[1]}, was removed"
+
+    for row in db.execute("SELECT * FROM rechecks"):
+        names = ("evaluation_id", "project", "name", "folder", "every_days", "actor")
+        kept = {k: row[k] for k in names}
+        kept |= {"late": bool(row["late"]), "stopped": row["stopped_at"] is not None}
+        if series.pop(row["id"], None) != kept:
+            return f"Re-check {row['id']} differs from its record"
+    if series:
+        return f"Re-check {min(series)} was removed"
 
     if derived != {r["fingerprint"]: r["parent"] for r in db.execute("SELECT * FROM derived_logs")}:
         return "The record of which logs were cut from others was altered"

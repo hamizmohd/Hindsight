@@ -10,7 +10,7 @@ import sqlite3
 from itertools import pairwise
 from typing import Any
 
-from . import service
+from . import rechecks, service
 from .errors import ContractError
 from .policies import between
 from .store import NotFound, Store
@@ -33,6 +33,10 @@ EVENTS = (
     "rollout.router_checked",
     "rollout.router_followed",
     "rollout.router_problem",
+    "recheck.started",
+    "recheck.late",
+    "recheck.refused",
+    "recheck.stopped",
 )
 DETAILS = ("verdict", "share", "reason")  # what a timeline needs of an event
 
@@ -73,7 +77,7 @@ def story(store: Store, project: str, name: str) -> dict[str, Any]:
     with store.read() as db:
         rows = db.execute(
             "SELECT id, seq, created_at, origin, project, name, status, verdict, actor, rules_id, "
-            "policy_toml, primary_metric FROM evaluations WHERE project = ? AND name = ? "
+            "policy_toml, primary_metric, look FROM evaluations WHERE project = ? AND name = ? "
             "ORDER BY seq DESC LIMIT ?",
             (project, name, MOST),
         ).fetchall()
@@ -85,6 +89,7 @@ def story(store: Store, project: str, name: str) -> dict[str, Any]:
         ).fetchone()
         runs = [r["id"] for r in rows]
         rollouts = service.rollouts_of(db, runs)
+        series = rechecks.of_model(db, project, name)
         return {
             "project": project,
             "name": name,
@@ -98,6 +103,7 @@ def story(store: Store, project: str, name: str) -> dict[str, Any]:
                 for r in rows
             ],
             "rollouts": rollouts,
+            "rechecks": series,
             "rules": _rules(rows[::-1]),
-            "timeline": _timeline(db, runs + [r["id"] for r in rollouts]),
+            "timeline": _timeline(db, runs + [r["id"] for r in rollouts + series]),
         }

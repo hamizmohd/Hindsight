@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import shutil
 import tempfile
 import threading
@@ -28,12 +29,22 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, approvals, flags, following, models, policies, quantiles, service
+from . import (
+    __version__,
+    approvals,
+    flags,
+    following,
+    models,
+    policies,
+    quantiles,
+    rechecks,
+    service,
+)
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
 from .config import parse_policy
-from .demo import SCENARIOS, write_demo
+from .demo import SCENARIOS, write_demo, write_newer
 from .errors import ContractError
 from .export import report_html, report_markdown
 from .preflight import check_log
@@ -66,6 +77,8 @@ MIME = {
 }
 MAX_PENDING = 8
 WATCH_SECONDS = 5.0  # between looks for routers that went silent
+INBOX_SECONDS = 20.0  # between looks for new logs; one must be the same twice to be complete
+NEW_LOG = re.compile(r"/api/rechecks/[0-9a-f]{32}/logs")
 MAX_FILES = 100  # of one log, such as one a day
 UPLOADS = {
     "/api/evaluations",
@@ -90,6 +103,10 @@ SECURITY_HEADERS = {
 
 class _TooLarge(Exception):
     pass
+
+
+class _Unfinished(Exception):
+    """A new log changed while it was copied."""
 
 
 class GuardMiddleware:
@@ -138,7 +155,9 @@ class GuardMiddleware:
             return
         started, exceeded, stalled, seen = False, False, False, 0
         began = time.monotonic()
-        upload = scope["method"] == "POST" and scope["path"] in UPLOADS
+        upload = scope["method"] == "POST" and (
+            scope["path"] in UPLOADS or NEW_LOG.fullmatch(scope["path"]) is not None
+        )
         limit = self.max_bytes if upload else min(self.max_bytes, MAX_JSON)
 
         async def bounded() -> Message:  # chunked uploads have no content-length
@@ -353,6 +372,12 @@ class Simulate(_Body):
     effect: Literal["good", "harmful"]
 
 
+class NewRecheck(_Body):
+    evaluation_id: str
+    every_days: int = Field(default=7, strict=True, ge=1, le=rechecks.MAX_DAYS)
+    folder: str | None = None
+
+
 def create_app(
     db: Path,
     token: str | None = None,
@@ -360,6 +385,7 @@ def create_app(
     max_upload: int = MAX_UPLOAD,
     webhook: str | None = None,
     webhook_secret: str | None = None,
+    inbox: Path | None = None,
 ) -> FastAPI:
     store = Store(db)
     alerts = Alerts(store, webhook, webhook_secret) if webhook else None
@@ -374,8 +400,17 @@ def create_app(
         while not leaving.wait(WATCH_SECONDS):
             try:
                 following.watch(store, awake)
+                rechecks.watch(store, awake)
             except Exception:  # a busy database now must not end the watch for good
-                log.exception("Could not look for silent routers")
+                log.exception("Could not look for silent routers and missing logs")
+
+    def collect(leaving: threading.Event, root: Path) -> None:
+        before: dict[tuple[str, str], str] = {}
+        while not leaving.wait(INBOX_SECONDS):
+            try:
+                before = take_new_logs(root, before)
+            except Exception:  # a network folder may be away for a while
+                log.exception("Could not look for new logs")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -389,6 +424,10 @@ def create_app(
             threading.Thread(target=quantiles.load, name="load", daemon=True).start()
             leaving = threading.Event()
             threading.Thread(target=watch, args=(leaving,), name="routers", daemon=True).start()
+            if inbox:
+                threading.Thread(
+                    target=collect, args=(leaving, inbox), name="logs", daemon=True
+                ).start()
             yield
             leaving.set()
             await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
@@ -441,7 +480,7 @@ def create_app(
         hold a slot of the candidate budget, so closing it is tried again on the next request."""
         for name in tuple(unclosed):
             try:
-                store.fail(name, "The result could not be saved. Submit it again.")
+                store.fail(name, "The result could not be saved. Submit it again.", True)
             except Exception:
                 log.warning("Run %s is still open: the database cannot be written", name)
             else:
@@ -452,6 +491,7 @@ def create_app(
         origin: str,
         project: str,
         actor: str,
+        batch: rechecks.Batch | None = None,
     ) -> dict[str, str]:
         if not slots.acquire(blocking=False):
             raise HTTPException(429, "Too many evaluations are waiting. Try again shortly.")
@@ -475,6 +515,7 @@ def create_app(
                 project=project,
                 actor=actor,
                 recent=recent,
+                batch=batch,
             )
             future = pool.submit(run, job)
         except ContractError:
@@ -483,7 +524,7 @@ def create_app(
         except BaseException:
             try:
                 if job:
-                    store.fail(job.run, "The server is shutting down. Submit this again.")
+                    store.fail(job.run, "The server is shutting down. Submit this again.", True)
             finally:
                 release()
             raise
@@ -491,12 +532,47 @@ def create_app(
         def done(finished: Future[None]) -> None:
             try:
                 if finished.cancelled():
-                    store.fail(job.run, "The server stopped before this evaluation began.")
+                    store.fail(job.run, "The server stopped before this evaluation began.", True)
             finally:
                 release()
 
         future.add_done_callback(done)
         return {"id": job.run}
+
+    def take_new_logs(root: Path, before: dict[tuple[str, str], str]) -> dict[tuple[str, str], str]:
+        """Judge at most one new log of each series, so that people need not wait behind many."""
+        seen, busy = {}, set[str]()
+        for new in rechecks.arrived(store, root):
+            batch, key = new.batch, (new.batch.recheck, new.batch.name)
+            seen[key] = batch.signature
+            if before.get(key) != batch.signature or batch.recheck in busy:
+                continue
+            try:
+                if new.problem:
+                    raise ContractError(new.problem)
+                project, policy, origin = rechecks.rules(store, batch.recheck)
+
+                def fill(folder: Path, new: rechecks.Arrived = new, policy: str = policy) -> Files:
+                    copies = {}
+                    for kind, path in new.files.items():
+                        copies[kind] = folder / f"{kind}{path.suffix.lower()}"
+                        shutil.copyfile(path, copies[kind])
+                    if rechecks.signature(new.files) != new.batch.signature:
+                        raise _Unfinished
+                    return copies["logs"], copies["candidate"], policy, copies.get("recent")
+
+                kind = "demo" if origin == "demo" else "api"
+                submit(fill, kind, project, "system", batch)
+                busy.add(batch.recheck)
+            except ContractError as exc:
+                rechecks.refuse(store, batch, str(exc))
+            except _Unfinished:
+                pass  # looked at again next time
+            except HTTPException:
+                break  # too many evaluations are waiting already
+            except OSError:  # another program may still hold the file
+                log.warning("Could not read the new log '%s' yet", batch.name)
+        return seen
 
     @app.get("/healthz")
     def health() -> dict[str, str]:
@@ -599,6 +675,7 @@ def create_app(
             "scales": scales_of(item["report"] or {}),
             "release": release,
             "saved_policy": policies.matching(store, item["id"]),
+            "rechecks": rechecks.about(store, item["id"]),
         }
 
     def download(run_id: str, kind: str, media: str, make: Callable[[dict[str, Any]], str]
@@ -658,25 +735,104 @@ def create_app(
             raise HTTPException(413, "Policy file is too large")
 
         def fill(folder: Path) -> Files:
-            paths = []
-            given = [("logs", logs), ("candidate", candidate)]
-            if recent is not None and recent.filename:  # browsers send an empty part when unused
-                given.append(("recent", recent))
-            for stem, upload in given:
-                suffix = Path(upload.filename or "").suffix.lower()
-                if suffix not in {".csv", ".parquet"}:
-                    raise ContractError(f"{stem}: use a .csv or .parquet file")
-                path = folder / f"{stem}{suffix}"  # never the client's file name
-                with path.open("wb") as out:
-                    shutil.copyfileobj(upload.file, out, 1 << 20)
-                paths.append(path)
+            files = keep(folder, logs, candidate, recent)
             try:
                 decoded = text.decode("utf-8-sig")
             except UnicodeDecodeError as exc:
                 raise ContractError("Policy must be UTF-8 text") from exc
-            return paths[0], paths[1], decoded, paths[2] if len(paths) > 2 else None
+            return files[0], files[1], decoded, files[2]
 
         return submit(fill, "api", project, who.name)
+
+    def keep(
+        folder: Path, logs: UploadFile, candidate: UploadFile, recent: UploadFile | None
+    ) -> tuple[Path, Path, Path | None]:
+        paths = []
+        given = [("logs", logs), ("candidate", candidate)]
+        if recent is not None and recent.filename:  # browsers send an empty part when unused
+            given.append(("recent", recent))
+        for stem, upload in given:
+            suffix = Path(upload.filename or "").suffix.lower()
+            if suffix not in {".csv", ".parquet"}:
+                raise ContractError(f"{stem}: use a .csv or .parquet file")
+            path = folder / f"{stem}{suffix}"  # never the client's file name
+            with path.open("wb") as out:
+                shutil.copyfileobj(upload.file, out, 1 << 20)
+            paths.append(path)
+        return paths[0], paths[1], paths[2] if len(paths) > 2 else None
+
+    @app.get("/api/rechecks")
+    def series(
+        _: Viewer,
+        project: Annotated[str | None, Query(max_length=63)] = None,
+        active: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Models that are judged again on newer logs, with their newest results."""
+        return rechecks.listed(store, project, active)
+
+    @app.post("/api/rechecks", status_code=201)
+    def new_series(body: NewRecheck, who: Submitter) -> dict[str, Any]:
+        """Judge the model of this evaluation again on every new log, under the same rules."""
+        if body.folder is not None and inbox is None:
+            raise Conflict(
+                "This server does not look for logs in a folder. Set HINDSIGHT_INBOX and restart "
+                "it, or leave the folder out and send the logs."
+            )
+        return rechecks.start(
+            store,
+            body.evaluation_id,
+            who.name,
+            every_days=body.every_days,
+            folder=body.folder,
+        )
+
+    @app.get("/api/rechecks/{recheck_id}")
+    def one_series(recheck_id: str, _: Viewer) -> dict[str, Any]:
+        return rechecks.one(store, recheck_id)
+
+    @app.post("/api/rechecks/{recheck_id}/stop")
+    def stop_series(recheck_id: str, who: Submitter) -> dict[str, Any]:
+        return rechecks.stop(store, recheck_id, who.name)
+
+    @app.post(
+        "/api/rechecks/{recheck_id}/logs",
+        status_code=202,
+        dependencies=[known_fields("logs", "candidate", "recent", "batch")],
+    )
+    def new_log(
+        recheck_id: str,
+        logs: UploadFile,
+        candidate: UploadFile,
+        who: Submitter,
+        batch: Annotated[str | None, Form(max_length=100)] = None,
+        recent: UploadFile | None = None,
+    ) -> dict[str, str]:
+        """A new log, with the model's probabilities for it. `batch` is its name, such as a date."""
+        project, policy, _ = rechecks.rules(store, recheck_id)
+
+        def fill(folder: Path) -> Files:
+            files = keep(folder, logs, candidate, recent)
+            return files[0], files[1], policy, files[2]
+
+        named = rechecks.Batch(recheck_id, batch or f"{datetime.now(UTC):%Y-%m-%d %H:%M:%S}")
+        return submit(fill, "api", project, who.name, named)
+
+    @app.post("/api/rechecks/{recheck_id}/simulate", status_code=202)
+    def simulate_log(recheck_id: str, body: Simulate, who: Submitter) -> dict[str, str]:
+        project, policy, origin = rechecks.rules(store, recheck_id)
+        if origin != "demo":
+            raise Conflict("Only the re-checks of a demo take simulated logs")
+        found = rechecks.one(store, recheck_id)
+        number = 1 + max((c["look"] for c in found["checks"]), default=-1)
+
+        def fill(folder: Path) -> Files:
+            seed = 1000 + secrets.randbelow(10**6)
+            aged = body.effect == "harmful"
+            logs, candidate, _ = write_newer(found["name"], folder, seed, aged)
+            return logs, candidate, policy, None
+
+        named = rechecks.Batch(recheck_id, f"demo-{number + 1}-{secrets.token_hex(2)}")
+        return submit(fill, "demo", project, who.name, named)
 
     @app.post("/api/check")
     def check(logs: UploadFile, policy: UploadFile, _: Submitter) -> dict[str, Any]:

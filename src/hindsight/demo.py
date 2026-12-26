@@ -10,6 +10,7 @@ import pyarrow as pa
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
+from .errors import ContractError
 from .simulate import ACTIONS, FEATURES, Simulation, simulate, with_candidate
 
 NAMES = ("no_offer", "free_shipping", "discount_5", "discount_10", "bundle", "loyalty_points")
@@ -225,6 +226,20 @@ def _tables(sim: Simulation, groups: dict[str, np.ndarray]) -> tuple[pa.Table, p
         {"decision_id": ids, **{f"p_{NAMES[a]}": d.candidate[:, a] for a in range(ACTIONS)}}
     )
     return logs, candidate
+
+
+def write_newer(title: str, directory: Path, seed: int, aged: bool) -> tuple[Path, Path, Path]:
+    """Another log of the same demo. In an `aged` one the new model prefers poor offers."""
+    found = next((k for k, s in SCENARIOS.items() if s.title == title), None)
+    if found is None:
+        raise ContractError("This demo has no newer logs")
+    s = replace(SCENARIOS[found], seed=seed)
+    if aged:
+        if s.router:
+            raise ContractError("This demo has no log in which the model does worse")
+        s = replace(s, candidate_sharpness=-1.0, harmed_device=None)
+    tables = _router_tables(30_000, seed) if s.router else _offers(s, 30_000)
+    return _write(tables, directory, "csv", "")
 
 
 def write_demo(

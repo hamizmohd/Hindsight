@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from . import aging, approvals, following, signing, slates
+from . import aging, approvals, following, rechecks, signing, slates
 from .audit import (
     decision_digest,
     finished_event,
@@ -52,6 +52,12 @@ class Job:
     previous_candidates: int
     same_rules: bool
     recent: Path | None = None  # contexts the live system meets now
+    look: int | None = None  # which re-check of a series this is, from 0
+
+    @property
+    def rules(self) -> ReleasePolicy:
+        """The policy, with the part of the allowed error that this verdict may spend."""
+        return rechecks.judged_by(self.policy, self.look)
 
 
 def prepare(
@@ -65,8 +71,10 @@ def prepare(
     actor: str = "cli",
     recent: Path | None = None,
     parent: Path | None = None,
+    batch: rechecks.Batch | None = None,
 ) -> Job:
-    """`parent` is the log that `logs` was taken from: its budget and rules apply."""
+    """`parent` is the log that `logs` was taken from: its budget and rules apply. `batch` says
+    which series of re-checks this log belongs to."""
     policy = parse_policy(policy_toml)
     if key := signing.configured_key():
         signing.public_key(key)  # now, because a run that fails later has cost the user's time
@@ -81,7 +89,7 @@ def prepare(
     fingerprint = identify(logs, policy)
     if parent is not None:
         store.derive(fingerprint, identify(parent, policy), actor)
-    run, previous, same_rules = store.begin(
+    run, previous, same_rules, series = store.begin(
         origin=origin,
         name=policy.name,
         logs_sha=file_sha256(logs),
@@ -91,14 +99,15 @@ def prepare(
         rules=rules_id(policy),
         project=project,
         actor=actor,
+        place=(lambda db, run, log: rechecks.claim(db, run, batch, log)) if batch else None,
     )
-    return Job(run, logs, candidate, policy, previous, same_rules, recent)
+    return Job(run, logs, candidate, policy, previous, same_rules, recent, series.get("look"))
 
 
 def _verdict(job: Job) -> Report:
     shift = compare_contexts(job.logs, job.recent, job.policy) if job.recent else None
     source = FileSource(job.logs, job.candidate, job.policy)
-    return evaluate(source, job.policy, job.previous_candidates, job.same_rules, recent=shift)
+    return evaluate(source, job.rules, job.previous_candidates, job.same_rules, recent=shift)
 
 
 def _inputs(job: Job) -> dict[str, Any]:
@@ -107,6 +116,7 @@ def _inputs(job: Job) -> dict[str, Any]:
         "previous_candidates": job.previous_candidates,
         "same_rules": job.same_rules,
         "recent_sha256": file_sha256(job.recent) if job.recent else None,
+        **({"recheck": job.look} if job.look is not None else {}),
     }
 
 
@@ -119,7 +129,7 @@ def _report(job: Job) -> dict[str, Any]:
     choice = job.policy.choice
     if choice is None:
         return _verdict(job).to_dict()
-    given = (job.logs, job.candidate, job.policy, job.previous_candidates, job.same_rules)
+    given = (job.logs, job.candidate, job.rules, job.previous_candidates, job.same_rules)
     if choice.kind == "list":
         return slates.evaluate_slates(*given, outcomes=choice.outcomes)
     return evaluate_continuous(*given, bounds=choice.bounds)
@@ -420,6 +430,11 @@ def start_rollout(
             "SELECT 1 FROM rollouts WHERE evaluation_id = ?", (evaluation_id,)
         ).fetchone():
             raise Conflict("This evaluation already has a rollout. Each approval is used once.")
+        if newer := rechecks.newer_block(db, evaluation):
+            raise Conflict(
+                f"A newer log says no: the re-check '{newer['batch']}' blocked this model. "
+                "Evaluate a better model, or wait for a re-check that approves it."
+            )
         approvers = approvals.require(db, evaluation)
         report = json.loads(evaluation["report"])
         factor = _decisions_per_unit(plan, report)

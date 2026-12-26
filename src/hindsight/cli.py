@@ -11,10 +11,11 @@ import os
 import socket
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, policies, service, signing
+from . import __version__, policies, rechecks, service, signing
 from .auth import LOOPBACK, ROLES, create_key
 from .config import parse_policy
 from .data import file_sha256
@@ -244,6 +245,20 @@ def _parser() -> argparse.ArgumentParser:
     t.add_argument("new", type=int, nargs="?")
     for command in (leaf(saved, "list"), q, r, t):
         command.add_argument("--project", default="default")
+
+    again = group("recheck", "judge the same model again on newer logs")
+    q = leaf(again, "start", "expect a new log every few days, judged by the same rules")
+    q.add_argument("evaluation_id")
+    q.add_argument("--every", type=int, default=7, metavar="DAYS")
+    q.add_argument("--folder", help="where the server finds new logs, inside HINDSIGHT_INBOX")
+    q = leaf(again, "judge", "judge one new log; exit codes as for evaluate")
+    q.add_argument("id")
+    q.add_argument("--logs", type=Path, required=True)
+    q.add_argument("--candidate", type=Path, required=True)
+    q.add_argument("--recent", type=Path)
+    q.add_argument("--batch", help="a name for this log, such as its date")
+    leaf(again, "list")
+    leaf(again, "stop").add_argument("id")
 
     signs = group("signing", "sign verdicts, to prove who issued them")
     signs.add_parser("new", help="make a key pair").add_argument("path", type=Path)
@@ -522,6 +537,38 @@ def _policy(args: argparse.Namespace, store: Store) -> int:
     return 0
 
 
+def _recheck(args: argparse.Namespace, store: Store) -> int:
+    if args.action == "judge":
+        project, policy, _ = rechecks.rules(store, args.id)
+        job = prepare(
+            store,
+            args.logs,
+            args.candidate,
+            policy,
+            "cli",
+            project=project,
+            recent=args.recent,
+            batch=rechecks.Batch(args.id, args.batch or f"{datetime.now(UTC):%Y-%m-%d %H:%M:%S}"),
+        )
+        report = execute(store, job)
+        _print(report)
+        return EXIT[report["verdict"]]
+    if args.action == "start":
+        made = rechecks.start(
+            store, args.evaluation_id, "cli", every_days=args.every, folder=args.folder
+        )
+        print(f"Re-check {made['id']} of {made['name']}, a new log every {made['every_days']} days")
+    elif args.action == "stop":
+        rechecks.stop(store, args.id, "cli")
+        print(f"Stopped {args.id}")
+    else:
+        for r in rechecks.listed(store):
+            state = "stopped" if r["stopped_at"] else "no new log" if r["late"] else "active"
+            newest = r["verdict"] or "no result yet"
+            print(f"{r['id']}  {state:<10}  {len(r['checks'])} checks  {newest}  {r['name']}")
+    return 0
+
+
 def _saved_policy(store: Store, project: str, wanted: str) -> str:
     name, at, version = wanted.partition("@")
     if at and not (version.isascii() and version.isdigit() and len(version) < 10):
@@ -544,6 +591,8 @@ def _admin(args: argparse.Namespace) -> int:
         return 0 if result["ok"] else 1
     if args.command == "policy":
         return _policy(args, store)
+    if args.command == "recheck":
+        return _recheck(args, store)
     if args.command == "project":
         store.set_approvals(args.project, args.needed, "cli")
         print(f"Approvals needed by other people in '{args.project}': {args.needed}")
@@ -577,6 +626,10 @@ def _serve(host: str, port: int, db: Path) -> int:
     except DatabaseInUse as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    inbox = Path(given) if (given := os.environ.get("HINDSIGHT_INBOX")) else None
+    if inbox and not inbox.is_dir():
+        print(f"error: HINDSIGHT_INBOX is not a folder: {inbox}", file=sys.stderr)
+        return EXIT_ERROR
     if key := signing.configured_key():
         print(f"Signing with {signing.fingerprint(signing.public_key(key))}", file=sys.stderr)
     app = create_app(
@@ -585,6 +638,7 @@ def _serve(host: str, port: int, db: Path) -> int:
         allowed_hosts=hosts,
         webhook=os.environ.get("HINDSIGHT_WEBHOOK_URL") or None,
         webhook_secret=os.environ.get("HINDSIGHT_WEBHOOK_SECRET") or None,
+        inbox=inbox,
     )
     if host in LOOPBACK:
         print(f"Open http://localhost:{port} in your browser.", file=sys.stderr, flush=True)
