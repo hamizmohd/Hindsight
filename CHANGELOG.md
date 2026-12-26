@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.2.0 (in progress)
+## 2.2.0 (26 December 2026)
 
 **Before you upgrade, copy your database file.** It is upgraded when 2.2.0 first opens it, and 2.1.0 cannot open it
 afterwards.
