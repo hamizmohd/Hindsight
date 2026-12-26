@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from tamper import edit
-from test_kits import needs_node, node
+from test_kits import java, needs_java, needs_node, node  # noqa: F401 - a fixture
 from test_proxy import running
 from test_rollout_api import approved, arm
 
@@ -235,16 +235,23 @@ def test_a_python_service_counts_people_once_in_every_period(store, tmp_path):
     assert counts == [{"candidate": new, "control": 2500 - new}] * 3
 
 
-@needs_node
-def test_a_javascript_service_counts_people_once_in_every_period(store, tmp_path):
+def counts_people_once(store, tmp_path, run):
     rollout = finished(store)
     metrics = [m["name"] for m in service.rollout_view(store, rollout)["metrics"]]
     keys = [create_key(store, r, r, "cli")["secret"] for r in ("router", "submitter")]
     with running(create_app(tmp_path / "a.db", token="t" * 32)) as port:
-        url = f"http://127.0.0.1:{port}"
-        said = json.loads(
-            node(Path(__file__).parent / "kit_watch.mjs", url, rollout, *metrics, *keys)
-        )
+        said = json.loads(run(f"http://127.0.0.1:{port}", rollout, *metrics, *keys))
     new = sum(assign(f"u{i}", rollout, 0.9) == "candidate" for i in range(2500))
     assert said == {"sent": [[new, 2500 - new, 1]] * 3, "share": 0.9}
     assert store.verify()["ok"], store.verify()
+
+
+@needs_node
+def test_a_javascript_service_counts_people_once_in_every_period(store, tmp_path):
+    program = Path(__file__).parent / "kit_watch.mjs"
+    counts_people_once(store, tmp_path, lambda *words: node(program, *words))
+
+
+@needs_java
+def test_a_java_service_counts_people_once_in_every_period(store, tmp_path, java):  # noqa: F811
+    counts_people_once(store, tmp_path, lambda *words: java("KitRuns", "watch", *words))

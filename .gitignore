@@ -10,3 +10,5 @@ dist/
 data/
 *.db
 *.db-*
+kits/java/target/
+kits/java/out/
