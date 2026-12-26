@@ -119,6 +119,7 @@ class Alerts:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._seen = 0
+        self._leads = True
         self.last_sent: str | None = None
         self.last_error: str | None = None
 
@@ -138,6 +139,7 @@ class Alerts:
             "configured": True,
             "host": self.host,
             "signed": bool(self._secret),
+            "elsewhere": not self._leads,  # another server sends them at the moment
             "last_sent": self.last_sent,
             "last_error": self.last_error,
         }
@@ -164,6 +166,12 @@ class Alerts:
 
     def deliver(self) -> int:
         """Send what is waiting, oldest first. Raises when the receiver cannot be reached."""
+        server = self._store.server
+        self._leads = server is None or server.leads("alerts")
+        if not self._leads:
+            return 0
+        # Another server may have sent some since this one last did.
+        self._seen = max(self._seen, self._store.alert_position())
         events, newest = self._store.alert_events(self._seen, ACTIONS)
         oldest = datetime.now(UTC) - TOO_OLD
         sent = 0

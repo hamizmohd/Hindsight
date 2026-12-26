@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.4.0 (26 December 2026)
+
+**With PostgreSQL, stop the 2.3.0 server before you start 2.4.0.** The two do not run side by side. The database does
+not change.
+
+- Several servers can share one PostgreSQL database behind a load balancer. If one stops, the others go on, and close
+  the evaluations it was working on. A file still has one server.
+- Each alert is sent by one server, and each log in the folder for re-checks is judged by one. If that server stops,
+  another takes over.
+- `/readyz` tells a load balancer whether a server can reach its database.
+- `hindsight copy` no longer calls it an internal error when a server is still running. It stops, as before.
+
 ## 2.3.0 (26 December 2026)
 
 - PostgreSQL (14 or newer) can hold the data instead of a file: set `HINDSIGHT_DB` to its address. The file stays the

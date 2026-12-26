@@ -53,7 +53,8 @@ Azure Personalizer, which could also evaluate from past data, was
 - They **move traffic** everywhere: many flags, many languages, many regions. Hindsight has one small router. If you use your own and it ignores a stop,
   the bad model stays live and Hindsight cannot see it.
 - They have run in **many companies for years**. Hindsight has not been used by a company yet.
-- They scale out. Hindsight is **one server with one database file**.
+- They scale out much further. Several Hindsight servers can share a PostgreSQL database, but its changes are saved
+  **one after another**, and a log is judged by the server that got it.
 - Open Bandit Pipeline has **more estimators** to choose from. Hindsight shows seven, and one decides.
 - skdr-eval also gives a verdict from logs and fits scikit-learn workflows closely.
 

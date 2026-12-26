@@ -220,8 +220,26 @@ test suite runs on each.
 - **Copying keeps every number**, so the audit chain ends in the same hash. The copy is one transaction. Before it is
   saved, every row is read back and compared, and the whole audit check runs on it. A history that is not intact is
   refused, because a copy could no longer show, for example, that its newest events were cut off.
-- **One server per database.** The lock belongs to a connection. If that connection is lost, the server takes the lock
-  again within seconds, and logs an error if another server was quicker.
+
+## Several servers
+
+Only PostgreSQL allows more than one. Everything that must outlive a request was already in the database, so what was
+left is to know who is alive.
+
+- **A server is alive as long as its connection is.** Each keeps one connection for locks: a shared one that says "a
+  server is running", and one of its own for each evaluation in its hands. PostgreSQL lets them go when the connection
+  ends, also after a crash. There is no heartbeat to tune and no clock to trust. If a computer loses power, PostgreSQL
+  is asked to notice within about half a minute.
+- **The lock comes before the record.** A server holds the lock of an evaluation before others can see that it runs. So
+  a running evaluation without a lock always belongs to a server that is gone, and any other may close it.
+- **A server that was only cut off** takes its locks again within seconds. If another was quicker, its verdict is
+  refused instead of saved, because the evaluation is closed already. A closed evaluation never gets a verdict later.
+- **Some duties need exactly one server:** sending alerts and reading the folder for re-checks. Whoever takes the lock
+  first does them until it stops. An alert can arrive twice if a server dies between sending it and noting that down.
+- **Logs stay on the server that got them.** They can be gigabytes, and would make every backup of the database larger.
+  The price is that an evaluation is lost with its server and has to be submitted again.
+- **Copying and upgrading need every server to be stopped.** They take the shared lock for themselves. Versions before
+  2.4.0 do too, so an old server never runs beside a new one.
 
 ## Recomputing a verdict
 

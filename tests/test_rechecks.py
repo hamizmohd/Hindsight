@@ -299,6 +299,7 @@ def test_a_stopped_server_reads_the_log_again(store, files, series, tmp_path):
     (new,) = rechecks.arrived(store, tmp_path)
     service.prepare(store, *files["good"], files["policy"], "api", batch=new.batch)
     assert list(rechecks.arrived(store, tmp_path)) == []
+    store.join()
     store.fail_interrupted()
     assert [a.batch for a in rechecks.arrived(store, tmp_path)] == [new.batch]
 

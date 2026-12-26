@@ -197,9 +197,9 @@ HINDSIGHT_DB=postgresql://hindsight@db.example/hindsight hindsight serve
 ```
 
 Put the password in `PGPASSWORD` or a `.pgpass` file, so that it does not appear in the list of running programs.
-Connect directly: a pooler such as PgBouncer in transaction mode breaks the lock that allows only one server.
+Connect directly: a pooler such as PgBouncer in transaction mode breaks the locks that servers use to share the work.
 
-To bring along what you already have, stop the server and copy the file:
+To bring along what you already have, stop every server and copy the file:
 
 ```
 hindsight copy hindsight.db postgresql://hindsight@db.example/hindsight
@@ -208,6 +208,20 @@ hindsight copy hindsight.db postgresql://hindsight@db.example/hindsight
 This copies everything, with the whole audit history. The copy is compared with the original before it is saved, and
 the original is only read. Then set `HINDSIGHT_DB` for the server and for every command. It works in the other
 direction too.
+
+**Several servers.** With PostgreSQL you can run as many servers as you like, behind a load balancer, so that Hindsight
+stays up when one of them stops. Start each with the same `HINDSIGHT_DB` and the same other settings. Any server can
+answer any request. Each judges the logs that were sent to it, one alert is sent once, and a log in the folder for
+re-checks is judged once.
+
+- If a server dies, another closes the evaluations it was working on and says so. Submit those again: the logs were
+  only on the server that died. Logs from the folder for re-checks are judged again by themselves.
+- Let the load balancer ask `/readyz`. It answers 503 when that server cannot reach the database. The question needs a
+  host name from `HINDSIGHT_ALLOWED_HOSTS`, like any other.
+- Keep the clocks of the servers in step, as most systems do by themselves.
+- To upgrade, stop all servers if the changelog says that the database changes. Otherwise replace them one by one.
+
+A file still has one server.
 
 **Alerts.** Set `HINDSIGHT_WEBHOOK_URL` and restart the server. It then sends a message when a model is
 rolled back, blocked or approved, or when the traffic split is wrong. With `HINDSIGHT_WEBHOOK_SECRET`

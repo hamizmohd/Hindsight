@@ -181,6 +181,7 @@ def test_alerts_tell_both(store, rollout, monkeypatch):
     sent = []
     alerts = Alerts(store, "http://localhost:1/x")
     monkeypatch.setattr(alerts, "_post", lambda m: sent.append(m["text"]))
+    store.alert_position()  # as at the start of the server
     say(store, rollout)
     stop(store, rollout)
     for _ in range(5):

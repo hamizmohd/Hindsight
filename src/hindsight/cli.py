@@ -643,7 +643,9 @@ def _serve(host: str, port: int, db: Path | str) -> int:
         return EXIT_ERROR
     hosts = [h for h in os.environ.get("HINDSIGHT_ALLOWED_HOSTS", "").split(",") if h]
     try:  # check before uvicorn starts, for a clear message
-        Store(db).claim_server().close()
+        store = Store(db)
+        store.join().close()
+        store.close()
     except DatabaseInUse as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -807,7 +809,7 @@ def main(argv: list[str] | None = None) -> int:
             if item["signature"]:
                 print(f"\nSigned with {item['signature']['fingerprint']}")
         return EXIT[report["verdict"]]
-    except (ContractError, DatabaseUnavailable, OSError, UnicodeDecodeError) as exc:
+    except (ContractError, DatabaseUnavailable, OSError, UnicodeDecodeError, DatabaseInUse) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as exc:  # a crash must never look like "block" (exit code 1)

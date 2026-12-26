@@ -45,7 +45,7 @@ from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
 from .config import parse_policy
-from .database import DatabaseUnavailable, Lock, is_address
+from .database import DatabaseUnavailable, Presence, is_address
 from .demo import SCENARIOS, write_demo, write_newer
 from .errors import ContractError
 from .export import report_html, report_markdown
@@ -415,34 +415,35 @@ def create_app(
     # One worker: evaluations are CPU-bound and already use every core through BLAS.
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="evaluate")
     slots = threading.BoundedSemaphore(MAX_PENDING)
-    uploads = _uploads_of(db)
+    shared = _uploads_of(db)  # by the servers on this computer
     unclosed: set[str] = set()  # runs that ended while the database could not be written
 
-    def watch(leaving: threading.Event, lock: Lock) -> None:
+    def watch(leaving: threading.Event, server: Presence) -> None:
         awake = datetime.now(UTC)
         while not leaving.wait(WATCH_SECONDS):
             try:
-                lock.keep()
+                server.keep()
+                store.fail_interrupted()
                 following.watch(store, awake)
                 rechecks.watch(store, awake)
             except Exception:  # a busy database now must not end the watch for good
-                log.exception("Could not look for silent routers and missing logs")
+                log.exception("Could not look for stopped servers, silent routers and missing logs")
 
-    def collect(leaving: threading.Event, root: Path) -> None:
+    def collect(leaving: threading.Event, server: Presence, root: Path) -> None:
         before: dict[tuple[str, str], str] = {}
         while not leaving.wait(INBOX_SECONDS):
             try:
-                before = take_new_logs(root, before)
+                before = take_new_logs(root, before) if server.leads("inbox") else {}
             except Exception:  # a network folder may be away for a while
                 log.exception("Could not look for new logs")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        lock = store.claim_server()
+        server = store.join()
         try:
-            shutil.rmtree(uploads, ignore_errors=True)  # a killed server leaves customer data here
             if is_address(db):
-                _own(uploads)
+                _own(shared)
+            clean_up(server)
             store.fail_interrupted()
             if alerts:
                 await asyncio.to_thread(alerts.start)
@@ -450,11 +451,11 @@ def create_app(
             threading.Thread(target=quantiles.load, name="load", daemon=True).start()
             leaving = threading.Event()
             threading.Thread(
-                target=watch, args=(leaving, lock), name="routers", daemon=True
+                target=watch, args=(leaving, server), name="routers", daemon=True
             ).start()
             if inbox:
                 threading.Thread(
-                    target=collect, args=(leaving, inbox), name="logs", daemon=True
+                    target=collect, args=(leaving, server, inbox), name="logs", daemon=True
                 ).start()
             yield
             leaving.set()
@@ -462,7 +463,8 @@ def create_app(
             if alerts:
                 await asyncio.to_thread(alerts.stop)
         finally:
-            lock.close()
+            shutil.rmtree(shared / server.id, ignore_errors=True)
+            server.close()
             store.close()
 
     app = FastAPI(
@@ -509,6 +511,21 @@ def create_app(
         unclosed.add(job.run)
         close_runs()
 
+    def clean_up(server: Presence) -> None:
+        """A killed server leaves customer data behind."""
+        with store.read() as snapshot:
+            for left in shared.iterdir() if shared.is_dir() else ():
+                if not server.alive(snapshot, left.name):
+                    shutil.rmtree(left, ignore_errors=True)
+
+    def own_folder() -> Path:
+        if store.server is None:
+            raise RuntimeError("The server has not started")
+        folder = shared / store.server.id
+        for place in (shared, folder):
+            place.mkdir(mode=0o700, exist_ok=True)
+        return folder
+
     def close_runs() -> None:
         """A full disk or a locked file can keep a finished run open. It would never end and would
         hold a slot of the candidate budget, so closing it is tried again on the next request."""
@@ -529,8 +546,7 @@ def create_app(
     ) -> dict[str, str]:
         if not slots.acquire(blocking=False):
             raise HTTPException(429, "Too many evaluations are waiting. Try again shortly.")
-        uploads.mkdir(mode=0o700, exist_ok=True)
-        folder = Path(tempfile.mkdtemp(dir=uploads))
+        folder = Path(tempfile.mkdtemp(dir=own_folder()))
 
         def release() -> None:
             shutil.rmtree(folder, ignore_errors=True)
@@ -599,7 +615,9 @@ def create_app(
                 submit(fill, kind, project, "system", batch)
                 busy.add(batch.recheck)
             except ContractError as exc:
-                rechecks.refuse(store, batch, str(exc))
+                # A server that lost its connection may still have taken this log.
+                if not isinstance(exc, Conflict) or not rechecks.taken(store, batch):
+                    rechecks.refuse(store, batch, str(exc))
             except _Unfinished:
                 pass  # looked at again next time
             except HTTPException:
@@ -611,6 +629,13 @@ def create_app(
     @app.get("/healthz")
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
+
+    @app.get("/readyz", responses={503: {"description": "The database cannot be reached"}})
+    def ready() -> dict[str, str]:
+        """For a load balancer: whether this server can answer, not only whether it runs."""
+        with store.read() as snapshot:
+            snapshot.execute("SELECT 1").fetchone()
+        return {"status": "ready"}
 
     # Plain functions run in a worker thread, so the database and file hashing never block
     # the event loop.
@@ -881,8 +906,9 @@ def create_app(
         if not slots.acquire(blocking=False):
             raise HTTPException(429, "Too many evaluations are waiting. Try again shortly.")
         try:
-            uploads.mkdir(mode=0o700, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=uploads, ignore_cleanup_errors=True) as folder:
+            with tempfile.TemporaryDirectory(
+                dir=own_folder(), ignore_cleanup_errors=True
+            ) as folder:
                 path = Path(folder) / f"logs{suffix}"
                 with path.open("wb") as out:
                     shutil.copyfileobj(logs.file, out, 1 << 20)
@@ -901,8 +927,7 @@ def create_app(
             raise HTTPException(429, "Too many evaluations are waiting. Try again shortly.")
         folder, named = None, {}
         try:
-            uploads.mkdir(mode=0o700, exist_ok=True)
-            folder = Path(tempfile.mkdtemp(dir=uploads))
+            folder = Path(tempfile.mkdtemp(dir=own_folder()))
             for i, upload in enumerate(sorted(files, key=lambda f: f.filename or "")):
                 given = upload.filename or ""
                 ending = [s.lower() for s in Path(given).suffixes[-2:]]

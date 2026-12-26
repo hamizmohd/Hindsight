@@ -140,8 +140,10 @@ def test_a_copy_that_differs_is_not_saved(original, tmp_path, monkeypatch, table
     moving.copy(original.target, tmp_path / "new.db")  # and the place can still be used
 
 
-def test_a_running_server_must_be_stopped_first(original, tmp_path):
-    lock = original.claim_server()
+def test_a_running_server_must_be_stopped_first(original, tmp_path, capsys):
+    lock = original.join()
+    assert main(["copy", str(original.target), str(tmp_path / "new.db")]) == 3
+    assert capsys.readouterr().err.startswith("error: ")
     with pytest.raises(DatabaseInUse):
         moving.copy(original.target, tmp_path / "new.db")
     lock.close()
