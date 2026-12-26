@@ -41,6 +41,11 @@ jobs:
       - run: test -z "$(gofmt -l .)" && go vet . && go test -race .
         if: runner.os == 'Linux'
         working-directory: kits/go
+      - name: Install nginx
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nginx
+          echo "HINDSIGHT_NGINX=$(command -v nginx || echo /usr/sbin/nginx)" >> "$GITHUB_ENV"
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
