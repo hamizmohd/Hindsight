@@ -150,6 +150,11 @@ def _decision_problem(db: Database, row: Row, seals: list[str | None]) -> str | 
     return None if last == row["decision"] else "shows a different decision from its history"
 
 
+def account_mark(issuer: str, subject: str) -> str:
+    """Tells accounts apart in the audit trail, without naming them there."""
+    return text_digest(json.dumps([issuer, subject]))
+
+
 def state_problem(db: Database) -> str | None:
     """The first difference between the tables and the events, in words, or None."""
     old = migrated_rows(db)
@@ -159,6 +164,8 @@ def state_problem(db: Database) -> str | None:
     needed: dict[str, int] = {}
     approved: set[tuple[str, str]] = set()
     policies: dict[tuple[str, int], tuple[str, ...]] = {}
+    people: dict[str, dict[str, Any]] = {}
+    sessions: dict[str, dict[str, Any]] = {}
     rollouts: dict[str, _Rollout] = {}
     series: dict[str, dict[str, Any]] = {}
     saved = {r["id"]: r["metrics"] for r in db.execute("SELECT id, metrics FROM rollouts")}
@@ -195,6 +202,15 @@ def state_problem(db: Database) -> str | None:
             created[subject] = (detail["name"], detail["role"])
         elif action == "key.revoked":
             revoked.add(subject)
+        elif action == "person.added":
+            people[subject] = {**detail, "blocked": False}
+        elif action in ("person.blocked", "person.allowed"):
+            people[subject]["blocked"] = action == "person.blocked"
+            sessions = {k: v for k, v in sessions.items() if v["person"] != subject}
+        elif action == "session.started":
+            sessions[subject] = detail
+        elif action == "session.ended":
+            sessions.pop(subject, None)
         elif action.startswith("rollout."):
             if action == "rollout.started":
                 rollouts[subject] = _Rollout(detail, json.loads(saved.get(subject, "[]")))
@@ -262,6 +278,18 @@ def state_problem(db: Database) -> str | None:
             return f"Key {row['id']} was revoked or restored without a record"
     if created:
         return f"Key {min(created)} was removed"
+
+    for row in db.execute("SELECT * FROM people"):
+        account = account_mark(row["issuer"], row["subject"])
+        kept = {"name": row["name"], "account": account, "blocked": row["blocked_at"] is not None}
+        if people.pop(row["id"], None) != kept:
+            return f"The account of {row['name']} differs from its record"
+    if people:
+        return f"The account of {min(p['name'] for p in people.values())} was removed"
+    for row in db.execute("SELECT * FROM sessions"):  # those that ran out are deleted silently
+        kept = {"person": row["person_id"], "role": row["role"], "expires_at": row["expires_at"]}
+        if sessions.get(row["id"]) != kept:
+            return f"Session {row['id']} differs from its record"
 
     for row in db.execute(
         "SELECT id, evaluation_id, state, stage, plan, metrics, totals, decision, watching, "

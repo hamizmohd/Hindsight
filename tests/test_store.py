@@ -40,6 +40,8 @@ REPORT = {
 }
 
 BEFORE_RECHECKS = """
+DROP TABLE sessions;
+DROP TABLE people;
 DROP TABLE recheck_batches;
 DROP TABLE rechecks;
 DROP INDEX by_recheck;

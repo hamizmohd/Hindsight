@@ -71,6 +71,7 @@ def test_local_mode_never_downgrades_a_bad_credential(tmp_path):
             "role": "admin",
             "version": __version__,
             "auth_required": False,
+            "account": False,
             "inbox": False,
         }
         assert client.get("/api/me", headers=bearer("hsk_ab_cd")).status_code == 401

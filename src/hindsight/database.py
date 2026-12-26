@@ -15,7 +15,7 @@ from typing import Any, Protocol
 
 from .errors import ContractError
 
-VERSION = 11
+VERSION = 12
 
 
 class DatabaseInUse(RuntimeError):
@@ -336,6 +336,27 @@ _V11 = (
 )""",
 )
 
+# People who sign in through a company account.
+_V12 = (
+    """CREATE TABLE people (
+  id TEXT PRIMARY KEY,
+  issuer TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  name TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  blocked_at TEXT,
+  UNIQUE (issuer, subject)
+)""",
+    """CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  person_id TEXT NOT NULL REFERENCES people (id),
+  role TEXT NOT NULL CHECK (role IN ('viewer', 'submitter', 'admin')),
+  secret_sha256 TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+)""",
+)
+
 
 class _OnlyServer:
     """The OS drops the lock even if the process crashes."""
@@ -433,6 +454,7 @@ class Sqlite:
             (9, _V9),
             (10, _V10),
             (11, _V11),
+            (12, _V12),
         )
         return tuple(s for made, step in steps if version < made for s in step)
 

@@ -22,6 +22,8 @@ from .store import Conflict, NotFound, canonical, check
 TABLES: dict[str, str | None] = {
     "projects": "slug",
     "keys": "rowid",
+    "people": "rowid",
+    "sessions": "id",
     "events": None,
     "evaluations": None,
     "approvals": "rowid",
