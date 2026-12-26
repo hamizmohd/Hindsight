@@ -133,7 +133,7 @@ def test_budget_counts_distinct_candidates_and_skips_failures(tmp_path):
 
     assert begin("a")[1] == 0
     assert begin("a")[1] == 0
-    run, previous, _ = begin("b")
+    run, previous, *_ = begin("b")
     assert previous == 1
     store.fail(run, "bad file")
     assert begin("c")[1] == 1

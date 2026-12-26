@@ -208,10 +208,10 @@ def test_a_run_is_closed_once_the_database_can_be_written_again(tmp_path, monkey
     def crash(job):
         raise RuntimeError("disk full")
 
-    def fail(self, run, error):
+    def fail(self, run, error, again=False):
         if broken["on"]:
             raise OSError("disk full")
-        real(self, run, error)
+        real(self, run, error, again)
 
     monkeypatch.setattr(service, "judge_job", crash)
     monkeypatch.setattr(Store, "fail", fail)
