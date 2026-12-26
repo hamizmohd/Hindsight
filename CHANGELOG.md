@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.5.0 (in progress)
+## 2.5.0 (26 December 2026)
 
 **Before you upgrade, stop every server and back up your database.** It is upgraded when 2.5.0 first opens it, and
 2.4.0 cannot open it afterwards.

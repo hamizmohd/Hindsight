@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hindsight-gate"
-version = "2.4.0"
+version = "2.5.0"
 description = "A counterfactual release gate: judge a new decision model from logged decisions before customers see it."
 readme = "README.md"
 license = "MIT"
