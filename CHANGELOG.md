@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.8.0 (in progress)
+
+The database does not change. These faults were found by testing every verdict with rare failures, small groups and
+harm that starts late. If you approved a model with a rare yes/no guardrail or with group limits, judge its log again.
+
+- **A model with a rare failure was approved too easily.** Exactly at its limit it was approved in up to about 10% of
+  logs, where 5% is promised. The verdict now allows for how few failures a lucky model shows. Some logs that were just
+  enough for an approval now need more decisions.
+- **Clear harm to a small group could go unreported.** A group with fewer than 20 events was not judged, although its
+  whole interval was beyond the limit. Five events are now enough to call a group harmed, and not to call it fine.
+- **A wrong traffic split hid that a finished model had become harmful.** The message now names the harm too.
+- `hindsight replay` finds other numbers for older verdicts with yes/no metrics, because the calculation changed. It now
+  says so, and which version to use. The saved verdicts themselves stay as they are.
+- Reports and the command line say when nobody checked whether the gain holds over time.
+
 ## 2.7.1 (26 December 2026)
 
 The database does not change.

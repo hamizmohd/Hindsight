@@ -43,6 +43,7 @@ Hindsight says what the share should be. Something has to send the users.
 - [x] Ready settings for nginx (2.7.0)
 - [ ] The same for other common proxies
 - [x] A check that the router really followed
+- [ ] Notice sooner when harm begins late in a long rollout
 
 ## 5. Other languages
 
