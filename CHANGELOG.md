@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.5.0 (in progress)
+
+**Before you upgrade, stop every server and back up your database.** It is upgraded when 2.5.0 first opens it, and
+2.4.0 cannot open it afterwards.
+
+- People can sign in with their company account, through any login service that follows OpenID Connect. Keys keep
+  working. Nothing changes until you set it up.
+- Roles come from the groups or the checked email address that the login service reports. Whoever matches no rule is
+  not let in.
+- Admins see who has signed in, and can block someone at once, in Settings or with `hindsight people`.
+- Sign-ins, sign-outs and blocks are in the audit history.
+
 ## 2.4.0 (26 December 2026)
 
 **With PostgreSQL, stop the 2.3.0 server before you start 2.4.0.** The two do not run side by side. The database does

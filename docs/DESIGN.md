@@ -241,6 +241,25 @@ left is to know who is alive.
 - **Copying and upgrading need every server to be stopped.** They take the shared lock for themselves. Versions before
   2.4.0 do too, so an old server never runs beside a new one.
 
+## Company sign-in
+
+- **The server fetches the proof of who someone is by itself.** The browser only carries a code that works once, and
+  only together with a secret that never leaves the server and the cookie of the browser that began. So a stolen
+  address is worth nothing, and nobody can be signed in to someone else's account by a link.
+- **The signature of the ID token is not checked.** The token comes straight from the login service over HTTPS, and
+  OpenID Connect allows relying on that in exactly this case. It saves a cryptography library. Issuer, audience, expiry
+  and nonce are checked. HTTPS is required, except on the same computer, and redirects are not followed.
+- **An account has one name for good.** Approvals compare names, so a person who could change theirs could approve
+  their own model. The account is recognised by the login service's permanent id, not by its name or email. If a name
+  is taken, the next one gets "(2)".
+- **Sessions are in the database,** so every server knows them and an admin can end them. Only a hash of the secret is
+  stored. The cookie cannot be read by scripts, and a change also needs the `Origin` header that browsers send.
+- **The audit trail** checks the saved people and sessions against what the events recorded. It holds a hash of the
+  account's id, not the id.
+- **Known limits.** A role is read at sign-in, so a change of groups takes effect at the next one. Signing out of
+  Hindsight does not sign out of the company account. It was tested against a login service written for the tests, not
+  against the products of real providers.
+
 ## Recomputing a verdict
 
 A saved report names the hashes of its files and everything else the verdict depended on: the policy, how many
@@ -270,7 +289,7 @@ A verdict says that the numbers are good enough. Whether to act on them can need
 
 What it cannot stop: one person who holds two keys, an admin who turns the setting off (the audit trail shows it), a
 model submitted to a project that asks for less, or someone who can write to the database file. On a computer
-without `HINDSIGHT_TOKEN`, every local user is an admin, so set a token first.
+without `HINDSIGHT_TOKEN` or company sign-in, every local user is an admin, so set a token first.
 
 ## Saved policies
 

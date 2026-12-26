@@ -396,6 +396,35 @@ Two limits. Hindsight cannot see whether the probabilities really come from the 
 same model version. And the comparison is always with the system that made the log. Once the new model serves everyone,
 its own log cannot tell whether it ages: use a holdback for that.
 
+## Company sign-in
+
+The [README](../README.md#run-it-for-a-team) shows the smallest setup. All settings of the server:
+
+| Setting | Meaning |
+|---|---|
+| `HINDSIGHT_URL` | The address people use, with `https://` and without a path. Plain `http://` works only on `localhost` |
+| `HINDSIGHT_OIDC_ISSUER` | The login service, exactly as it names itself |
+| `HINDSIGHT_OIDC_CLIENT_ID`, `HINDSIGHT_OIDC_CLIENT_SECRET` | What the login service gave you for Hindsight |
+| `HINDSIGHT_OIDC_ROLES` | Rules such as `group=role`, `ana@example.com=role`, `*@example.com=role` or `*=role` (everyone who can sign in there), separated by `;`. Roles are `viewer`, `submitter` and `admin` |
+| `HINDSIGHT_OIDC_GROUPS` | Where the groups are, `groups` by default. A dot looks inside, as in `realm_access.roles` |
+| `HINDSIGHT_OIDC_SCOPES` | What to ask for, `openid profile email` by default. Some services tell the groups only if you add `groups` |
+| `HINDSIGHT_OIDC_LABEL` | The words on the button, after "Sign in with your". The default is `company account` |
+| `HINDSIGHT_OIDC_HOURS` | How long a session lasts, 8 by default and at most 168 |
+
+Give every server the same settings. With company sign-in on, people on the server's own computer have to sign in too.
+The command line works on the database directly, so it still needs no sign-in: `hindsight people list`, `block` and
+`allow`.
+
+If it does not work, the page says what happened and the server's log says why:
+
+| What you see | What to do |
+|---|---|
+| "Your account may not use Hindsight" | No rule matches. Groups are compared exactly, and some services send ids instead of names. An address counts only if the service says it was checked |
+| "Sign-in is not set up right" | The log names the setting. Often the issuer differs by a slash at the end |
+| "The login service refused this sign-in" | Check the client id and secret |
+| An error on the login service's own page | Register the return address exactly: `HINDSIGHT_URL` followed by `/auth/callback` |
+| "too old, or was started in another window" | Start again, and finish within 10 minutes in the same window |
+
 ## Common mistakes
 
 | Mistake | What goes wrong |
@@ -409,7 +438,7 @@ its own log cannot tell whether it ages: use a holdback for that.
 | Filtering out bots or errors after the fact, based on what they did | Biased; filter before deciding |
 | Leaving out users who did nothing during a rollout | Averages inflated in one or both arms |
 | Changing the salt during a rollout | Users switch arms |
-| A proxy in front of a server that has no `HINDSIGHT_TOKEN` | Visitors can look like local admins |
+| A proxy in front of a server that has neither `HINDSIGHT_TOKEN` nor company sign-in | Visitors can look like local admins |
 | A proxy that changes the `Host` header | Every change is refused as "cross-origin". In nginx, set `proxy_set_header Host $host;` and add the public name to `HINDSIGHT_ALLOWED_HOSTS` |
 | A fresh audit database in every CI run | The retry limit does nothing |
 

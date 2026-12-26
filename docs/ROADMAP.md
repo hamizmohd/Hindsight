@@ -1,7 +1,8 @@
 # Roadmap
 
 Version 1 answered one question well: may this model go live? The work since removes the reasons why a team
-could not use it. Version 2.4.0 has everything that is ticked below. Each milestone closes a gap named in
+could not use it. Version 2.4.0 has everything that is ticked below, except what is marked
+for 2.5.0. Each milestone closes a gap named in
 [COMPARISON.md](COMPARISON.md) or found while preparing real logs.
 
 Two rules hold throughout: everything stays free and runs on your own computer, and nothing ships without a
@@ -59,7 +60,7 @@ Hindsight says what the share should be. Something has to send the users.
 
 - [x] PostgreSQL as a second store, with the same tests (2.3.0)
 - [x] Several servers that share the work (2.4.0)
-- [ ] Sign-in through a company account (OpenID Connect)
+- [x] Sign-in through a company account, with OpenID Connect (2.5.0)
 
 ## Not planned
 
