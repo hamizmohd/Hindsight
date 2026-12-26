@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.3.0 (in progress)
+## 2.3.0 (26 December 2026)
 
 - PostgreSQL (14 or newer) can hold the data instead of a file: set `HINDSIGHT_DB` to its address. The file stays the
   default, its format does not change, and the driver is an extra that only PostgreSQL users install.
