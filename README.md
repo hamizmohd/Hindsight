@@ -55,7 +55,7 @@ approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instea
 | Our service is not in Python | Kits for [JavaScript and TypeScript](kits/javascript), for [Java](kits/java) and for [Go](kits/go), OpenFeature, or `hindsight route` for the rest |
 | What happened to this model so far? | Its own page: every verdict, rollout and change of rules |
 | Did the traffic really stop? | The rollout page, from what each router reports |
-| Who sends the users to the right model? | `hindsight route`, or `hindsight.router` in Python |
+| Who sends the users to the right model? | `hindsight route`, `hindsight.router` in Python, or your nginx with [ready settings](kits/nginx/hindsight.conf) |
 | Can someone else confirm the verdict from the files alone? | `hindsight replay` |
 | Did our team really issue this verdict? | `hindsight verify`, with the public key alone |
 | Who approved what, and was it changed later? | `hindsight audit verify`, Audit page |

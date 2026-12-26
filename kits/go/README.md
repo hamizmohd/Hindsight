@@ -4,7 +4,7 @@ The same kit as `hindsight.sdk` and `hindsight.router` in Python, for Go 1.22 or
 standard library.
 
 ```
-go get github.com/hamizmohd/Hindsight/kits/go/v2@v2.6.0
+go get github.com/hamizmohd/Hindsight/kits/go/v2@v2.7.0
 ```
 
 ```go

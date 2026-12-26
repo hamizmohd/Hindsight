@@ -185,7 +185,7 @@ looking. A log allows three candidates by default, so do not spend them on exper
     path: hindsight.db
     key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
     restore-keys: hindsight-
-- uses: hamizmohd/Hindsight@v2.6.0   # or a path to a checkout of this repository
+- uses: hamizmohd/Hindsight@v2.7.0   # or a path to a checkout of this repository
   with:
     logs: log.parquet
     candidate: candidate.parquet
@@ -299,6 +299,27 @@ Your own service must set the user header. If visitors can set it themselves, th
 WebSockets, so keep your usual web server in front of it. Do not cache answers there without looking at the
 user. One process passes on some hundred requests a second. For more, run several: they all send a user to the
 same model. `/_hindsight/healthz` answers as long as it runs.
+
+**With nginx in front already**, let nginx carry the traffic, and Hindsight only say which model. Start this on the
+same machine, with the key in `HINDSIGHT_KEY`:
+
+```
+hindsight route <rollout id> --server https://hindsight.example.com --decide-only --user-header X-User-Id
+```
+
+Then copy [these settings](../kits/nginx/hindsight.conf) to where your nginx reads them, and change the addresses.
+
+- WebSockets work, and so does everything else that your nginx does.
+- Without an answer within a second, everyone gets the current model. When the new model cannot be reached, the
+  current one answers.
+- Report exactly the requests that reach a model with the header `X-Hindsight-Arm`, as above.
+- For small requests it is not faster than `hindsight route` alone, because nginx asks about each one. For more, run
+  several and list them all under `upstream hindsight_decides`.
+- nginx allows one `auth_request` per location. If you use it for sign-in already, these settings do not fit there.
+
+Other proxies that can ask a server about each request may use the same answer, but we have tested only nginx. Any
+path gets the status 200 and the headers `X-Hindsight-Arm` (`candidate` or `control`) and `X-Hindsight-Counts` (`yes`
+or `no`). Make sure that visitors get the current model when there is no answer.
 
 Report what happened with **one** reporter per rollout, for example in a single job that reads your
 event stream:
