@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **An example anyone can open**, without installing anything: the real dashboard, recorded with simulated customers.
+  `python examples/online/build.py` records it, and GitHub Pages publishes it with every change of `main`.
+- Installing takes two commands and no longer needs Git.
+
 ## 2.8.0 (26 December 2026)
 
 The database does not change. These faults were found by testing every verdict with rare failures, small groups and
