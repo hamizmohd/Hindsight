@@ -506,7 +506,11 @@ def _replay(args: argparse.Namespace) -> int:
         for line in result["differences"][:10]:
             print(f"  {line}")
         if result["version"] != result["recorded_version"]:
-            print(f"Recorded by version {result['recorded_version']}, this is {result['version']}.")
+            print(
+                f"Recorded by version {result['recorded_version']}, this is {result['version']}. "
+                "Versions can calculate differently, so this alone does not mean that the record "
+                "was changed. Repeat it with the version that recorded it."
+            )
     return 1 if result["differences"] else 0
 
 
