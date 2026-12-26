@@ -19,6 +19,7 @@ from . import __version__, policies, rechecks, service, signing
 from .auth import LOOPBACK, ROLES, create_key
 from .config import parse_policy
 from .data import file_sha256
+from .database import DatabaseInUse
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
@@ -30,7 +31,7 @@ from .prepare.read import Reading
 from .prepare.shape import Recipe
 from .replay import replay
 from .service import execute, prepare
-from .store import DatabaseInUse, Store
+from .store import Store
 
 EXIT = {"approve": 0, "block": 1, "insufficient_evidence": 2}
 EXIT_ERROR = 3

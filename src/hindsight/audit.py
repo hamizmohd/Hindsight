@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 from typing import Any
 
 from . import aging
+from .database import Database, Row
 from .rollout import RolloutPlan
 
 ENDINGS = {
@@ -21,7 +21,7 @@ ENDINGS = {
 }
 
 
-def verdict_problem(row: sqlite3.Row, finished: dict[str, Any] | None) -> str | None:
+def verdict_problem(row: Row, finished: dict[str, Any] | None) -> str | None:
     """Compare an evaluation with its 'evaluation.finished' event."""
     if finished is None:
         return "has a verdict that was never recorded" if row["verdict"] else None
@@ -77,14 +77,14 @@ def decision_digest(stage: int, share: float, decision: str) -> str:
     return text_digest(json.dumps([stage, share, decision]))
 
 
-def finished_event(db: sqlite3.Connection, run: str) -> dict[str, Any] | None:
+def finished_event(db: Database, run: str) -> dict[str, Any] | None:
     row = db.execute(
         "SELECT detail FROM events WHERE subject = ? AND action = 'evaluation.finished'", (run,)
     ).fetchone()
     return json.loads(row["detail"]) if row else None
 
 
-def migrated_rows(db: sqlite3.Connection) -> int:
+def migrated_rows(db: Database) -> int:
     """Evaluations up to this number came from version 1, which kept no events."""
     row = db.execute(
         "SELECT detail FROM events WHERE action = 'database.migrated' ORDER BY seq LIMIT 1"
@@ -134,9 +134,7 @@ class _Rollout:
             self.watching = False
 
 
-def _decision_problem(
-    db: sqlite3.Connection, row: sqlite3.Row, seals: list[str | None]
-) -> str | None:
+def _decision_problem(db: Database, row: Row, seals: list[str | None]) -> str | None:
     last, count = None, 0
     for h in db.execute(
         "SELECT stage, share, decision FROM rollout_history WHERE rollout_id = ? ORDER BY seq",
@@ -152,7 +150,7 @@ def _decision_problem(
     return None if last == row["decision"] else "shows a different decision from its history"
 
 
-def state_problem(db: sqlite3.Connection) -> str | None:
+def state_problem(db: Database) -> str | None:
     """The first difference between the tables and the events, in words, or None."""
     old = migrated_rows(db)
     recorded: dict[str, dict[str, Any]] = {}

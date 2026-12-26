@@ -6,11 +6,11 @@ A model is what a team calls by one name in one project. The name comes from the
 from __future__ import annotations
 
 import json
-import sqlite3
 from itertools import pairwise
 from typing import Any
 
 from . import rechecks, service
+from .database import Database, Row
 from .errors import ContractError
 from .policies import between
 from .store import NotFound, Store
@@ -41,7 +41,7 @@ EVENTS = (
 DETAILS = ("verdict", "share", "reason")  # what a timeline needs of an event
 
 
-def _rules(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+def _rules(rows: list[Row]) -> list[dict[str, Any]]:
     """Each time this model was judged by other rules than the time before, newest first."""
     found = []
     for old, new in pairwise(rows):
@@ -57,7 +57,7 @@ def _rules(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
     return found[::-1]
 
 
-def _timeline(db: sqlite3.Connection, subjects: list[str]) -> list[dict[str, Any]]:
+def _timeline(db: Database, subjects: list[str]) -> list[dict[str, Any]]:
     marks, actions = ",".join("?" * len(subjects)), ",".join("?" * len(EVENTS))
     events = db.execute(
         f"SELECT seq, at, actor, action, subject, detail FROM events "  # noqa: S608 - only marks

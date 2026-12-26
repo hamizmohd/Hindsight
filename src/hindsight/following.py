@@ -6,11 +6,11 @@ stays invisible, so no message here may claim more than "every router that repor
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from .database import Database, Row
 from .store import Conflict, Store, add_event, now
 
 STOPPED = ("rolled_back", "aborted")
@@ -38,7 +38,7 @@ def _time(text: str) -> datetime:
 
 
 def _word(
-    report: sqlite3.Row, row: sqlite3.Row, share: float, clock: datetime, awake: datetime | None
+    report: Row, row: Row, share: float, clock: datetime, awake: datetime | None
 ) -> str | None:
     """What a router is doing, or None if it was gone before the rollout stopped.
 
@@ -65,7 +65,7 @@ def _word(
 
 
 def routers(
-    db: sqlite3.Connection, row: sqlite3.Row, share: float, awake: datetime | None = None
+    db: Database, row: Row, share: float, awake: datetime | None = None
 ) -> list[dict[str, Any]]:
     clock = datetime.now(UTC)
     out = []
@@ -86,14 +86,14 @@ def routers(
     return out
 
 
-def _recorded(db: sqlite3.Connection, rollout_id: str, action: str) -> bool:
+def _recorded(db: Database, rollout_id: str, action: str) -> bool:
     found = db.execute(
         "SELECT 1 FROM events WHERE subject = ? AND action = ?", (rollout_id, action)
     )
     return found.fetchone() is not None
 
 
-def _conclude(db: sqlite3.Connection, row: sqlite3.Row, awake: datetime | None = None) -> None:
+def _conclude(db: Database, row: Row, awake: datetime | None = None) -> None:
     """Record, once each, that a stop was followed or that it may not have been."""
     if row["state"] not in STOPPED:
         return
@@ -120,7 +120,20 @@ def _routers(n: int) -> str:
     return "1 router" if n == 1 else f"{n} routers"
 
 
-def note(db: sqlite3.Connection, row: sqlite3.Row, report: Report, actor: str) -> None:
+def _forget(db: Database, rollout_id: str) -> None:
+    clock = datetime.now(UTC)
+    rows = db.execute(
+        "SELECT router, at, max_age FROM router_reports WHERE rollout_id = ?", (rollout_id,)
+    ).fetchall()
+    for r in rows:
+        if (clock - datetime.fromisoformat(r["at"])).total_seconds() > r["max_age"] + FORGET:
+            db.execute(
+                "DELETE FROM router_reports WHERE rollout_id = ? AND router = ?",
+                (rollout_id, r["router"]),
+            )
+
+
+def note(db: Database, row: Row, report: Report, actor: str) -> None:
     """Save the newest report of a router, inside the caller's transaction."""
     key = (row["id"], report.router)
     ended = row["state"] in STOPPED
@@ -133,11 +146,7 @@ def note(db: sqlite3.Connection, row: sqlite3.Row, report: Report, actor: str) -
     ).fetchone()
     if old is None:
         if not ended:  # after a stop, a router that vanished must stay in view
-            db.execute(
-                "DELETE FROM router_reports WHERE rollout_id = ? "
-                "AND strftime('%s', ?) - strftime('%s', at) > max_age + ?",
-                (row["id"], now(), FORGET),
-            )
+            _forget(db, row["id"])
         count = db.execute(
             "SELECT COUNT(*) FROM router_reports WHERE rollout_id = ?", (row["id"],)
         ).fetchone()[0]
@@ -145,8 +154,12 @@ def note(db: sqlite3.Connection, row: sqlite3.Row, report: Report, actor: str) -
             raise Conflict(f"This rollout already has {MAX_ROUTERS} routers")
     told = old["told"] if old else 0
     db.execute(
-        "INSERT OR REPLACE INTO router_reports (rollout_id, router, name, at, state, share, "
-        "candidate, control, without_id, max_age, told) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO router_reports (rollout_id, router, name, at, state, share, "
+        "candidate, control, without_id, max_age, told) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (rollout_id, router) DO UPDATE SET name = excluded.name, at = excluded.at, "
+        "state = excluded.state, share = excluded.share, candidate = excluded.candidate, "
+        "control = excluded.control, without_id = excluded.without_id, "
+        "max_age = excluded.max_age, told = excluded.told",
         (
             *key,
             report.name or actor,

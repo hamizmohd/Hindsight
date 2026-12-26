@@ -15,12 +15,13 @@ from hindsight.api import create_app
 from hindsight.auth import create_key
 from hindsight.config import parse_policy
 from hindsight.data import log_fingerprint
+from hindsight.database import _TABLES
 from hindsight.demo import write_demo
 from hindsight.errors import ContractError
 from hindsight.majority import Majority
 from hindsight.rollout import ArmTotals, LiveMetric, RolloutPlan, StageTotals, decide
 from hindsight.sdk import write_candidate
-from hindsight.store import _TABLES, Conflict, DatabaseInUse, Store
+from hindsight.store import Conflict, DatabaseInUse, Store
 
 __all__ = ["app"]
 

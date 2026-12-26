@@ -1,0 +1,354 @@
+"""Where the data lives. The rest of Hindsight writes SQL that every engine here understands.
+
+An engine opens connections, takes the write lock, and knows its own tables and their version.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Protocol
+
+VERSION = 11
+
+
+class DatabaseInUse(RuntimeError):
+    pass
+
+
+class Row(Protocol):
+    """Values by name or position. Like sqlite3.Row, iterating gives the values."""
+
+    def keys(self) -> Iterable[str]: ...
+    def __getitem__(self, key: Any, /) -> Any: ...
+    def __iter__(self) -> Iterator[Any]: ...
+
+
+class Result(Protocol):
+    @property
+    def rowcount(self) -> int: ...
+    def fetchone(self) -> Any: ...
+    def fetchall(self) -> list[Any]: ...
+    def __iter__(self) -> Iterator[Any]: ...
+
+
+class Database(Protocol):
+    """A connection inside a transaction. Parameters are always written as `?`."""
+
+    def execute(self, sql: str, args: Sequence[Any] = (), /) -> Result: ...
+
+
+class Lock(Protocol):
+    def close(self) -> None: ...
+
+
+class Engine(Protocol):
+    name: str  # for messages, without any password
+
+    def prepare(self) -> None:
+        """Once, before anything else."""
+
+    @property
+    def connect(self) -> Any:
+        """A context manager that yields a connection and rolls back what was not committed."""
+
+    def begin_write(self, db: Any) -> None:
+        """Take the one write lock first, so that whatever is read afterwards stays true."""
+
+    def begin_read(self, db: Any) -> None:
+        """One consistent snapshot across several queries."""
+
+    def version(self, db: Database) -> int:
+        """0 for an empty database."""
+
+    def set_version(self, db: Database) -> None: ...
+
+    def holds_data(self, db: Database) -> bool:
+        """Whether an older version has left tables here."""
+
+    def statements(self, version: int) -> tuple[str, ...]:
+        """What brings the tables of this version up to date."""
+
+    def highest_event(self, db: Database) -> int:
+        """The highest event number ever used, which exposes a trail whose end was cut off."""
+
+    def claim_server(self) -> Lock:
+        """Allow one server per database. A crash must release it."""
+
+
+_TABLES = (
+    """CREATE TABLE IF NOT EXISTS evaluations (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  name TEXT NOT NULL,
+  logs_sha256 TEXT NOT NULL,
+  logs_fingerprint TEXT NOT NULL,
+  candidate_sha256 TEXT NOT NULL,
+  policy_toml TEXT NOT NULL,
+  rules_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed')),
+  verdict TEXT,
+  error TEXT,
+  report TEXT
+)""",
+    "CREATE INDEX IF NOT EXISTS by_logs ON evaluations (logs_fingerprint, candidate_sha256)",
+)
+
+# Applied once, on top of the v1 tables above, for new and old files alike.
+_V2 = (
+    "ALTER TABLE evaluations ADD COLUMN project TEXT NOT NULL DEFAULT 'default'",
+    "ALTER TABLE evaluations ADD COLUMN actor TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE evaluations ADD COLUMN primary_metric TEXT",
+    "CREATE INDEX by_project ON evaluations (project, seq)",
+    "CREATE TABLE projects (slug TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL)",
+    """CREATE TABLE keys (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL CHECK (role IN ('viewer', 'submitter', 'admin')),
+  secret_sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+)""",
+    """CREATE TABLE events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  hash TEXT NOT NULL
+)""",
+    "CREATE TRIGGER events_no_update BEFORE UPDATE ON events "
+    "BEGIN SELECT RAISE(ABORT, 'events are append-only'); END",
+    "CREATE TRIGGER events_no_delete BEFORE DELETE ON events "
+    "BEGIN SELECT RAISE(ABORT, 'events are append-only'); END",
+    """CREATE TABLE rollouts (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  evaluation_id TEXT NOT NULL UNIQUE REFERENCES evaluations (id),
+  project TEXT NOT NULL,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('running', 'rolled_back', 'completed', 'aborted')),
+  stage INTEGER NOT NULL,
+  plan TEXT NOT NULL,
+  metrics TEXT NOT NULL,
+  decision TEXT,
+  totals TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)""",
+    """CREATE TABLE rollout_history (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  rollout_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  stage INTEGER NOT NULL,
+  share REAL NOT NULL,
+  decision TEXT NOT NULL
+)""",
+    "CREATE INDEX history_by_rollout ON rollout_history (rollout_id, seq)",
+    """CREATE TABLE observations (
+  rollout_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  body_sha256 TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (rollout_id, key)
+)""",
+)
+
+_V3 = (
+    "CREATE INDEX events_by_subject ON events (subject, action)",
+    "CREATE INDEX by_first_use ON evaluations (logs_fingerprint, seq, status, rules_id)",
+    "CREATE INDEX by_candidate ON evaluations (logs_fingerprint, candidate_sha256, status, seq)",
+    "CREATE INDEX by_verdict ON evaluations (project, verdict)",
+    "CREATE INDEX unfinished ON evaluations (created_at) WHERE status = 'running'",
+    "DROP INDEX by_logs",
+)
+
+# A log cut from another one shares its budget and rules.
+_V4 = ("CREATE TABLE derived_logs (fingerprint TEXT PRIMARY KEY, parent TEXT NOT NULL)",)
+
+# The last event sent as an alert. Bookkeeping, not history, so it is outside the audit trail.
+_V5 = ("CREATE TABLE alert_position (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL)",)
+
+_V6 = ("ALTER TABLE evaluations ADD COLUMN signature TEXT",)
+
+# How many other people must approve a model before its rollout, and who did.
+_V7 = (
+    "ALTER TABLE projects ADD COLUMN approvals_needed INTEGER NOT NULL DEFAULT 0",
+    """CREATE TABLE approvals (
+  evaluation_id TEXT NOT NULL REFERENCES evaluations (id),
+  actor TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (evaluation_id, actor)
+)""",
+)
+
+# Release policies by name. A version is never changed or removed, only followed by another.
+_V8 = (
+    """CREATE TABLE policies (
+  project TEXT NOT NULL REFERENCES projects (slug),
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  policy_toml TEXT NOT NULL,
+  rules_id TEXT NOT NULL,
+  note TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project, name, version)
+)""",
+)
+
+# A role for routers, which report but change nothing, and the last report of each router. Reports
+# come every few seconds, so they are status, not history. What follows from them is an event.
+_V9 = (
+    """CREATE TABLE new_keys (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL CHECK (role IN ('viewer', 'router', 'submitter', 'admin')),
+  secret_sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+)""",
+    "INSERT INTO new_keys (id, name, role, secret_sha256, created_at, revoked_at) "
+    "SELECT id, name, role, secret_sha256, created_at, revoked_at FROM keys ORDER BY rowid",
+    "DROP TABLE keys",
+    "ALTER TABLE new_keys RENAME TO keys",
+    """CREATE TABLE router_reports (
+  rollout_id TEXT NOT NULL REFERENCES rollouts (id),
+  router TEXT NOT NULL,
+  name TEXT NOT NULL,
+  at TEXT NOT NULL,
+  state TEXT NOT NULL,
+  share REAL NOT NULL,
+  candidate INTEGER NOT NULL,
+  control INTEGER NOT NULL,
+  without_id INTEGER NOT NULL,
+  max_age REAL NOT NULL,
+  told INTEGER NOT NULL,
+  PRIMARY KEY (rollout_id, router)
+)""",
+)
+
+# A finished rollout may be watched against users who keep the old model: whether it is, the totals
+# of each period, and what they say.
+_V10 = (
+    "ALTER TABLE rollouts ADD COLUMN watching INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE rollouts ADD COLUMN periods TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE rollouts ADD COLUMN health TEXT",
+)
+
+# Judging the same model again on newer logs. `recheck_batches` remembers which files were dealt
+# with, so that the server need not read them again. It is bookkeeping, outside the audit trail.
+_V11 = (
+    "ALTER TABLE evaluations ADD COLUMN recheck_id TEXT",
+    "ALTER TABLE evaluations ADD COLUMN batch TEXT",
+    "ALTER TABLE evaluations ADD COLUMN look INTEGER",
+    "CREATE INDEX by_recheck ON evaluations (recheck_id, seq) WHERE recheck_id IS NOT NULL",
+    """CREATE TABLE rechecks (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  evaluation_id TEXT NOT NULL REFERENCES evaluations (id),
+  project TEXT NOT NULL,
+  name TEXT NOT NULL,
+  folder TEXT,
+  every_days INTEGER NOT NULL,
+  actor TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  late INTEGER NOT NULL DEFAULT 0,
+  stopped_at TEXT
+)""",
+    "CREATE INDEX rechecks_by_evaluation ON rechecks (evaluation_id)",
+    """CREATE TABLE recheck_batches (
+  recheck_id TEXT NOT NULL REFERENCES rechecks (id),
+  batch TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  error TEXT,
+  at TEXT NOT NULL,
+  PRIMARY KEY (recheck_id, batch)
+)""",
+)
+
+
+class Sqlite:
+    """One file. Nothing to install, and enough for a team on one server."""
+
+    def __init__(self, path: Path):
+        self.path, self.name = path, str(path)
+
+    def prepare(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as db:
+            # Changing the journal mode ignores the busy timeout, so a CLI and a server that start
+            # together on a new file need an explicit retry.
+            for attempt in range(100):
+                try:
+                    db.execute("PRAGMA journal_mode = WAL")
+                    return
+                except sqlite3.OperationalError:
+                    if attempt == 99:
+                        raise
+                    time.sleep(0.05)
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        try:
+            yield db
+        finally:
+            db.close()  # closing rolls back anything left uncommitted
+
+    def begin_write(self, db: sqlite3.Connection) -> None:
+        db.execute("BEGIN IMMEDIATE")
+
+    def begin_read(self, db: sqlite3.Connection) -> None:
+        db.execute("BEGIN")
+
+    def version(self, db: Database) -> int:
+        return int(db.execute("PRAGMA user_version").fetchone()[0])
+
+    def set_version(self, db: Database) -> None:
+        db.execute(f"PRAGMA user_version = {VERSION}")
+
+    def holds_data(self, db: Database) -> bool:
+        found = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'evaluations'")
+        return found.fetchone() is not None
+
+    def statements(self, version: int) -> tuple[str, ...]:
+        steps = (
+            (2, (*_TABLES, *_V2)),
+            (3, _V3),
+            (4, _V4),
+            (5, _V5),
+            (6, _V6),
+            (7, _V7),
+            (8, _V8),
+            (9, _V9),
+            (10, _V10),
+            (11, _V11),
+        )
+        return tuple(s for made, step in steps if version < made for s in step)
+
+    def highest_event(self, db: Database) -> int:
+        # AUTOINCREMENT remembers it, also after rows were deleted.
+        used = db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'events'").fetchone()
+        return int(used[0]) if used else 0
+
+    def claim_server(self) -> sqlite3.Connection:
+        """The OS drops the lock even if the process crashes."""
+        lock = sqlite3.connect(
+            self.path.with_name(self.path.name + "-server"),
+            timeout=0,
+            isolation_level=None,
+            check_same_thread=False,
+        )
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as exc:
+            lock.close()
+            raise DatabaseInUse(f"Another Hindsight server is already using {self.path}") from exc
+        return lock
