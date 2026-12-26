@@ -240,6 +240,9 @@ if route.counts:  # not for visitors without an id, or while Hindsight is silent
 **In JavaScript or TypeScript**, use the [kit for Node.js](../kits/javascript). It has the same router, reporter,
 explorer and logger, and gives every user the same model as the Python one.
 
+**In Java** 17 or newer, use the [kit for Java](../kits/java). It does the same, has no dependencies, and many threads
+can share it.
+
 **With a feature-flag tool** that speaks OpenFeature: Hindsight answers the OpenFeature Remote Evaluation Protocol
 (OFREP), for which there are ready providers in many languages. Give the provider the address of your Hindsight
 server and a `viewer` key. The flag's key is the rollout's id, the targeting key is the user's id, and the flag is

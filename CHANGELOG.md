@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0 (in progress)
+
+The database does not change.
+
+- A kit for Java 17 or newer: the router, reporter, explorer and decision logger, without dependencies. Every user meets
+  the same model as in the Python and JavaScript kits.
+
 ## 2.5.0 (26 December 2026)
 
 **Before you upgrade, stop every server and back up your database.** It is upgraded when 2.5.0 first opens it, and
