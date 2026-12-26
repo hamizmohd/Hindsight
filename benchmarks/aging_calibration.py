@@ -77,13 +77,14 @@ def run(world: World, trials: int, seed: int) -> Result:
             est, low, high, ready = ro._sequence(now[0], now[1], now[1], r, (alpha, alpha))
             w = (now[0].prod(axis=0) / now[0].sum(axis=0))[:, 0]
             se = (est - low) / np.sqrt((1 + r / w) * np.log((1 + w / r) / (2 * alpha) ** 2))
-            _, _, whole, enough = ro._sequence(
+            _, _, whole, _ = ro._sequence(
                 everything[0], everything[1], everything[1], r_all, (PLAN.alpha, PLAN.alpha)
             )
+            # Harm needs only enough units, as in judge_metrics.
             hits = {
-                "aged": ready & (high < 0),
+                "aged": (now[0].min(axis=0)[:, 0] >= ro.MIN_ARM_UNITS) & (high < 0),
                 "t": ready & (est + norm.isf(PLAN.alpha) * se < 0),
-                "average": enough & (whole < 0),
+                "average": (everything[0].min(axis=0)[:, 0] >= ro.MIN_ARM_UNITS) & (whole < 0),
             }
             for name, hit in hits.items():
                 first[name][hit & np.isinf(first[name])] = at

@@ -146,6 +146,22 @@ wrong, the rollout can no longer advance or complete, because the bad units stay
 not exist. Its rate is then bounded by a test for rare events that also stays valid however often you look.
 It uses a tenth of the error rate. In 2,000 simulated rollouts exactly at the limit, it passed wrongly in 0.05%.
 
+**When it may act.** A verdict needs at least 100 users in each group. To pass, a yes/no metric also needs about ten
+expected events, or the test for quiet metrics above, because silence can look like safety. A rollback needs no
+minimum number of events: while a small group fails next to a large healthy one, the expected number stays low however
+bad the new model is. The interval is an approximation and weakest when events are rare, so this rests on simulations
+and not on a proof.
+
+Measured at the limit, with a look after every 1,000 users and α = 5%, 2,000 rollouts per row
+(`python benchmarks/rollout_calibration.py`):
+
+| how often the event happens | false rollback | ordinary tests at every look |
+|---|---|---|
+| 5% | 3.2% | 38.9% |
+| 0.5% | 1.1% | 24.5% |
+| 0.1% | 0.4% | 16.6% |
+| 99.9% | 0.3% | 13.3% |
+
 Harm beyond the limit rolls back at once, and that is final. Moving up a stage always needs a person
 or your own automation to ask for it.
 

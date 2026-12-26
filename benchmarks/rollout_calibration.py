@@ -74,6 +74,8 @@ def run(world: World, trials: int, seed: int) -> Result:
         fail, passed = np.zeros(trials, bool), np.ones(trials, bool)
         naive_fail, naive_pass = np.zeros(trials, bool), np.ones(trials, bool)
         lead = np.zeros(trials)
+        both = (counts > 0).all(axis=0)
+        units = np.minimum(*(counts * both).sum(axis=-1)) >= ro.MIN_ARM_UNITS
         for j in range(m):
             alphas = (PLAN.alpha, PLAN.alpha / m)
             est, low, high, ready = ro._sequence(counts, sums[:, j], sums[:, j], r, alphas)
@@ -82,7 +84,7 @@ def run(world: World, trials: int, seed: int) -> Result:
             w = np.maximum(w, 1e-9)
             se = (est - low) / np.sqrt((1 + r / w) * np.log((1 + w / r) / (2 * PLAN.alpha) ** 2))
             with np.errstate(invalid="ignore"):
-                fail |= ready & (high < 0)
+                fail |= units & (high < 0)  # as in judge_metrics
                 passed &= ready & (low > 0)
                 naive_fail |= ready & (est + z_fail * se < 0)
                 naive_pass &= ready & (est - z_pass * se > 0)
@@ -144,6 +146,8 @@ def main() -> None:
         "one metric": World(),
         "two metrics": World((0.05, 0.2), (0.0, 0.0)),
         "rare events (0.5%)": World((0.005,)),
+        "very rare events (0.1%)": World((0.001,)),
+        "nearly always (99.9%)": World((0.999,)),
         "baseline drifts between stages": World(drift=True),
     }
     for i, (name, world) in enumerate(nulls.items()):
@@ -154,10 +158,16 @@ def main() -> None:
         )
     print("\nReal harm")
     print(f"{'world':34}{'detected':>11}{'median units to rollback':>28}")
-    for i, (name, effect) in enumerate(
-        (("5% -> 3% conversion", -0.02), ("5% -> 4%", -0.01), ("5% -> 4.5%", -0.005))
+    for i, (name, world) in enumerate(
+        (
+            ("5% -> 3% conversion", World(effects=(-0.02,))),
+            ("5% -> 4%", World(effects=(-0.01,))),
+            ("5% -> 4.5%", World(effects=(-0.005,))),
+            ("99.9% -> 97% delivered", World((0.999,), (-0.029,))),
+            ("99.9% -> 90%", World((0.999,), (-0.099,))),
+        )
     ):
-        x = run(World(effects=(effect,)), args.trials, args.seed + 10 + i)
+        x = run(world, args.trials, args.seed + 10 + i)
         print(f"{name:34}{x.rollback:>11.3f}{x.median_units:>28,.0f}")
     print("\nReal gain")
     x = run(World(effects=(0.01,)), args.trials, args.seed + 20)
