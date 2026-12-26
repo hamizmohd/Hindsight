@@ -184,6 +184,14 @@ def _sections(item: dict[str, Any]) -> list[tuple[str, str | Table]]:
                 ),
             )
         )
+    elif not report.get("kind"):
+        # A harm that began late can hide in the average, so silence would read as an all-clear.
+        out.append(
+            (
+                "Does the gain hold over time?",
+                "Not checked. Add a [drift] table to the policy if the log is in time order.",
+            )
+        )
     if recent:
         text = " ".join([*recent["findings"], *recent["notes"]])
         out.append(

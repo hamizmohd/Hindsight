@@ -71,6 +71,8 @@ def _print(report: dict[str, Any]) -> None:
         print(f"\nSecond opinions on {views['metric']}: {views['finding']}")
         for o in views["opinions"][1:]:
             print(f"  {METHODS[o['method']]:<26} {o['estimate']:+.5f}{'  differs' * o['differs']}")
+    if not report.get("kind") and not (report.get("drift") or {}).get("over_time"):
+        print("\nNot checked: whether the gain has faded along the log. See [drift] in the policy.")
     print("\nEvidence checks")
     for c in report["checks"]:
         print(f"  {'ok  ' if c['passed'] else 'FAIL'} {c['name']}: {c['detail']}")
@@ -504,7 +506,11 @@ def _replay(args: argparse.Namespace) -> int:
         for line in result["differences"][:10]:
             print(f"  {line}")
         if result["version"] != result["recorded_version"]:
-            print(f"Recorded by version {result['recorded_version']}, this is {result['version']}.")
+            print(
+                f"Recorded by version {result['recorded_version']}, this is {result['version']}. "
+                "Versions can calculate differently, so this alone does not mean that the record "
+                "was changed. Repeat it with the version that recorded it."
+            )
     return 1 if result["differences"] else 0
 
 

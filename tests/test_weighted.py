@@ -46,13 +46,39 @@ def test_matches_the_engine_snips_and_ips(make_policy):
             assert (a.estimate, a.se, a.low, a.high) == pytest.approx(
                 (b.estimate, b.se, b.low, b.high)
             )
-        assert ours.dr == ours.snips
+        assert (ours.dr.estimate, ours.dr.se, ours.dr.high) == (
+            ours.snips.estimate,
+            ours.snips.se,
+            ours.snips.high,
+        )
+        assert ours.dr.low <= ours.snips.low  # yes/no results get the safer bound
         assert ours.logged_mean == pytest.approx(theirs.logged_mean)
     d, e = mine.diagnostics, engine.diagnostics
     assert d.events == e.events
     assert d.effective_sample == pytest.approx(e.effective_sample)
     assert d.max_weight_share == pytest.approx(e.max_weight_share)
     assert d.independent_units == e.independent_units
+
+
+def test_rare_failures_at_the_limit_are_not_passed_too_often():
+    # Failures rise from 0.3% to 1.3% where the candidate acts, exactly the limit. The usual
+    # interval passed 12% of such logs, where 5% is allowed.
+    share, more, n, logs = 0.06, 0.01, 10_000, 300
+    limit = -more * (1 - share)
+    failed = Metric(name="failed", role="primary", direction="decrease", min_improvement=limit)
+    policy = ReleasePolicy(
+        name="rare", metrics=(failed,), statistics=Statistics(candidate_budget=1)
+    )
+    passed = usual = 0
+    for seed in range(logs):
+        rng = np.random.default_rng(seed)
+        taken = rng.random(n) < share
+        y = (rng.random(n) < np.where(taken, 0.003 + more, 0.003)).astype(float)
+        metric = accumulate(policy, taken / share, y[:, None]).estimates.metrics[0]
+        passed += metric.dr.low > limit
+        usual += metric.snips.low > limit
+    assert passed / logs <= 0.075  # 4.4% in 800 logs; the rest is room for chance
+    assert usual / logs > 0.075  # so this world does show the fault
 
 
 def test_hand_computed_values_and_sign(make_policy):

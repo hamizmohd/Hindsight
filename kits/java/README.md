@@ -11,7 +11,7 @@ mvn -f hindsight/kits/java install
 <dependency>
   <groupId>io.github.hamizmohd</groupId>
   <artifactId>hindsight-kit</artifactId>
-  <version>2.7.1</version>
+  <version>2.8.0</version>
 </dependency>
 ```
 

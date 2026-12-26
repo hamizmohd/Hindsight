@@ -190,4 +190,13 @@ def watch(
     said = next((p for p in reversed(seen[-2:]) if p.word != "unclear"), seen[-1])
     if said.word == "good" and _looks_weak(metrics, periods[-1], seen[-1]):
         return Health("unclear", WEAKER, seen)
-    return Health(said.word, _reason(said.word, said), seen)
+    reason = _reason(said.word, said)
+    harmed = [m.name for p in seen[-2:] for m in p.metrics if m.outcome == "fail"]
+    if said.word == "mismatch" and harmed:
+        # Not proof while the split is wrong, but nobody may read this as a router problem only.
+        names = " and ".join(dict.fromkeys(harmed))
+        reason += (
+            f" What was measured is clearly worse than allowed: {names}."
+            " Treat the new model as harmful until the split is right."
+        )
+    return Health(said.word, reason, seen)

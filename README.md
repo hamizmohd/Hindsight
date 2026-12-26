@@ -262,7 +262,8 @@ The same check is a button on the New evaluation page.
 ## Confirm a verdict
 
 Download a report as JSON. Anyone with that file and the original data can recompute it, without your
-server or its database. Exit code 0 means every number was reproduced, 1 means something differs:
+server or its database. Exit code 0 means every number was reproduced, 1 means something differs.
+Use the version named in the report, because versions can calculate differently:
 
 ```
 hindsight replay hindsight-1a2b3c4d.json --logs demo/logs.csv --candidate demo/candidate.csv

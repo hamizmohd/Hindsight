@@ -183,7 +183,9 @@ def _decisions_needed(policy: ReleasePolicy, est: Estimates, outcomes: list[str]
         margin = m.dr.estimate - metric.min_improvement
         if margin <= 0:
             return None
-        worst = max(worst, est.diagnostics.decisions * (z * m.dr.se / margin) ** 2)
+        upper = m.dr.high - m.dr.estimate
+        wider = (m.dr.estimate - m.dr.low) / upper if upper > 0 else 1.0  # rare yes/no results
+        worst = max(worst, est.diagnostics.decisions * (z * m.dr.se * wider / margin) ** 2)
     if not worst or worst > 1e12:
         return None
     return max(math.ceil(worst), est.diagnostics.decisions + 1)

@@ -4,17 +4,18 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from scipy import stats
+from scipy import optimize, stats
 
 from hindsight import segments
 from hindsight.config import Metric, ReleasePolicy, Segments, Statistics
-from hindsight.data import ArraySource
+from hindsight.data import ArraySource, Batch, hash_ints
 from hindsight.engine import _RewardModel, estimate
 from hindsight.errors import ContractError
 from hindsight.gate import Verdict, evaluate
 from hindsight.simulate import simulate, true_uplift
 
 NAMES = ("a", "b", "c", "d")
+SEEDS = range(300)
 
 
 def policy_with(limit=-0.02, minimum=500, columns=("g",), guard_limit=None, **stats_kw):
@@ -88,7 +89,18 @@ def test_group_estimates_match_a_direct_calculation():
             half = stats.t.ppf(1 - critical_alpha, len(used) - 1) * se
             got = group.metrics[m]
             assert got.estimate == pytest.approx(gain[inside].mean())
-            assert got.low == pytest.approx(gain[inside].mean() - half)
+            # The bound where the estimate is exactly `critical` standard errors away, with the
+            # variance of a yes/no result at the bound instead of at the estimate.
+            mean = dr[inside, m].mean()
+            bad = 1 - mean if sign > 0 else mean
+            z, spread = half / se, (w[inside] ** 2).sum() / inside.sum() ** 2
+
+            def excess(d, bad=bad, z=z, se=se, spread=spread):
+                extra = (bad + d) * (1 - bad - d) - bad * (1 - bad)
+                return d * d - z * z * (se * se + spread * extra)
+
+            margin = optimize.brentq(excess, half / 2, 1)
+            assert got.low == pytest.approx(gain[inside].mean() - max(margin, half))
             assert got.high == pytest.approx(gain[inside].mean() + half)
 
 
@@ -207,6 +219,77 @@ def test_a_group_without_enough_events_is_not_judged():
     data = replace(sim.data, outcomes=y)
     est = estimate(ArraySource(grouped(replace(sim, data=data), codes).data), policy_with())
     assert [g.metrics[0].outcome != "not_judged" for g in est.segments] == [True, False]
+
+
+def rare(n, seed, share, old, new, codes=None):
+    """The old system rarely took action 1, and the candidate always does. `new` may be per row."""
+    rng = np.random.default_rng(seed)
+    action = (rng.random(n) < share).astype(int)
+    bad = rng.random(n) < np.where(action == 1, new, old)
+    return Batch(
+        rng.normal(size=(n, 2)),
+        action,
+        np.where(action == 1, share, 1 - share),
+        np.column_stack([rng.random(n) < 0.2, bad]).astype(float),
+        np.tile([0.0, 1.0], (n, 1)),
+        hash_ints(np.arange(n)),
+        None if codes is None else codes.reshape(-1, 1),
+        () if codes is None else (NAMES,),
+    )
+
+
+def rare_policy(limit, group_limit=None):
+    return ReleasePolicy(
+        name="rare",
+        metrics=(
+            Metric(name="converted", role="primary", min_improvement=-1.0),
+            Metric(
+                name="failed",
+                role="guardrail",
+                direction="decrease",
+                min_improvement=limit,
+                segment_min_improvement=group_limit,
+            ),
+        ),
+        segments=Segments(columns=("g",) if group_limit is not None else ()),
+        statistics=Statistics(candidate_budget=1),
+    )
+
+
+def test_a_rare_failure_at_its_limit_is_not_approved_too_often():
+    # 0.3% fail today and 1.3% with the new model, which is exactly the limit. A lucky log shows
+    # few failures and so a small standard error. That used to approve 10% instead of 5%.
+    policy = rare_policy(-0.01 * 0.94)  # against the log, where 6% already took the new action
+    reports = [evaluate(ArraySource(rare(10_000, s, 0.06, 0.003, 0.013)), policy) for s in SEEDS]
+    # In 4,800 trials it was 4.0%; the rest is room for chance in these 300.
+    assert sum(r.verdict is Verdict.APPROVE for r in reports) / len(reports) <= 0.075
+
+
+def test_a_rare_failure_that_disappears_can_still_be_proven():
+    policy = rare_policy(-0.01)
+    report = evaluate(ArraySource(rare(40_000, 1, 0.1, 0.01, 0.0)), policy)
+    assert report.verdict is Verdict.APPROVE
+
+
+def test_clear_harm_in_a_group_blocks_although_the_group_has_few_events():
+    # Failures rise from 0.1% to 12% for 800 users. The average hardly moves.
+    verdicts, few = [], 0
+    for seed in range(20):
+        codes = random_groups(20_000, [96, 4], 900 + seed)
+        data = rare(20_000, seed, 0.2, 0.001, np.where(codes == 1, 0.12, 0.001), codes)
+        few += data.outcomes[codes == 1, 1].sum() < 20  # too few to call the group fine
+        verdicts.append(evaluate(ArraySource(data), rare_policy(-0.02, -0.02)).verdict)
+    assert few >= 5
+    assert verdicts.count(Verdict.BLOCK) >= 18
+
+
+def test_few_events_never_prove_that_a_group_is_fine():
+    codes = random_groups(20_000, [9, 1], 5)
+    data = rare(20_000, 5, 0.5, 0.004, 0.004, codes)
+    assert 5 <= data.outcomes[codes == 1, 1].sum() < 20
+    small = by_value(estimate(ArraySource(data), rare_policy(-0.02, -0.02)).segments)[("g", "b")]
+    assert small.metrics[1].low > -0.02  # it looks fine
+    assert small.metrics[1].outcome == "not_judged"  # and is not called that
 
 
 def test_rare_values_are_pooled_into_other():

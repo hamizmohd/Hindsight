@@ -4,6 +4,9 @@ Pass 1 discovers the values of every segment column. Pass 2 reduces the doubly r
 to bucket x group sums, from which each group gets the same delete-one-bucket jackknife as the
 overall effect. All judged group x metric tests share the error rate (Bonferroni), so looking at
 many groups does not by itself produce a block.
+
+Few events must not hide harm. A small group shows few cases even when a problem has become a
+hundred times as common, so harm may be reported on fewer events than "this group is fine".
 """
 
 from __future__ import annotations
@@ -11,16 +14,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+import numpy.typing as npt
 
 from .config import ReleasePolicy
 from .data import Batch, Float, Int
 from .errors import ContractError
-from .quantiles import t_ppf
+from .quantiles import harm_margin, t_ppf
 
+Bool = npt.NDArray[np.bool_]
 MAX_VALUES = 50  # per column; the rest are pooled
 OTHER = "(other)"
 MIN_BUCKETS = 30  # a jackknife over fewer occupied buckets is not trustworthy
 MIN_EFFECTIVE_SAMPLE = 100.0
+MIN_HARM_EVENTS = 5  # to call a group harmed; calling it fine needs evidence.min_events
 BALANCE_Z = 4.0
 MAX_CELLS = 8_000_000  # buckets x groups x (metrics + 2) float64 values (64 MB)
 
@@ -137,7 +143,8 @@ class SegmentStats:
         se = float(np.sqrt((buckets - 1) / buckets * ((replicates - replicates.mean()) ** 2).sum()))
         return bool(abs(gap) <= self.policy.evidence.max_balance_gap or abs(gap) <= BALANCE_Z * se)
 
-    def results(self) -> tuple[Group, ...]:
+    def results(self, least: Float, most: Float, two_values: Bool) -> tuple[Group, ...]:
+        """The smallest and largest value of each metric, and whether it has only those two."""
         if not self.columns:
             return ()
         policy = self.policy
@@ -146,10 +153,9 @@ class SegmentStats:
         for g in range(len(self.groups)):
             if self._judgeable(g):
                 for m, metric in enumerate(policy.metrics):
-                    judged[g, m] = (
-                        metric.segment_min_improvement is not None
-                        and events[g, m] >= policy.evidence.min_events
-                    )
+                    judged[g, m] = metric.segment_min_improvement is not None and events[
+                        g, m
+                    ] >= min(MIN_HARM_EVENTS, policy.evidence.min_events)
         alpha = policy.statistics.effective_alpha / max(int(judged.sum()), 1)
 
         out = []
@@ -167,11 +173,23 @@ class SegmentStats:
                 point = float(metric.sign * total[m] / n)
                 low = high = None
                 if critical is not None:
-                    low, high = point - critical * float(se[m]), point + critical * float(se[m])
+                    margin = critical * float(se[m])
+                    if two_values[m]:
+                        size = float(most[m] - least[m])
+                        seen = self._differ[0, g, m] / n + float(total[m]) / n / size
+                        rate = 1 - seen if metric.sign > 0 else seen
+                        inflation = float(self._weight_sq[g]) / float(n) ** 2
+                        margin = size * harm_margin(
+                            critical, float(se[m]) / size, float(rate), inflation
+                        )
+                    low, high = point - margin, point + critical * float(se[m])
                 limit = metric.segment_min_improvement
                 outcome = "not_judged"
                 if judged[g, m] and limit is not None and low is not None and high is not None:
-                    outcome = "pass" if low > limit else "fail" if high < limit else "uncertain"
+                    if high < limit:
+                        outcome = "fail"
+                    elif events[g, m] >= policy.evidence.min_events:
+                        outcome = "pass" if low > limit else "uncertain"
                 results.append(GroupMetric(metric.name, point, low, high, limit, outcome))
             weight_sq = self._weight_sq[g]
             effective = float(self._weight[:, g].sum() ** 2 / weight_sq) if weight_sq > 0 else 0.0

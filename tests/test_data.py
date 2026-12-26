@@ -228,8 +228,11 @@ def test_v1_policies_keep_their_rules_id_and_verdict(tmp_path, monkeypatch):
     report = evaluate(FileSource(logs, cand, policy), policy).to_dict()
     assert report["verdict"] == "approve" and report["segments"] == []
     # Estimates recorded from the v1 code on the same seed: extra demo columns changed nothing.
-    low = [m["dr"]["low"] for m in report["metrics"]]
-    assert low == pytest.approx([0.04772285967764552, -0.001398683819183045], rel=1e-9)
+    effects = [m["dr"] for m in report["metrics"]]
+    v1_low = [2 * e["estimate"] - e["high"] for e in effects]  # v1's interval was symmetric
+    assert v1_low == pytest.approx([0.04772285967764552, -0.001398683819183045], rel=1e-9)
+    # Since 2.8.0 the bound allows for rare yes/no results. It may only become more careful.
+    assert all(e["low"] <= old + 1e-12 for e, old in zip(effects, v1_low, strict=True))
 
 
 @pytest.mark.parametrize(

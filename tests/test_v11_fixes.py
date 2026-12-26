@@ -272,6 +272,18 @@ def test_replay_notices_a_changed_number_and_a_changed_verdict(record, files, tm
     assert replayed({**record, "report": {**record["report"], "verdict": "block"}}, files, tmp_path)
 
 
+def test_replay_does_not_blame_the_record_for_another_version(record, files, tmp_path, capsys):
+    report = json.loads(json.dumps(record["report"]))
+    report["metrics"][0]["dr"]["low"] -= 0.01
+    assert replayed({**record, "report": report}, files, tmp_path) == 1
+    assert "Versions can calculate differently" not in capsys.readouterr().out
+    report["version"] = "2.7.1-other"
+    assert replayed({**record, "report": report}, files, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "Recorded by version 2.7.1-other" in out
+    assert "does not mean that the record was changed" in out
+
+
 def test_replay_refuses_other_files_and_old_records(record, files, tmp_path, capsys):
     assert replayed({**record, "logs_sha256": "0" * 64}, files, tmp_path) == 3
     report = {k: v for k, v in record["report"].items() if k != "inputs"}

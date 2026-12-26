@@ -1,7 +1,7 @@
 # Roadmap
 
 Version 1 answered one question well: may this model go live? The work since removes the reasons why a team
-could not use it. Version 2.7.1 has everything that is ticked below. Each milestone closes a gap named in
+could not use it. Version 2.8.0 has everything that is ticked below. Each milestone closes a gap named in
 [COMPARISON.md](COMPARISON.md) or found while preparing real logs.
 
 Two rules hold throughout: everything stays free and runs on your own computer, and nothing ships without a
@@ -43,6 +43,7 @@ Hindsight says what the share should be. Something has to send the users.
 - [x] Ready settings for nginx (2.7.0)
 - [ ] The same for other common proxies
 - [x] A check that the router really followed
+- [ ] Notice sooner when harm begins late in a long rollout
 
 ## 5. Other languages
 

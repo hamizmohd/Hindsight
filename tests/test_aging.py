@@ -82,6 +82,16 @@ def test_a_wrong_split_is_not_judged():
     assert "router" in watch(PLAN, CONV, [lost], HOLD).reason
 
 
+def test_a_wrong_split_does_not_hide_harm():
+    lost = Period(arm(30_000, 1500), arm(2_000, 200))
+    fine = Period(arm(30_000, 3000), arm(2_000, 200))
+    for periods in ([lost], [BAD, fine]):  # measured now, or in the period before
+        health = watch(PLAN, CONV, periods, HOLD)
+        assert health.word == "mismatch"
+        assert "clearly worse than allowed: converted" in health.reason
+    assert "clearly worse" not in watch(PLAN, CONV, [fine], HOLD).reason
+
+
 def test_every_metric_must_be_good_and_one_bad_one_is_enough():
     two = (*CONV, LiveMetric("complained", -1.0, -0.01))
     c, t = 38_000, 2_000
