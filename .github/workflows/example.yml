@@ -1,0 +1,36 @@
+# Publishes the recorded example on GitHub Pages. In the repository's settings, the source of Pages must be GitHub Actions.
+name: Online example
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install ".[dev]"
+      - run: python examples/online/build.py --out _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+  publish:
+    needs: record
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v5
