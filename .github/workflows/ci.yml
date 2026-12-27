@@ -50,7 +50,14 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy
-      - run: pytest -n auto
+      - run: pytest -n auto ${{ matrix.os == 'ubuntu-latest' && matrix.python == '3.13' && '--cov --cov-report=' || '' }}
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        with:
+          name: coverage-files
+          path: .coverage*
+          include-hidden-files: true
+          if-no-files-found: error
   postgres:
     runs-on: ubuntu-latest
     strategy:
@@ -71,9 +78,102 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e ".[dev]"
-      - run: pytest -n auto
+      - run: pytest -n auto ${{ matrix.server == '18' && '--cov --cov-report=' || '' }}
         env:
           HINDSIGHT_TEST_POSTGRES: postgresql://postgres:ci@localhost:5432/postgres
+      - uses: actions/upload-artifact@v7
+        if: matrix.server == '18'
+        with:
+          name: coverage-postgres
+          path: .coverage*
+          include-hidden-files: true
+          if-no-files-found: error
+  coverage:
+    # Files and PostgreSQL are tested by different jobs, so only both together show what no test reaches.
+    needs: [test, postgres]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install coverage
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: measured
+      - run: coverage combine measured/*
+      # Raise the minimum when the value rises. Never lower it to make a change pass.
+      - run: coverage report --sort=cover --fail-under=90
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build
+      - run: twine check --strict dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: dist/*.whl
+          if-no-files-found: error
+  clean-install:
+    # As a newcomer gets it: only the built package, without this repository next to it.
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+      - name: Install it in an environment of its own
+        run: |
+          python -m venv clean
+          if [ -d clean/bin ]; then bin=clean/bin; else bin=clean/Scripts; fi
+          echo "$PWD/$bin" >> "$GITHUB_PATH"
+          "$bin/python" -m pip install ./*.whl
+          "$bin/python" -m pip check
+      - name: From a demo to a verdict
+        run: |
+          expect() {
+            code=0
+            hindsight demo "$1" --out "$1"
+            hindsight evaluate --logs "$1/logs.csv" --candidate "$1/candidate.csv" --policy "$1/policy.toml" || code=$?
+            if [ "$code" != "$2" ]; then echo "::error::$1 ended with exit code $code, not $2"; exit 1; fi
+          }
+          expect better 0
+          expect hidden-harm 1
+          hindsight audit verify
+      - name: The dashboard starts and has its pages
+        run: |
+          hindsight serve --port 8399 & server=$!
+          for i in $(seq 30); do curl -fs localhost:8399/healthz && break; sleep 1; done
+          curl -fs localhost:8399/ | grep -q "<title>"
+          curl -fs -o /dev/null localhost:8399/static/app.js
+          kill $server
+      - uses: actions/checkout@v7
+        with:
+          path: repository
+      # With the database from above, so that this check does not print the warning about a new one.
+      - uses: ./repository
+        id: gate
+        with:
+          logs: better/logs.csv
+          candidate: better/candidate.csv
+          policy: better/policy.toml
+      - run: test "${{ steps.gate.outputs.verdict }}" = approve
   image:
     runs-on: ubuntu-latest
     steps:
