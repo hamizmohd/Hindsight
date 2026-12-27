@@ -1,0 +1,434 @@
+{
+ "script": "stress.py",
+ "version": "2.8.0",
+ "code": "9fe8e29c85ba",
+ "trials": 2000,
+ "seed": 2000000,
+ "alpha": 0.05,
+ "results": [
+  {
+   "case": "yes/no, rare",
+   "log_accepted": 0.996,
+   "approved": 0.0245,
+   "blocked": 0.02,
+   "error": 0.006775443882137908,
+   "above": false
+  },
+  {
+   "case": "yes/no, rare, unchanged",
+   "log_accepted": 0.9975,
+   "approved": 0.0285,
+   "blocked": 0.0205,
+   "error": 0.00729264219607681,
+   "above": false
+  },
+  {
+   "case": "yes/no, rare conversion",
+   "log_accepted": 0.9975,
+   "approved": 0.0225,
+   "blocked": 0.0245,
+   "error": 0.006775443882137908,
+   "above": false
+  },
+  {
+   "case": "yes/no, rare conversion falls",
+   "log_accepted": 0.996,
+   "approved": 0.0255,
+   "blocked": 0.029,
+   "error": 0.0073544413248050325,
+   "above": false
+  },
+  {
+   "case": "yes/no, near-certain success",
+   "log_accepted": 0.9955,
+   "approved": 0.03,
+   "blocked": 0.026,
+   "error": 0.007476314600122175,
+   "above": false
+  },
+  {
+   "case": "yes/no, near-certain failure",
+   "log_accepted": 0.998,
+   "approved": 0.027,
+   "blocked": 0.0345,
+   "error": 0.007998835402732076,
+   "above": false
+  },
+  {
+   "case": "part moves, 50%",
+   "log_accepted": 0.9945,
+   "approved": 0.04,
+   "blocked": 0.0155,
+   "error": 0.008588289701681004,
+   "above": false
+  },
+  {
+   "case": "part moves, 20%",
+   "log_accepted": 0.998,
+   "approved": 0.0175,
+   "blocked": 0.021,
+   "error": 0.00628408523175808,
+   "above": false
+  },
+  {
+   "case": "part moves, 10%",
+   "log_accepted": 0.9945,
+   "approved": 0.0175,
+   "blocked": 0.018,
+   "error": 0.005826839692320358,
+   "above": false
+  },
+  {
+   "case": "part moves, 10%, rarer action",
+   "log_accepted": 0.995,
+   "approved": 0.021,
+   "blocked": 0.012,
+   "error": 0.00628408523175808,
+   "above": false
+  },
+  {
+   "case": "part moves, 5%",
+   "log_accepted": 0.997,
+   "approved": 0.011,
+   "blocked": 0.0175,
+   "error": 0.005746803894339879,
+   "above": false
+  },
+  {
+   "case": "part moves, 10%, conversion",
+   "log_accepted": 0.994,
+   "approved": 0.022,
+   "blocked": 0.0195,
+   "error": 0.006428680486693984,
+   "above": false
+  },
+  {
+   "case": "part moves, near-certain success",
+   "log_accepted": 0.9945,
+   "approved": 0.023,
+   "blocked": 0.016,
+   "error": 0.006569801884379772,
+   "above": false
+  },
+  {
+   "case": "part moves, common elsewhere",
+   "log_accepted": 0.9945,
+   "approved": 0.0175,
+   "blocked": 0.0205,
+   "error": 0.006210409310182381,
+   "above": false
+  },
+  {
+   "case": "part moves, larger costs there",
+   "log_accepted": 0.9945,
+   "approved": 0.0015,
+   "blocked": 0.0045,
+   "error": 0.0029333775413335392,
+   "above": false
+  },
+  {
+   "case": "users, 20 decisions",
+   "log_accepted": 0.9955,
+   "approved": 0.0255,
+   "blocked": 0.0145,
+   "error": 0.006908791486215227,
+   "above": false
+  },
+  {
+   "case": "users, 100 decisions",
+   "log_accepted": 0.999,
+   "approved": 0.0165,
+   "blocked": 0.003,
+   "error": 0.005583033422790876,
+   "above": false
+  },
+  {
+   "case": "users, 150 users",
+   "log_accepted": 0.9965,
+   "approved": 0.022,
+   "blocked": 0.0025,
+   "error": 0.006428680486693984,
+   "above": false
+  },
+  {
+   "case": "users, 400 users, common",
+   "log_accepted": 0.997,
+   "approved": 0.043,
+   "blocked": 0.021,
+   "error": 0.008890604073964827,
+   "above": false
+  },
+  {
+   "case": "users, 100 decisions, success",
+   "log_accepted": 0.999,
+   "approved": 0.0125,
+   "blocked": 0.002,
+   "error": 0.004869278694016189,
+   "above": false
+  },
+  {
+   "case": "users, same action each time",
+   "log_accepted": 0.9975,
+   "approved": 0.0195,
+   "blocked": 0.013,
+   "error": 0.006060133315365266,
+   "above": false
+  },
+  {
+   "case": "users, 20 decisions, cost",
+   "log_accepted": 0.998,
+   "approved": 0.013,
+   "blocked": 0.0125,
+   "error": 0.004964452114785679,
+   "above": false
+  },
+  {
+   "case": "count, rare",
+   "log_accepted": 0.9965,
+   "approved": 0.0265,
+   "blocked": 0.0145,
+   "error": 0.007039340750382808,
+   "above": false
+  },
+  {
+   "case": "count, rare, part moves",
+   "log_accepted": 0.9945,
+   "approved": 0.0155,
+   "blocked": 0.015,
+   "error": 0.005413956760078529,
+   "above": false
+  },
+  {
+   "case": "money, cost, wide",
+   "log_accepted": 0.9955,
+   "approved": 0.0065,
+   "blocked": 0.0145,
+   "error": 0.005239060201982795,
+   "above": false
+  },
+  {
+   "case": "money, cost, rare",
+   "log_accepted": 0.998,
+   "approved": 0.003,
+   "blocked": 0.01,
+   "error": 0.00436072471041225,
+   "above": false
+  },
+  {
+   "case": "money, cost, huge values",
+   "log_accepted": 0.9985,
+   "approved": 0.0015,
+   "blocked": 0.0055,
+   "error": 0.0032413416666559544,
+   "above": false
+  },
+  {
+   "case": "money, cost, part moves",
+   "log_accepted": 0.9945,
+   "approved": 0.0005,
+   "blocked": 0.0105,
+   "error": 0.004467284611483805,
+   "above": false
+  },
+  {
+   "case": "money, revenue, huge values",
+   "log_accepted": 0.9985,
+   "approved": 0.0055,
+   "blocked": 0.0,
+   "error": 0.0032413416666559544,
+   "above": false
+  },
+  {
+   "case": "metrics, 5 rare guardrails",
+   "log_accepted": 0.9905,
+   "approved": 0.0,
+   "blocked": 0.098,
+   "error": 0.013030388973472742,
+   "above": true
+  },
+  {
+   "case": "budget of 3, rare",
+   "log_accepted": 0.996,
+   "approved": 0.0075,
+   "blocked": 0.001,
+   "error": 0.0037812636776612127,
+   "above": false
+  },
+  {
+   "case": "budget of 3, part moves",
+   "log_accepted": 0.9945,
+   "approved": 0.0005,
+   "blocked": 0.0025,
+   "error": 0.0021886057205444754,
+   "above": false
+  },
+  {
+   "case": "budget of 20, rare",
+   "log_accepted": 0.996,
+   "approved": 0.0015,
+   "blocked": 0.0,
+   "error": 0.0016961362563190493,
+   "above": false
+  },
+  {
+   "case": "groups, 5 common",
+   "log_accepted": 0.997,
+   "approved": 0.0,
+   "blocked": 0.0365,
+   "error": 0.008218893733343922,
+   "above": false
+  },
+  {
+   "case": "groups, 20 rare failures",
+   "log_accepted": 0.9965,
+   "approved": 0.0,
+   "blocked": 0.0,
+   "error": 0.00098,
+   "above": false
+  },
+  {
+   "case": "groups, 20 rare conversions",
+   "log_accepted": 0.9965,
+   "approved": 0.0,
+   "blocked": 0.0,
+   "error": 0.00098,
+   "above": false
+  },
+  {
+   "case": "groups, 50 rare conversions",
+   "log_accepted": 0.998,
+   "approved": 0.0,
+   "blocked": 0.0,
+   "error": 0.00098,
+   "above": false
+  },
+  {
+   "case": "groups, 20 revenue",
+   "log_accepted": 0.9965,
+   "approved": 0.0,
+   "blocked": 0.0,
+   "error": 0.00098,
+   "above": false
+  },
+  {
+   "case": "groups, 10, users, conversions",
+   "log_accepted": 0.9975,
+   "approved": 0.0,
+   "blocked": 0.0005,
+   "error": 0.00098,
+   "above": false
+  },
+  {
+   "case": "groups, 20 near-certain failures",
+   "log_accepted": 0.9965,
+   "approved": 0.0,
+   "blocked": 0.0,
+   "error": 0.00098,
+   "above": false
+  },
+  {
+   "case": "pair, near-certain",
+   "log_accepted": 0.994,
+   "wrong_winner": 0.027,
+   "rarely_logged_wins": 0.012,
+   "error": 0.007103614347640221,
+   "above": false
+  },
+  {
+   "case": "pair, part moves",
+   "log_accepted": 0.9935,
+   "wrong_winner": 0.007,
+   "rarely_logged_wins": 0.0025,
+   "error": 0.0036539678159502173,
+   "above": false
+  },
+  {
+   "case": "pair, cost",
+   "log_accepted": 0.994,
+   "wrong_winner": 0.008,
+   "rarely_logged_wins": 0.003,
+   "error": 0.003904288513929267,
+   "above": false
+  },
+  {
+   "case": "pair, revenue",
+   "log_accepted": 0.994,
+   "wrong_winner": 0.008,
+   "rarely_logged_wins": 0.005,
+   "error": 0.003904288513929267,
+   "above": false
+  },
+  {
+   "case": "pair, users",
+   "log_accepted": 0.9925,
+   "wrong_winner": 0.0,
+   "rarely_logged_wins": 0.0,
+   "error": 0.00098,
+   "above": false
+  },
+  {
+   "case": "pair, five candidates",
+   "log_accepted": 0.988,
+   "wrong_winner": 0.0225,
+   "rarely_logged_wins": 0.002,
+   "error": 0.006499661145013639,
+   "above": false
+  },
+  {
+   "case": "lists, rare, all positions",
+   "log_accepted": 0.9965,
+   "approved": 0.0345,
+   "blocked": 0.027,
+   "error": 0.007998835402732076,
+   "above": false
+  },
+  {
+   "case": "lists, rare clicks",
+   "log_accepted": 0.9965,
+   "approved": 0.024,
+   "blocked": 0.0335,
+   "error": 0.007886138611513242,
+   "above": false
+  },
+  {
+   "case": "lists, cost",
+   "log_accepted": 0.9965,
+   "approved": 0.018,
+   "blocked": 0.029,
+   "error": 0.0073544413248050325,
+   "above": false
+  },
+  {
+   "case": "prices, rare failure",
+   "log_accepted": 0.999,
+   "approved": 0.03,
+   "blocked": 0.022,
+   "error": 0.007476314600122175,
+   "above": false
+  },
+  {
+   "case": "prices, rare failure at the edge",
+   "log_accepted": 0.995,
+   "approved": 0.022,
+   "blocked": 0.021,
+   "error": 0.006428680486693984,
+   "above": false
+  },
+  {
+   "case": "prices, rare conversion",
+   "log_accepted": 0.999,
+   "approved": 0.022,
+   "blocked": 0.03,
+   "error": 0.007476314600122175,
+   "above": false
+  },
+  {
+   "case": "prices, cost",
+   "log_accepted": 0.9995,
+   "approved": 0.0115,
+   "blocked": 0.016,
+   "error": 0.005499188594692858,
+   "above": false
+  }
+ ]
+}
