@@ -157,6 +157,7 @@ function story(r) {
   if (r.decision.split_mismatch) {
     return ["The traffic split is wrong: users are being lost or sent to the wrong model. The comparison cannot be trusted.", el("p", {}, "Stop this rollout, fix the router or the logging, and start again.")];
   }
+  if (r.decision.waiting) return [plain(r.decision.reason)];
   if (silent(r)) {
     return [`The last results came ${ago(r.updated_at)}. Check the job that reports live results before you go any further. ` +
       "Harm that nobody reports cannot be seen here."];
@@ -212,7 +213,7 @@ function routers(r) {
     table("Routers", [{ label: "Router", row: true }, { label: "Status" }, { label: "Share", num: true }, { label: "To the new model", num: true },
       { label: "Of these, not reached", num: true },
       { label: "To the current model", num: true }, { label: "Last report" }], r.routers.map((x) => [x.name, status(...DOING[x.status]), percent(x.share),
-      count(x.candidate), x.fallbacks != null ? count(x.fallbacks) : x.candidate ? "Not measured" : "–", count(x.control), when(x.at)]), { stack: true }));
+      count(x.candidate), x.fallbacks != null ? count(x.fallbacks) + (x.pending ? ` (${count(x.pending)} not known yet)` : "") : x.candidate ? "Not measured" : "–", count(x.control), when(x.at)]), { stack: true }));
 }
 
 function settings(r) {

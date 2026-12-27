@@ -61,19 +61,25 @@ export function unconfirmed(r) {
 
 /** How often the current model had to answer for the new one: a tone and a sentence. Not measured is never zero. */
 export function fallbacks(r) {
-  const { requests, answered, recent, limit, too_high: tooHigh } = r.fallbacks ?? {};
-  const mute = (r.routers ?? []).some((x) => x.candidate && x.fallbacks == null);
+  const { requests, answered, recent, limit, unmeasured, too_high: tooHigh } = r.fallbacks ?? {};
+  const mute = unmeasured > 0, open = (r.routers ?? []).some((x) => x.pending);
   if (answered == null) {
-    const why = mute ? "These routers do not report it." : r.routers?.length ? "No request was meant for it yet." : "No router reports to Hindsight.";
+    const why = mute ? "These routers do not report it." : open ? "The first requests have only just been sent." : r.routers?.length ? "No request was meant for it yet." : "No router reports to Hindsight.";
     return ["neutral", `Not measured: how often the new model could not be reached. ${why}`];
   }
   const more = mute ? " Some routers do not report this." : "";
   const share = requests ? answered / requests : 0;
+  if (mute && !tooHigh) {
+    // A few good requests must not speak for many that nobody measured.
+    return ["neutral", `Measured for only ${count(requests)} of ${counted(requests + unmeasured, "request")} to the new model in this step. ` +
+      (answered ? `Of those, ${count(answered)} (${percent(share)}) could not reach it, so the current model answered them.` : "Those all reached it.") + " The other routers do not report this."];
+  }
   const lately = tooHigh && share <= limit; // a long good time before it went away
   const said = lately ? `The new model could not be reached for ${percent(recent)} of its latest requests, so the current model answered them.`
     : `The new model could not be reached for ${count(answered)} of its ${counted(requests, "request")} in this step (${percent(share)}), so the current model answered them.`;
   return tooHigh ? ["bad", said + more] : answered ? ["neutral", said + more]
-    : ["good", `The new model could be reached for all of its ${counted(requests, "request")} in this step.${more}`];
+    : open ? ["neutral", `The new model could be reached for all ${counted(requests, "request")} in this step of which that is known so far.`]
+      : ["good", `The new model could be reached for all of its ${counted(requests, "request")} in this step.`];
 }
 
 /** Metrics that look poor although nothing is proven: a goal below today, or most of an allowed loss used up. */
@@ -94,6 +100,7 @@ export function advice(r) {
   if (r.state !== "running") return null;
   if (r.decision?.split_mismatch) return ["bad", "Traffic split is wrong"];
   if (r.fallbacks?.too_high) return ["bad", "The new model cannot be reached"];
+  if (r.decision?.waiting) return ["info", "Good results, waiting for the routers"];
   if (silent(r)) return ["warn", "No new results"];
   const next = percent(r.plan.stages[r.stage + 1] ?? 1);
   return { advance: weakSpots(r).length ? ["warn", `Allowed to go to ${next}, but results look weak`]
