@@ -280,10 +280,13 @@ func (r *Router) understand(body []byte) (epoch, error) {
 	return epoch{}, errors.New("the server's rollout description is not understood")
 }
 
-// Look asks the server now. It happens by itself after every Refresh.
+// Look asks the server now. It happens by itself after every Refresh, and no more after Close.
 func (r *Router) Look() {
 	r.looking.Lock()
 	defer r.looking.Unlock()
+	if r.closed { // while this waited. A report after the goodbye would call the router alive again
+		return
+	}
 	problem := ""
 	for i := 0; i < 2; i++ { // once more after a change, so that the server hears it was followed
 		at := r.clock() // a slow answer is as old as its question
