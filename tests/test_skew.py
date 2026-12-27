@@ -9,7 +9,7 @@ from scipy import stats
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 
-from stress import UP, Single, count, money, yes
+from stress import UP, Lists, Numbers, Single, count, money, yes
 
 from hindsight.config import Metric, ReleasePolicy, Statistics
 from hindsight.data import ArraySource
@@ -30,6 +30,11 @@ WORLDS = {
     "a rare cost": (Single(10_000, 0.06, money(0.01, 1.0), money(0.02, 1.0)), 0),
     # An unlucky log of a model without any harm.
     "a rare conversion": (Single(10_000, 0.06, yes(0.013), yes(0.013), UP), 1),
+    "one position of a list": (
+        Lists(8_000, 0.05, yes(0.003), yes(0.05), changed=1, moved=0.1),
+        0,
+    ),
+    "a cost for each price": (Numbers(8_000, 5.0, money(0.05, 1.0)), 0),
 }
 
 

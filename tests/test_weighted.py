@@ -46,12 +46,9 @@ def test_matches_the_engine_snips_and_ips(make_policy):
             assert (a.estimate, a.se, a.low, a.high) == pytest.approx(
                 (b.estimate, b.se, b.low, b.high)
             )
-        assert (ours.dr.estimate, ours.dr.se, ours.dr.high) == (
-            ours.snips.estimate,
-            ours.snips.se,
-            ours.snips.high,
-        )
-        assert ours.dr.low <= ours.snips.low  # yes/no results get the safer bound
+        assert (ours.dr.estimate, ours.dr.se) == (ours.snips.estimate, ours.snips.se)
+        # The interval that decides allows for luck in its own error, so it is never shorter.
+        assert ours.dr.low <= ours.snips.low and ours.dr.high >= ours.snips.high
         assert ours.logged_mean == pytest.approx(theirs.logged_mean)
     d, e = mine.diagnostics, engine.diagnostics
     assert d.events == e.events
