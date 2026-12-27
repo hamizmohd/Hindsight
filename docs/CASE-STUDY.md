@@ -53,11 +53,16 @@ out of 25.
 
 Simulation is the only place where the truth is exact, so it is where error rates are checked. With a
 candidate placed exactly on the limit, the gate should approve at most 5% of the time. Over 2,000
-trials it approved 4.8%, or 4.2% with ten decisions per user. Its 90% intervals held the truth between
-89.9% and 90.5% of the time wherever the log could support an answer.
+trials it approved 4.8%, or 4.0% with ten decisions per user. By default the error is shared over three
+candidates, and then it approved 1.2%.
+
+Then came the search for situations where this fails: rare failures, a few huge costs, users with many
+decisions, small groups, ranked lists. Version 2.8.0 broke its promise in many of them, by up to 27%
+instead of 5%, because a lucky log hides its own uncertainty. After the fix, all 68 cases were
+measured again with 2,000 to 5,000 logs each. No unsound approval rate was above 5% by more than chance.
 
 Treating rows as independent is the common shortcut. With 30 decisions per user, textbook intervals
-that claim 90% held the truth only 81–83% of the time. Hindsight's held it 90.8%.
+that claim 90% held the truth only 82–83% of the time. Hindsight's held it 89.8%.
 
 ## What went wrong on the way
 
@@ -82,7 +87,7 @@ failed before the fix, in [tests/test_review_fixes.py](../tests/test_review_fixe
 ## What it cannot tell you
 
 If prices or ranked lists break the stated assumption, the verdict can be confidently wrong: in
-simulations with a broken assumption the gate approved wrongly 99.5% of the time and no check noticed.
+simulations with a broken assumption the gate approved wrongly 99.6% of the time and no check noticed.
 That is why such policies must accept the assumption in writing, and why the report repeats it.
 Learned suggestions are simple models. They kept 65% of the possible gain when the truth was linear
 and 26% when it was not. And one-step replay cannot see fatigue or other slow effects.
@@ -96,7 +101,8 @@ An approval is a reason to start a small rollout. It is not a replacement for on
 | Fashion site | `open_bandit.py` (free 413 MB dataset) |
 | Email experiment | `email_experiment.py` (free dataset) |
 | Error rates | `calibration.py --trials 2000` |
+| Hard situations, one by one | `stress.py --trials 2000` |
 | Rare failures, small groups | `rare_harm.py` |
-| Textbook comparison | `textbook_comparison.py --trials 400` |
+| Textbook comparison | `textbook_comparison.py --trials 2000` |
 | Lists and prices, suggestions, drift, rollouts | `choices_calibration.py`, `improve_calibration.py`, `drift_calibration.py`, `rollout_calibration.py` |
 | Size, load and crashes | `scale.py size`, `crowd`, `crash` |

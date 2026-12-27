@@ -1,0 +1,39 @@
+{
+ "script": "choices_calibration.py",
+ "version": "2.8.0",
+ "code": "9fe8e29c85ba",
+ "trials": 5000,
+ "seed": 1000000,
+ "results": [
+  {
+   "case": "lists, per position",
+   "decisions": 8000,
+   "true_gain": 0.07542590249315985,
+   "bias": -4.8367069597810506e-05,
+   "false_approval": 0.0484,
+   "range_held_truth": 0.8976,
+   "power": 0.9958,
+   "refused": 0.0042
+  },
+  {
+   "case": "lists, rivals (assumption broken)",
+   "decisions": 8000,
+   "true_gain": 0.03561081060594759,
+   "bias": 0.028818451045717917,
+   "false_approval": 0.9958,
+   "range_held_truth": 0.0,
+   "power": 0.9958,
+   "refused": 0.0042
+  },
+  {
+   "case": "lists, whole-list outcome",
+   "decisions": 8000,
+   "true_gain": 0.019950386162877587,
+   "bias": -6.630169789158506e-05,
+   "false_approval": 0.0476,
+   "range_held_truth": 0.9026,
+   "power": 0.9974,
+   "refused": 0.0026
+  }
+ ]
+}
