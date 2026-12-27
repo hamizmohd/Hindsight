@@ -10,7 +10,7 @@ decisions. Standard errors come from a delete-one-bucket jackknife over those su
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -20,11 +20,13 @@ from .drift import TemporalDrift, TemporalReport
 from .errors import ContractError
 from .majority import Majority
 from .opinions import Opinions, OpinionSums
-from .quantiles import harm_margin, t_ppf
+from .quantiles import t_ppf
 from .segments import Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
+from .skew import ORDER, Skew, clumping, excess, margin, outcome_skew, powers, weight_skew
 
 HIST_EDGES = np.array([0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100])
+CELLS = 1 << 14  # groups of whole units, fine enough to show how skewed the weights are
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,8 @@ class BucketSums:
 
     count: Float  # buckets
     doubly_robust: Float  # buckets x metrics, raw units
+    cell_weight: Float  # sums of the weights over CELLS groups of units
+    skew: Skew
 
 
 @dataclass(frozen=True)
@@ -165,6 +169,17 @@ def _add(target: Float, bucket: np.ndarray, values: Float) -> None:
             target[:, j] += np.bincount(bucket, values[:, j], size)
 
 
+def _cell(batch: Batch) -> Int:
+    out: Int = ((batch.unit >> np.uint64(20)) % np.uint64(CELLS)).astype(np.int64)
+    return out
+
+
+def around(point: float, critical: float, se: float, slopes: tuple[float, float]) -> Interval:
+    """An interval that allows for luck in its own standard error, see skew.py."""
+    below, above = (margin(critical, se, slope) for slope in slopes)
+    return Interval(point, se, point - below, point + above)
+
+
 def _jackknife(replicates: Float) -> float:
     g = len(replicates)
     return float(np.sqrt((g - 1) / g * np.sum((replicates - replicates.mean()) ** 2)))
@@ -185,6 +200,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     primary = next(j for j, x in enumerate(policy.metrics) if x.role == "primary")
     majority = Majority(m)
     low, high = np.full(m, np.inf), np.full(m, -np.inf)
+    rows_read, total_outcome = 0, np.zeros(m)
     for batch in source.batches():
         if model is None:
             d = batch.features.shape[1] + 1
@@ -196,9 +212,12 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         majority.add(batch.outcomes)
         low = np.minimum(low, batch.outcomes.min(axis=0))
         high = np.maximum(high, batch.outcomes.max(axis=0))
+        rows_read += len(batch.outcomes)
+        total_outcome += batch.outcomes.sum(axis=0)
     if model is None:
         raise ContractError("Decision log is empty")
     model.fit()
+    center = total_outcome / rows_read  # powers of large numbers would lose their digits
     groups.seal(g, m)
     outcomes = OutcomeHistogram(float(low[primary]), float(high[primary]))
     others = OpinionSums(g)
@@ -210,6 +229,8 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     forced, above, below = 0.0, np.zeros(m), np.zeros(m)
     seen = np.zeros(1 << 22, dtype=bool)  # linear counting sketch of distinct units
     histogram = np.zeros(len(HIST_EDGES) + 1, dtype=np.int64)
+    table, gain_sq = np.zeros((ORDER, ORDER, m)), np.zeros(m)
+    cell_weight = np.zeros(CELLS)
 
     for batch in source.batches():
         rows = np.arange(len(batch.action))
@@ -230,9 +251,13 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         _add(reward, bucket, batch.outcomes)
         _add(ips_sum, bucket, w[:, None] * batch.outcomes)
         _add(dr_sum, bucket, dr)
-        groups.add(batch, bucket, w, dr - batch.outcomes, (low, high, majority.value))
+        gain, centered = dr - batch.outcomes, batch.outcomes - center
+        groups.add(batch, bucket, w, gain, centered, (low, high, majority.value))
+        table += powers(w, centered)
+        gain_sq += (gain**2).sum(axis=0)
+        cell_weight += np.bincount(_cell(batch), w, CELLS)
         if temporal:
-            temporal.add(bucket, w, dr - batch.outcomes)
+            temporal.add(bucket, w, gain)
         outcomes.add(w, batch.outcomes[:, primary])
         others.add(bucket, w, batch.outcomes[:, primary], direct[:, primary], taken_q[:, primary])
         cell = bucket * k + batch.action
@@ -256,7 +281,14 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         se = _jackknife(replicates)
         return Interval(point, se, point - critical * se, point + critical * se)
 
-    two_values = (above + below == n) & (high > low)
+    shifted = excess(table)
+    weights = weight_skew(shifted[:, 0, 0])
+    skew = Skew(
+        *outcome_skew(table[0], shifted[2]),
+        together=clumping(dr_sum - reward, count, gain_sq),
+        outcomes=clumping(reward - count[:, None] * center, count, table[0, 2]),
+        weights=clumping(np.repeat(weight[:, None], m, axis=1), count, table[2, 0]),
+    )
     results = []
     for j, metric in enumerate(policy.metrics):
         sign = metric.sign
@@ -272,13 +304,8 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         ips_reps = (_leave_one_out(ips) - r_loo) / n_loo
         gap_se = _jackknife(dr_reps - snips_reps)
         gap = dr_point - snips_point
-        effect = interval(sign * dr_point, sign * dr_reps)
-        if two_values[j]:
-            bad = low[j] if sign > 0 else high[j]
-            rate = 1 - abs(dr.sum() / n - bad) / (high[j] - low[j])
-            size = float(high[j] - low[j])
-            margin = harm_margin(critical, effect.se / size, float(rate), weight_sq / n**2)
-            effect = replace(effect, low=effect.estimate - margin * size)
+        se, slopes = _jackknife(dr_reps), skew.slopes(weights, n, sign, j)
+        effect = around(sign * dr_point, critical, se, slopes)
         results.append(
             MetricEstimate(
                 logged_mean=float(logged),
@@ -298,9 +325,15 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         metrics=tuple(results),
         confidence=1 - 2 * cfg.effective_alpha,
         temporal=temporal.result() if temporal else None,
-        opinions=others.result(main.name, main.sign, main.min_improvement, cfg.effective_alpha),
-        sums=BucketSums(count, dr_sum),
-        segments=groups.results(low, high, two_values),
+        opinions=others.result(
+            main.name,
+            main.sign,
+            main.min_improvement,
+            cfg.effective_alpha,
+            (results[primary].dr.low, results[primary].dr.high),
+        ),
+        sums=BucketSums(count, dr_sum, cell_weight, skew),
+        segments=groups.results(skew),
         sensitivity=analyse(
             outcomes,
             results[primary].logged_mean,

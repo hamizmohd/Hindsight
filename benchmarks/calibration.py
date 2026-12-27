@@ -1,19 +1,22 @@
 """Does the gate keep its statistical promises? Repeated trials in worlds with known truth.
 
 python benchmarks/calibration.py --trials 400
+python benchmarks/calibration.py --trials 2000 --budget 3  # the default of a policy
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
+
+from saving import save
 
 from hindsight.config import Metric, ReleasePolicy, Statistics
 from hindsight.data import ArraySource
@@ -42,8 +45,8 @@ SCENARIOS: dict[str, tuple[dict, bool]] = {
 }
 
 
-def trial(job: tuple[str, int, float]) -> tuple[str, bool, bool, float, float]:
-    name, seed, truth = job
+def trial(job: tuple[str, int, float, int]) -> tuple[str, bool, bool, float, float]:
+    name, seed, truth, budget = job
     args, at_boundary = SCENARIOS[name]
     policy = ReleasePolicy(
         name="calibration",
@@ -51,7 +54,7 @@ def trial(job: tuple[str, int, float]) -> tuple[str, bool, bool, float, float]:
             Metric(name="y", role="primary", min_improvement=truth if at_boundary else 0.0),
             Metric(name="c", role="guardrail", direction="decrease", min_improvement=-0.5),
         ),
-        statistics=Statistics(alpha=0.05, candidate_budget=1),
+        statistics=Statistics(alpha=0.05, candidate_budget=budget),
     )
     report = evaluate(ArraySource(simulate(N, seed, **args).data, clustered=True), policy)
     dr = report.estimates.metrics[0].dr
@@ -63,13 +66,15 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--trials", type=int, default=400)
     p.add_argument("--workers", type=int, default=4)
-    p.add_argument("--json", action="store_true")
+    p.add_argument("--budget", type=int, default=1, help="candidates one log may judge")
+    p.add_argument("--seed", type=int, default=1000)
+    p.add_argument("--json", type=Path, help="save the results here")
     a = p.parse_args()
     start, rows = time.time(), []
     with ProcessPoolExecutor(a.workers) as pool:
         for name, (args, _) in SCENARIOS.items():
             truth = true_uplift(**args)[0]
-            jobs = [(name, 1000 + i, truth) for i in range(a.trials)]
+            jobs = [(name, a.seed + i, truth, a.budget) for i in range(a.trials)]
             out = list(pool.map(trial, jobs, chunksize=10))
             n = len(out)
             rate = {v: sum(o[0] == v for o in out) / n for v in ("approve", "block")}
@@ -84,16 +89,14 @@ def main() -> None:
                     "block": rate["block"],
                     "refuse": 1 - sum(rate.values()),
                     "evidence_ok": sum(o[1] for o in out) / n,
-                    "coverage_90": sum(o[2] for o in out) / n,
+                    "range_held_truth": sum(o[2] for o in out) / n,
                     "bias": bias,
                     "sd": sd,
                     "mean_se": sum(o[4] for o in out) / n,
                 }
             )
-    if a.json:
-        print(json.dumps(rows, indent=2))
-        return
-    print(f"{a.trials} trials x {N:,} decisions, {time.time() - start:.0f}s")
+    save(a.json, "calibration.py", rows, trials=a.trials, seed=a.seed, candidate_budget=a.budget)
+    print(f"{a.trials} trials x {N:,} decisions, budget {a.budget}, {time.time() - start:.0f}s")
     print(
         f"{'scenario':<36}{'truth':>8}{'approve':>9}{'block':>8}{'refuse':>8}{'checks ok':>11}"
         f"{'cover':>8}{'bias':>9}{'sd':>8}{'se':>8}"
@@ -101,7 +104,7 @@ def main() -> None:
     for r in rows:
         print(
             f"{r['scenario']:<36}{r['true_effect']:>+8.4f}{r['approve']:>9.1%}{r['block']:>8.1%}"
-            f"{r['refuse']:>8.1%}{r['evidence_ok']:>11.1%}{r['coverage_90']:>8.1%}"
+            f"{r['refuse']:>8.1%}{r['evidence_ok']:>11.1%}{r['range_held_truth']:>8.1%}"
             f"{r['bias']:>+9.4f}{r['sd']:>8.4f}{r['mean_se']:>8.4f}"
         )
 

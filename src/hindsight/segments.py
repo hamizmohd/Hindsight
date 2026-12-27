@@ -14,14 +14,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-import numpy.typing as npt
 
 from .config import ReleasePolicy
 from .data import Batch, Float, Int
 from .errors import ContractError
-from .quantiles import harm_margin, t_ppf
+from .quantiles import t_ppf
+from .skew import ORDER, Skew, clumping, excess, margin, outcome_skew, weight_skew
 
-Bool = npt.NDArray[np.bool_]
 MAX_VALUES = 50  # per column; the rest are pooled
 OTHER = "(other)"
 MIN_BUCKETS = 30  # a jackknife over fewer occupied buckets is not trustworthy
@@ -102,16 +101,26 @@ class SegmentStats:
         self._weight = np.zeros((buckets, size))
         self._gain = np.zeros((buckets, size, metrics))  # doubly robust minus observed
         self._weight_sq = np.zeros(size)
+        self._gain_sq = np.zeros((size, metrics))
+        self._table = np.zeros((ORDER, ORDER, size, metrics))  # sums of w^i y^j, y from its mean
         self._differ = np.zeros((3, size, metrics))  # rows away from the low, high, usual value
 
     def add(
-        self, batch: Batch, bucket: Int, w: Float, gain: Float, usual: tuple[Float, ...]
+        self,
+        batch: Batch,
+        bucket: Int,
+        w: Float,
+        gain: Float,
+        centered: Float,
+        usual: tuple[Float, ...],
     ) -> None:
         """`usual` holds values per metric; a row equal to one of them may say nothing."""
         if not self.columns:
             return
         codes = self._codes(batch)
         buckets, size, metrics = self._gain.shape
+        weights = [w**i for i in range(ORDER)]
+        outcomes = [centered**i for i in range(ORDER)]
         for j, lookup in enumerate(self._lookup):
             column = codes[:, j]
             if column.max() >= len(lookup) or (group := lookup[column]).min() < 0:
@@ -123,6 +132,14 @@ class SegmentStats:
             self._weight_sq += np.bincount(group, w * w, size)
             for m in range(metrics):
                 self._gain[:, :, m] += np.bincount(cell, gain[:, m], buckets * size).reshape(shape)
+                self._gain_sq[:, m] += np.bincount(group, gain[:, m] ** 2, size)
+                for i, power in enumerate(weights):
+                    for k, result in enumerate(outcomes):
+                        # The skew needs no product of a third power of w with an outcome.
+                        if i < 3 or k == 0:
+                            self._table[i, k, :, m] += np.bincount(
+                                group, power * result[:, m], size
+                            )
                 for u, values in enumerate(usual):
                     self._differ[u, :, m] += np.bincount(
                         group, batch.outcomes[:, m] != values[m], size
@@ -143,8 +160,8 @@ class SegmentStats:
         se = float(np.sqrt((buckets - 1) / buckets * ((replicates - replicates.mean()) ** 2).sum()))
         return bool(abs(gap) <= self.policy.evidence.max_balance_gap or abs(gap) <= BALANCE_Z * se)
 
-    def results(self, least: Float, most: Float, two_values: Bool) -> tuple[Group, ...]:
-        """The smallest and largest value of each metric, and whether it has only those two."""
+    def results(self, overall: Skew) -> tuple[Group, ...]:
+        """`overall` is the skew in the whole log, as a small group may miss the large values."""
         if not self.columns:
             return ()
         policy = self.policy
@@ -168,21 +185,22 @@ class SegmentStats:
                 replicates = (total - gain) / (n - count)[:, None]
                 spread = ((replicates - replicates.mean(axis=0)) ** 2).sum(axis=0)
                 se = np.sqrt((buckets - 1) / buckets * spread)
+                shifted = excess(self._table[:, :, g])
+                skew = Skew(
+                    *outcome_skew(self._table[0, :, g], shifted[2]),
+                    together=clumping(gain, count, self._gain_sq[g]),
+                    outcomes=overall.outcomes,
+                    weights=overall.weights,
+                ).joined(overall)
+                weights = weight_skew(shifted[:, 0, 0])
             results = []
             for m, metric in enumerate(policy.metrics):
                 point = float(metric.sign * total[m] / n)
                 low = high = None
                 if critical is not None:
-                    margin = critical * float(se[m])
-                    if two_values[m]:
-                        size = float(most[m] - least[m])
-                        seen = self._differ[0, g, m] / n + float(total[m]) / n / size
-                        rate = 1 - seen if metric.sign > 0 else seen
-                        inflation = float(self._weight_sq[g]) / float(n) ** 2
-                        margin = size * harm_margin(
-                            critical, float(se[m]) / size, float(rate), inflation
-                        )
-                    low, high = point - margin, point + critical * float(se[m])
+                    below, above = skew.slopes(weights, float(n), metric.sign, m)
+                    low = point - margin(critical, float(se[m]), below)
+                    high = point + margin(critical, float(se[m]), above)
                 limit = metric.segment_min_improvement
                 outcome = "not_judged"
                 if judged[g, m] and limit is not None and low is not None and high is not None:

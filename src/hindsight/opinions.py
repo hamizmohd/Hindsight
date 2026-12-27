@@ -98,7 +98,15 @@ class OpinionSums:
             square = limit * limit
             self.limited[:, 2, t] += model + total(square * w / (w * w + square) * rest)
 
-    def result(self, metric: str, sign: float, requirement: float, alpha: float) -> Opinions:
+    def result(
+        self,
+        metric: str,
+        sign: float,
+        requirement: float,
+        alpha: float,
+        verdict: tuple[float, float] | None = None,
+    ) -> Opinions:
+        """`verdict` is the range that decides, for the first opinion to show the same one."""
         used = self.count > 0
         count, n = self.count[used], float(self.count[used].sum())
         g = len(count)
@@ -147,6 +155,8 @@ class OpinionSums:
             se, gap_se = float(spread(loo)), float(spread(loo - main_loo))
             z = (point - main) / gap_se if gap_se > 1e-15 else 0.0
             low, high = point - critical * se, point + critical * se
+            if method == "doubly_robust" and verdict is not None:
+                low, high = verdict
             says = "pass" if low > requirement else "fail" if high < requirement else "uncertain"
             # Methods that move together show tiny gaps with great certainty. Those do not matter.
             differs = abs(z) > limit and abs(point - main) > float(spread(main_loo))

@@ -8,7 +8,7 @@ one-sided error rate and sign convention as engine.py.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -19,12 +19,13 @@ import pyarrow.compute as pc
 
 from .config import ReleasePolicy
 from .data import MAX_ROWS, Float, Hash, hash_ints, hash_strings
-from .engine import HIST_EDGES, Diagnostics, Estimates, Interval, MetricEstimate
+from .engine import HIST_EDGES, Diagnostics, Estimates, Interval, MetricEstimate, around
 from .errors import ContractError
 from .gate import Check, Report, Verdict, _decisions_needed, _evidence_checks, _outcome
 from .majority import Majority
-from .quantiles import harm_margin, norm_ppf, t_ppf
+from .quantiles import norm_ppf, t_ppf
 from .sensitivity import Sensitivity
+from .skew import ORDER, Skew, clumping, excess, outcome_skew, powers, weight_skew
 
 Bool = npt.NDArray[np.bool_]
 BALANCE_TAIL = 0.00135  # one test at this level is the engine's three standard errors
@@ -78,6 +79,8 @@ class Accumulator:
         self.test_sum = np.zeros((g, tests))
         self.test_square = np.zeros(tests)
         self.weight_sq = np.zeros(parts)
+        self.center: Float | None = None  # near the outcomes, so that their powers keep digits
+        self.table = np.zeros((ORDER, ORDER, parts, m))  # sums of w^i y^j
         self.largest_weight = np.zeros(parts)
         self.majority = Majority(m)
         self.low, self.high = np.full(m, np.inf), np.full(m, -np.inf)
@@ -120,6 +123,11 @@ class Accumulator:
             self.weight[:, p] += total(w[:, p])
             for j in range(y.shape[2]):
                 self.weighted[:, p, j] += total(w[:, p] * y[:, p, j])
+        if self.center is None and here.any():
+            self.center = outcomes[here].mean(axis=0)
+        for part in np.flatnonzero(here.any(axis=0)):
+            rows_here = here[:, part]
+            self.table[:, :, part] += powers(w[rows_here, part], y[rows_here, part] - self.center)
         per_decision = y.sum(axis=1)
         for j in range(y.shape[2]):
             self.reward[:, j] += total(per_decision[:, j])
@@ -181,26 +189,14 @@ class Accumulator:
             se = float(_se(replicates))
             return Interval(point, se, point - critical * se, point + critical * se)
 
-        two_values = (self.at_low + self.at_high == self.values) & (self.high > self.low)
-        # Harm is spread evenly over the parts: d in all is d / parts in each.
-        fill = present.sum(axis=0) / n
-        parts = float(fill.sum())
-        spread = _ratio(fill**2 * self.weight_sq, weight.sum(axis=0) ** 2).sum() / parts**2
-
+        skew, weights = self._skew(used)
         results = []
         for j, metric in enumerate(policy.metrics):
             s = metric.sign
-            main = interval(
+            plain = interval(
                 s * float(value[j] - logged[j]), s * (value_loo[:, j] - logged_loo[:, j])
             )
-            plain = main
-            if two_values[j]:
-                size = float(self.high[j] - self.low[j])
-                bad = self.low[j] if s > 0 else self.high[j]
-                rate = 1 - abs(value[j] / parts - bad) / size
-                unit = size * parts
-                margin = harm_margin(critical, main.se / unit, float(rate), float(spread))
-                main = replace(main, low=main.estimate - margin * unit)
+            main = around(plain.estimate, critical, plain.se, skew.slopes(weights, n, s, j))
             ips = interval(
                 s * float(unbiased[j] - logged[j]), s * (unbiased_loo[:, j] - logged_loo[:, j])
             )
@@ -250,6 +246,37 @@ class Accumulator:
             ),
             balance,
         )
+
+    def _skew(self, used: Bool) -> tuple[Skew, float]:
+        """How far luck shrinks the standard errors, see skew.py. The parts of a list add up."""
+        count, reward = self.count[used], self.reward[used]
+        metrics = reward.shape[1]
+        shifted, squares = np.zeros((ORDER, ORDER, metrics)), np.zeros((2, metrics))
+        gain, weights = -reward, np.zeros(len(count))
+        for p in np.flatnonzero(self.table[0, 0].any(axis=1) & (self.table[1, 0, :, 0] > 0)):
+            present, center = self.present[used, p], self.center
+            size, total = self.table[0, 0, p], self.table[1, 0, p]
+            scale = (size / total)[0]  # makes the weights of this part average 1
+            t = self.table[:, :, p] * scale ** np.arange(ORDER)[:, None, None]
+            shifted += excess(t)
+            weights += scale * self.weight[used, p] - present
+            # What one row adds is w (y - candidate's mean) - (y - logged mean). Its square:
+            new, old = t[1, 1] / size, t[0, 1] / size
+            squares[0] += t[2, 2] - 2 * new * t[2, 1] + new**2 * t[2, 0]
+            squares[0] -= 2 * (t[1, 2] - (new + old) * t[1, 1] + new * old * t[1, 0])
+            squares[1] += t[0, 2] - old**2 * size
+            gain += scale * self.weighted[used, p]
+            gain -= scale * self.weight[used, p, None] * (new + center)
+            gain += present[:, None] * (old + center)
+        squares[0] += squares[1]
+        mean = reward.sum(axis=0) / count.sum()
+        skew = Skew(
+            *outcome_skew(self.table[0].sum(axis=1), shifted[2]),
+            together=clumping(gain, count, squares[0]),
+            outcomes=clumping(reward - count[:, None] * mean, count, squares[1]),
+            weights=clumping(np.repeat(weights[:, None], metrics, axis=1), count, shifted[2, 0]),
+        )
+        return skew, weight_skew(shifted[:, 0, 0])
 
     def _units(self) -> int:
         """Linear counting: distinct units, from how much of a sketch they filled."""

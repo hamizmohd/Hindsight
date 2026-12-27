@@ -1,0 +1,138 @@
+{
+ "script": "stress.py",
+ "version": "2.8.0",
+ "code": "9fe8e29c85ba",
+ "trials": 5000,
+ "seed": 1000000,
+ "alpha": 0.05,
+ "results": [
+  {
+   "case": "yes/no, common",
+   "log_accepted": 0.9976,
+   "approved": 0.0522,
+   "blocked": 0.0474,
+   "error": 0.006165448477702169,
+   "above": false
+  },
+  {
+   "case": "yes/no, very rare",
+   "log_accepted": 0.9968,
+   "approved": 0.0238,
+   "blocked": 0.0206,
+   "error": 0.0042250217536954765,
+   "above": false
+  },
+  {
+   "case": "yes/no, rare, unchanged",
+   "log_accepted": 0.9976,
+   "approved": 0.0302,
+   "blocked": 0.0202,
+   "error": 0.004743682686183805,
+   "above": false
+  },
+  {
+   "case": "yes/no, weak overlap",
+   "log_accepted": 0.996,
+   "approved": 0.0314,
+   "blocked": 0.0254,
+   "error": 0.004834016467990154,
+   "above": false
+  },
+  {
+   "case": "users, same action, luck apart",
+   "log_accepted": 0.9974,
+   "approved": 0.0406,
+   "blocked": 0.043,
+   "error": 0.00562291172970019,
+   "above": false
+  },
+  {
+   "case": "money, cost, mild",
+   "log_accepted": 0.9958,
+   "approved": 0.0308,
+   "blocked": 0.0334,
+   "error": 0.004980439834070882,
+   "above": false
+  },
+  {
+   "case": "money, revenue, mild",
+   "log_accepted": 0.9958,
+   "approved": 0.0326,
+   "blocked": 0.0288,
+   "error": 0.004922468104193261,
+   "above": false
+  },
+  {
+   "case": "pair, rare",
+   "log_accepted": 0.9944,
+   "wrong_winner": 0.0198,
+   "rarely_logged_wins": 0.0122,
+   "error": 0.0038615442283107416,
+   "above": false
+  },
+  {
+   "case": "pair, rarer",
+   "log_accepted": 0.9914,
+   "wrong_winner": 0.0212,
+   "rarely_logged_wins": 0.0134,
+   "error": 0.00399287744104424,
+   "above": false
+  },
+  {
+   "case": "pair, rare conversion",
+   "log_accepted": 0.9914,
+   "wrong_winner": 0.0212,
+   "rarely_logged_wins": 0.0078,
+   "error": 0.00399287744104424,
+   "above": false
+  },
+  {
+   "case": "pair, equally logged",
+   "log_accepted": 0.9948,
+   "wrong_winner": 0.0506,
+   "rarely_logged_wins": 0.0238,
+   "error": 0.00607534494533438,
+   "above": false
+  },
+  {
+   "case": "pair, common",
+   "log_accepted": 0.9944,
+   "wrong_winner": 0.0408,
+   "rarely_logged_wins": 0.0224,
+   "error": 0.005483473333134757,
+   "above": false
+  },
+  {
+   "case": "lists, rare, one position",
+   "log_accepted": 0.9988,
+   "approved": 0.0368,
+   "blocked": 0.0286,
+   "error": 0.005218590453676165,
+   "above": false
+  },
+  {
+   "case": "lists, rare, part moves",
+   "log_accepted": 0.9986,
+   "approved": 0.0322,
+   "blocked": 0.0182,
+   "error": 0.004893187007585138,
+   "above": false
+  },
+  {
+   "case": "lists, whole, rare",
+   "log_accepted": 0.999,
+   "approved": 0.042,
+   "blocked": 0.0296,
+   "error": 0.005560047078937372,
+   "above": false
+  },
+  {
+   "case": "lists, whole, two changes",
+   "log_accepted": 0.996,
+   "approved": 0.0402,
+   "blocked": 0.0286,
+   "error": 0.005444706433518708,
+   "above": false
+  }
+ ]
+}

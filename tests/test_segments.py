@@ -52,6 +52,18 @@ def random_groups(n, sizes, seed):
     return np.random.default_rng(seed).choice(len(p), n, p=p)
 
 
+def third_over_second(values, weights=None):
+    values = values - np.average(values, weights=weights)
+    return np.average(values**3, weights=weights) / np.average(values**2, weights=weights)
+
+
+def bucket_clumps(values, bucket):
+    """The variance between buckets over that of independent rows, at least 1."""
+    values = values - values.mean()
+    sums = np.array([values[bucket == b].sum() for b in np.unique(bucket)])
+    return max(1.0, len(sums) / (len(sums) - 1) * (sums**2).sum() / (values**2).sum())
+
+
 def by_value(groups):
     return {(g.column, g.value): g for g in groups}
 
@@ -89,19 +101,34 @@ def test_group_estimates_match_a_direct_calculation():
             half = stats.t.ppf(1 - critical_alpha, len(used) - 1) * se
             got = group.metrics[m]
             assert got.estimate == pytest.approx(gain[inside].mean())
-            # The bound where the estimate is exactly `critical` standard errors away, with the
-            # variance of a yes/no result at the bound instead of at the estimate.
-            mean = dr[inside, m].mean()
-            bad = 1 - mean if sign > 0 else mean
-            z, spread = half / se, (w[inside] ** 2).sum() / inside.sum() ** 2
+            # Each end is where the estimate is `critical` standard errors away, if the squared
+            # error grows by `slope` for each unit it is further off (see skew.py).
+            y, z = sign * d.outcomes[:, m], half / se
+            far = (w[inside] - 1) ** 2
+            size = ((w[inside] - 1) ** 3).sum() / far.sum()
+            # The whole log counts too, because a small group may miss the large values.
+            bad = [third_over_second(y), third_over_second(y, (w - 1) ** 2)]
+            bad.append(third_over_second(y[inside]))
+            bad.append(third_over_second(y[inside], far))
+            every = bucket_clumps(d.outcomes[:, m], bucket)
+            both = min(every, bucket_clumps(w, bucket))
+            together = [
+                bucket_clumps(sign * (dr[:, m] - d.outcomes[:, m]), bucket),
+                bucket_clumps(gain[inside], bucket[inside]),
+            ]
+            step = size * max(both, *together) + every - 1
+            assert size > 0
+            worse, better = max(0, -min(bad)), max(0, *bad)
+            for end, near, other in ((got.low, worse, better), (got.high, better, worse)):
+                # Clumps matter in both directions, weights only in theirs.
+                slope = max(near * step, other * (every - 1)) / inside.sum()
 
-            def excess(d, bad=bad, z=z, se=se, spread=spread):
-                extra = (bad + d) * (1 - bad - d) - bad * (1 - bad)
-                return d * d - z * z * (se * se + spread * extra)
+                def excess(x, z=z, se=se, slope=slope):
+                    return x * x - z * z * (se * se + slope * x)
 
-            margin = optimize.brentq(excess, half / 2, 1)
-            assert got.low == pytest.approx(gain[inside].mean() - max(margin, half))
-            assert got.high == pytest.approx(gain[inside].mean() + half)
+                distance = optimize.brentq(excess, half / 2, 1)
+                assert z > 2  # so nothing is added for whole numbers
+                assert abs(end - got.estimate) == pytest.approx(distance)
 
 
 def test_one_group_holding_everything_equals_the_overall_effect():

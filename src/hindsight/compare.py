@@ -14,10 +14,11 @@ from typing import Any
 
 import numpy as np
 
-from .engine import Interval, _jackknife, _leave_one_out
+from .engine import Interval, _jackknife, _leave_one_out, around
 from .errors import ContractError
 from .gate import Report, Verdict
 from .quantiles import t_ppf
+from .skew import between
 
 MAX_CANDIDATES = 20
 
@@ -82,7 +83,10 @@ def compare(named: Sequence[tuple[str, Report]]) -> Comparison:
         gap = metric.sign * (sums_a.doubly_robust[:, j] - sums_b.doubly_robust[:, j])
         point = float(gap.sum() / first.count.sum())
         se = _jackknife(_leave_one_out(gap) / left_out)
-        effect = Interval(point, se, point - critical * se, point + critical * se)
+        # A rarely tried candidate that was lucky would otherwise look better, and with certainty.
+        weights, n = between(sums_a.cell_weight, sums_b.cell_weight), float(first.count.sum())
+        slopes = sums_a.skew.joined(sums_b.skew).slopes(weights, n, metric.sign, j)
+        effect = around(point, critical, se, slopes)
         trusted = all(c.passed for r in (reports[a], reports[b]) for c in r.checks)
         better = None
         if trusted and effect.low > 0:

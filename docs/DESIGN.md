@@ -26,22 +26,22 @@ Every report on single choices also shows the primary metric by six other method
 model alone, IPS with cut weights, switching to the model where a weight is too large, and DR with shrunken
 weights. The weight limit is the one with the smallest estimated error on the log.
 
-They never change the verdict, because a vote among methods has no known error rate. In 400 simulated logs
+They never change the verdict, because a vote among methods has no known error rate. In 1,000 simulated logs
 each, with 6,000 decisions and 90% ranges:
 
 | Method | Typical error, good overlap | Weak overlap | Range holds the truth |
 |---|---|---|---|
-| DR (decides) | 0.0031 | 0.0196 | 88.0%, 90.8% |
-| SNIPS | 0.0030 | 0.0196 | 86.5%, 89.8% |
-| IPS | 0.0034 | 0.0226 | 86.2%, 93.0% |
-| Switching | 0.0031 | 0.0214 | no range |
-| DR with shrunken weights | 0.0034 | 0.0198 | no range |
-| IPS with cut weights | 0.0035 | 0.0222 | no range |
-| Outcome model alone | 0.0064 | 0.0465 | no range |
+| DR (decides) | 0.0030 | 0.0196 | 90.5%, 93.3% |
+| SNIPS | 0.0029 | 0.0197 | 89.5%, 89.1% |
+| IPS | 0.0032 | 0.0231 | 90.2%, 90.3% |
+| Switching | 0.0030 | 0.0214 | no range |
+| DR with shrunken weights | 0.0032 | 0.0202 | no range |
+| IPS with cut weights | 0.0033 | 0.0224 | no range |
+| Outcome model alone | 0.0063 | 0.0467 | no range |
 
 The last four are biased on purpose. In a first version their ranges held the truth in 0% to 88% of the logs,
 so they are shown without one. None of them beat DR clearly here. Their use is to disagree: with wrong logged
-probabilities the report said so in 97.5% of the logs, and in none of the 800 sound ones
+probabilities the report said so in 98.4% of the logs, and in none of the 2,000 sound ones
 (`benchmarks/opinions_calibration.py`).
 
 ## Uncertainty
@@ -51,22 +51,84 @@ comes from a delete-one-bucket jackknife. Folds are made of whole buckets, so no
 between fitting and scoring. The jackknife treats the fitted `q` as fixed.
 
 A metric passes when its one-sided lower bound beats `min_improvement`. Every metric must pass, so
-having several metrics does not inflate false approvals.
+having several metrics does not inflate false approvals. It does inflate false blocks: each metric may block a sound
+model with its own 5%. With five rare guardrails, all exactly at their limits, 9.8% of the logs were blocked.
 
-**Rare failures.** A model that is lucky with a rare failure shows few cases, and so a small standard error, exactly
-when it looks good. For yes/no metrics the lower bound therefore uses the variance the model would have at that bound
-(a score interval). It is never narrower than the usual one and hardly differs for common results. Measured with the
-model exactly at its limit, where at most 5% may be approved (`python benchmarks/rare_harm.py`):
+**Luck hides in the standard error.** It is measured on the same log as the estimate. A model that is lucky with a rare
+failure, or with a few very large costs, shows few of them: it looks good and its error looks small, both at once. The
+usual interval is then too short exactly where it matters. Across logs, the squared error falls in proportion to how
+far the estimate is too good. So the distance *d* from the estimate to an end of the interval solves
 
-| Failures today and then | up to 2.7.1 | now |
-|---|---|---|
-| 0.3% and 1.3% | 10.2% | 2.8% |
-| 1.0% and 2.0% | 8.2% | 3.1% |
-| 0.3% and 0.8% | 10.4% | 3.9% |
-| 0.2% and 2.2% | 7.4% | 3.4% |
+    d² = z² (se² + slope · d)
 
-Amounts of money and other numbers with more than two values do not get this bound. With a few very large values, their
-interval can still be too narrow.
+which is the usual `z · se` for a slope of zero, and never less. With only a few failures a small extra term brings it
+to the exact limits for a rare count. The slope is a skewness, made of three factors:
+
+| Factor | Large when |
+|---|---|
+| Weights | the candidate prefers what the log rarely shows |
+| Outcomes | results are rare, or a few amounts are far larger than the rest |
+| Clumps | the results of one user come together |
+
+They are measured apart, because a lucky log lacks just the decisions where they meet. It still shows the weights of the
+one and the outcomes of the others. The slope is measured towards both ends, so rare successes do not block a sound
+model either. The same bound decides for groups, ranked lists, numbers, and the differences in `compare`
+(`src/hindsight/skew.py`).
+
+Measured with the model exactly at its limit, where at most 5% may be wrong
+(`python benchmarks/stress.py`; before: 2,000 logs per row, now: 2,000 to 5,000):
+
+| Situation | Error | 2.8.0 | now |
+|---|---|---|---|
+| Rare failure, only a tenth of the decisions change | approved | 8.2% | 1.8% |
+| the same, towards an action the log rarely shows | approved | 12.5% | 2.1% |
+| Failures of one user come together, 100 decisions each | approved | 10.5% | 1.7% |
+| Rare events that are counted | approved | 11.4% | 2.6% |
+| Costs with a few huge values | approved | 19.4% | 0.1% |
+| Larger costs just where the choice changes | approved | 27.1% | 0.1% |
+| Revenue with a few huge values | blocked | 18.9% | 0.0% |
+| 20 groups with rare conversions | blocked | 51.3% | 0.0% |
+| `compare`, rare failures | wrong winner | 6.5% | 2.0% |
+| Ranked lists, rare failure, few lists change | approved | 14.6% | 3.2% |
+
+Common yes/no results were right before and stay so: 5.2% approved and 4.7% blocked in 5,000 logs, which is 5% within the
+±0.6 points that chance allows. The bound is an approximation and not a proof, so its error rates rest on these
+simulations. For amounts of money with huge values it is stricter than it needs to be. Every case and its result, with
+seed, number of logs and version, is in `benchmarks/results/`.
+
+**What it costs.** A safer bound also withholds approval from some sound models. For each kind of log, models were placed
+so far above their limit that 2.8.0 approved them in exactly 50%, 80%, 95% and 99% of 1,000 logs. Approved now, on the
+same logs (`python benchmarks/approval_cost.py`, budget of 1):
+
+| Log | 50% | 80% | 95% | 99% | more room needed for 80% |
+|---|---|---|---|---|---|
+| Conversions, 20% | 49.8% | 79.8% | 94.9% | 99.0% | none |
+| the same, 10 decisions per user | 47.9% | 79.1% | 94.5% | 98.9% | 2% |
+| Failures, 1% | 49.6% | 79.8% | 94.9% | 98.8% | none |
+| Failures, 0.3% | 50.6% | 79.7% | 95.0% | 98.9% | none |
+| Failures, 1%, only a tenth of the decisions change | 18.5% | 53.6% | 80.4% | 97.6% | 38% |
+| Failures, 1%, 20 decisions per user | 32.0% | 63.8% | 86.9% | 97.7% | 19% |
+| Costs, mild | 34.4% | 68.3% | 88.9% | 95.3% | 19% |
+| Costs, a few huge | 10.7% | 40.5% | 77.6% | 90.2% | 110% |
+| Ranked lists, failures, 1% | 42.1% | 75.4% | 93.2% | 98.6% | 8% |
+| `compare`, conversions, 20% | 49.9% | 80.0% | 95.0% | 98.9% | none |
+| `compare`, failures, 1% | 31.4% | 63.7% | 87.9% | 97.0% | 20% |
+
+Room is how far the true result is above the limit. Conversions and evenly spread failures pay nothing or almost
+nothing. The price is paid mostly where the old bound approved too often, and a larger log buys it back.
+
+The rare failures that 2.8.0 already handled stay handled (`python benchmarks/rare_harm.py --trials 2000`):
+
+| Failures today and then | up to 2.7.1 | now | now, with a budget of 3 |
+|---|---|---|---|
+| 0.3% and 1.3% | 10.2% | 2.6% | 0.6% |
+| 1.0% and 2.0% | 8.2% | 3.5% | 1.0% |
+| 0.3% and 0.8% | 10.4% | 2.5% | 0.6% |
+| 0.2% and 2.2% | 7.4% | 3.2% | 0.6% |
+
+**The budget is part of the promise.** The 5% are shared over `candidate_budget`, which is 3 unless the policy says
+otherwise. So one model exactly at its limit is approved in about 1.2% of the logs by default, and in 4.8% with a budget
+of 1 (`python benchmarks/calibration.py --trials 2000 --budget 3`).
 
 ## When it refuses
 
@@ -95,7 +157,7 @@ propensities imply, which would otherwise look like a logging bug.
 ## Who is helped or hurt
 
 `[segments]` names text columns such as `device`. The effect in each group is a ratio of bucket sums
-with the same jackknife. A group blocks the release only if its whole interval lies below
+with the same jackknife and the same allowance for luck. A group blocks the release only if its whole interval lies below
 `segment_min_improvement`. The error rate is shared over every judged group and metric (Bonferroni),
 so checking 50 groups does not produce false blocks. Small groups are shown but never judged, and
 the report says how many were left out: silence would read as "every group is fine".
@@ -103,7 +165,7 @@ the report says how many were left out: silence would read as "every group is fi
 Harm needs less evidence than safety. To call a group fine, it must show `evidence.min_events` events. To call it harmed,
 five are enough, if the interval agrees: a small group shows few cases even when a failure has become a hundred times as
 common. In simulated logs where failures rose from 0.1% to 12% in a group of 800 users, 98% were blocked, against
-51% up to 2.7.1.
+51% up to 2.7.1. With a budget of 3 it is 94%.
 
 With `pairs = true`, every combination of two columns is judged as well, such as German tablet users. More
 groups share the same error rate, so each one needs more data to be proven harmed.
@@ -126,7 +188,9 @@ which the primary requirement stops being met. It covers wrong logging, not samp
 ## Several candidates on one log
 
 Candidates judged on the same decisions share most of their noise. `hindsight compare` works on the
-differences per bucket, so it can separate two models whose own intervals overlap. All pairs share
+differences per bucket, so it can separate two models whose own intervals overlap. The bound for these differences
+allows for luck as well, with the weights of one candidate minus those of the other. Without that, of two equally good
+models with rare failures the lucky one was called better in 6.5% of the logs. All pairs share
 the error rate, and each candidate uses one slot of the budget. The recommendation goes to the best
 guaranteed improvement (the lower bound), not the best estimate.
 
@@ -137,6 +201,7 @@ maximises a pessimistic estimate: the doubly robust value minus a penalty for un
 each guardrail. The result is mixed with the live policy so it stays inside what the log can judge.
 The normal gate then judges it on the second half, which the learner never saw. "No safe improvement
 found" is a normal answer. The first half is never presented as evidence.
+Of 959 suggestions placed exactly at their limit, with rare failures, the gate approved 3.3%.
 The budget and rules of the original log apply, so learning from a log does not make it new.
 
 ## Ranked lists and numbers
@@ -148,8 +213,9 @@ The budget and rules of the original log apply, so learning from a log does not 
 | `number` | kernel-smoothed weights | outcomes change smoothly with the number, without a jump near the chosen values |
 
 If one of these assumptions is false, the verdict can be confidently wrong, and simulations confirm
-that no check notices. So the policy must state `accept_assumption = true`, and every report prints
-the assumption next to the verdict.
+that no check notices. Where they are true, lists exactly at their limit were approved in 4.8% of 5,000 logs, with either
+kind of outcome (`python benchmarks/choices_calibration.py`). So the policy must state `accept_assumption = true`, and
+every report prints the assumption next to the verdict.
 
 ## During the rollout
 
@@ -266,16 +332,17 @@ Measured with 24 re-checks of 10,000 decisions each, α = 5%, 1,000 models
 
 | a model exactly at its limit is | here | with the full error every time |
 |---|---|---|
-| ever wrongly approved | 3.5% | 71.3% |
-| ever wrongly blocked | 4.2% | 70.7% |
+| ever wrongly approved | 3.5% | 71.1% |
+| ever wrongly blocked | 3.8% | 69.6% |
 
 | 1 point better for 12 logs, then worse by | blocked within the next 12 | median delay |
 |---|---|---|
 | 1 point | 100% | the first log |
-| 0.5 points | 57% | 4 logs |
-| 0.25 points | 7% | 4 logs |
+| 0.5 points | 52% | 4 logs |
+| 0.25 points | 5% | 4 logs |
 
-As before, a slight decline can stay unseen. Larger logs help most.
+With rare failures, many decisions per user or rare conversions, at most 1.6% were ever wrongly approved and 1.4% ever
+wrongly blocked (500 models each). As before, a slight decline can stay unseen. Larger logs help most.
 
 A newer block stops an older approval from starting a rollout. It does not stop a rollout that already runs, because
 there live users are compared directly.
@@ -437,6 +504,11 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   the last few percent of the log is diluted.
 - **Suggested models are simple.** They are linear per action, so they can miss gains that need a
   richer model (in one non-linear simulation they kept 26% of what was possible).
+- **`hindsight check` promises too much for rare failures.** Its forecast uses the plain standard error, the verdict the
+  safer bound. An effect that it says will pass in 80% of the logs passed in 76% when a fifth of all results were
+  failures, but in 26% to 43% when failures were at 0.5% (1,000 logs each). Plan for a larger log there.
+- **Rows without a user column.** Units then come from the row number, so another order of the same rows moves the
+  interval a little. In 240 shuffled logs exactly at the limit, one verdict changed.
 - **Memory.** Rows are streamed, but decision ids are held to detect duplicates.
 
 An approval means "safe enough to start a gradual rollout", not "skip the A/B test".

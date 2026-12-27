@@ -12,9 +12,12 @@ import math
 import os
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
+
+from saving import save
 
 from hindsight.config import Metric, ReleasePolicy, Statistics
 from hindsight.data import ArraySource, Batch
@@ -61,12 +64,15 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--trials", type=int, default=400)
     p.add_argument("--workers", type=int, default=3)
+    p.add_argument("--seed", type=int, default=9000)
+    p.add_argument("--json", type=Path, help="save the results here")
     a = p.parse_args()
+    saved: list[dict[str, object]] = []
     print(f"{a.trials} trials per world, {N:,} decisions, 90% intervals")
     print(f"{'world':<22}{'method':<16}{'bias':>9}{'RMSE':>9}{'coverage':>10}")
     with ProcessPoolExecutor(a.workers) as pool:
         for world in WORLDS:
-            jobs = [(9000 + i, world) for i in range(a.trials)]
+            jobs = [(a.seed + i, world) for i in range(a.trials)]
             runs = list(pool.map(trial, jobs, chunksize=5))
             by_method = defaultdict(list)
             for _, rows in runs:
@@ -75,13 +81,25 @@ def main() -> None:
             for method, values in by_method.items():
                 error, held = zip(*values, strict=True)
                 k = len(values)
+                bias, rmse = sum(error) / k, math.sqrt(sum(e * e for e in error) / k)
+                cover = None if None in held else sum(held) / k
+                saved.append(
+                    {
+                        "world": world,
+                        "method": method,
+                        "bias": bias,
+                        "rmse": rmse,
+                        "coverage": cover,
+                    }
+                )
                 print(
-                    f"{world:<22}{method:<16}{sum(error) / k:>+9.4f}"
-                    f"{math.sqrt(sum(e * e for e in error) / k):>9.4f}"
-                    + ("no range" if None in held else f"{sum(held) / k:.1%}").rjust(10)
+                    f"{world:<22}{method:<16}{bias:>+9.4f}{rmse:>9.4f}"
+                    + ("no range" if cover is None else f"{cover:.1%}").rjust(10)
                 )
             differ = sum(not agree for agree, _ in runs) / len(runs)
+            saved.append({"world": world, "called_different": differ})
             print(f"{world:<22}called different in {differ:.1%} of the trials", flush=True)
+    save(a.json, "opinions_calibration.py", saved, trials=a.trials, seed=a.seed)
 
 
 if __name__ == "__main__":

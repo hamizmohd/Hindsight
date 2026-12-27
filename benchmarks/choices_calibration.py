@@ -1,6 +1,6 @@
 """Calibration of ranked-list and number-choice verdicts in worlds where the truth is known.
 
-    OPENBLAS_NUM_THREADS=1 python benchmarks/choices_calibration.py
+    python benchmarks/choices_calibration.py --trials 200
 
 "False approval" sets the requirement to the candidate's true improvement, so every approval there
 is wrong: the rate should be at most alpha (5%). "Coverage" is how often the 90% interval holds the
@@ -9,6 +9,7 @@ truth. "Power" asks only that the candidate is not worse than today, when it is 
 
 from __future__ import annotations
 
+import argparse
 import itertools
 import os
 import sys
@@ -21,6 +22,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import numpy as np
+from saving import save
 
 from hindsight.config import Metric, ReleasePolicy, Statistics
 from hindsight.continuous import NumberBatch, bandwidth_for, judge_numbers
@@ -202,8 +204,8 @@ def approves_at_zero(report: dict[str, Any]) -> bool:
     )
 
 
-def run(job: tuple[Case, int]) -> tuple[str, str]:
-    case, trials = job
+def run(job: tuple[Case, int, int]) -> dict[str, Any]:
+    case, trials, first = job
     world: Any = Slates(case.kind) if case.family == "slates" else Prices(case.kind)
     truth = world.truth if case.family == "slates" else world.truth()
 
@@ -214,7 +216,7 @@ def run(job: tuple[Case, int]) -> tuple[str, str]:
 
     false = covered = refused = power = 0
     bias = 0.0
-    for seed in range(trials):
+    for seed in range(first, first + trials):
         at_truth = once(seed, truth)
         effect = at_truth["metrics"][0]["dr"]
         false += at_truth["verdict"] == "approve"
@@ -222,21 +224,43 @@ def run(job: tuple[Case, int]) -> tuple[str, str]:
         bias += effect["estimate"] - truth
         refused += any(not c["passed"] for c in at_truth["checks"])
         power += approves_at_zero(at_truth)
-    better = f"{power / trials:.0%}" if truth > 0.005 else "-"
-    return case.name, (
-        f"| {case.name} | {case.n:,} | {truth:+.4f} | {bias / trials:+.4f} | "
-        f"{false / trials:.1%} | {covered / trials:.1%} | {better} | {refused / trials:.1%} |"
-    )
+    return {
+        "case": case.name,
+        "decisions": case.n,
+        "true_gain": truth,
+        "bias": bias / trials,
+        "false_approval": false / trials,
+        "range_held_truth": covered / trials,
+        "power": power / trials if truth > 0.005 else None,
+        "refused": refused / trials,
+    }
 
 
-def main(trials: int = 200) -> None:
-    print(f"{trials} trials per row, alpha 0.05\n")
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--trials", type=int, default=200)
+    parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--only", default="", help="cases whose name contains this")
+    parser.add_argument("--json", type=Path, help="save the results here")
+    args = parser.parse_args()
+    print(f"{args.trials} trials per row, alpha 0.05\n")
     print("| case | n | true gain | bias | false approval | coverage (90%) | power | refused |")
     print("|---|---|---|---|---|---|---|---|")
-    with ProcessPoolExecutor(max_workers=2) as pool:
-        for _, line in pool.map(run, [(case, trials) for case in CASES]):
-            print(line, flush=True)
+    rows = []
+    cases = [case for case in CASES if args.only in case.name]
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+        for r in pool.map(run, [(case, args.trials, args.seed) for case in cases]):
+            rows.append(r)
+            better = "-" if r["power"] is None else f"{r['power']:.0%}"
+            print(
+                f"| {r['case']} | {r['decisions']:,} | {r['true_gain']:+.4f} | {r['bias']:+.4f} | "
+                f"{r['false_approval']:.1%} | {r['range_held_truth']:.1%} | {better} | "
+                f"{r['refused']:.1%} |",
+                flush=True,
+            )
+    save(args.json, "choices_calibration.py", rows, trials=args.trials, seed=args.seed)
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 200)
+    main()

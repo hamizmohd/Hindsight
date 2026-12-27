@@ -1,0 +1,46 @@
+{
+ "script": "rare_harm.py",
+ "version": "2.8.0",
+ "code": "9fe8e29c85ba",
+ "trials": 2000,
+ "seed": 0,
+ "candidate_budget": 3,
+ "results": [
+  {
+   "decisions": 10000,
+   "today": 0.003,
+   "new": 0.013000000000000001,
+   "approved": 0.006
+  },
+  {
+   "decisions": 3000,
+   "today": 0.01,
+   "new": 0.02,
+   "approved": 0.01
+  },
+  {
+   "decisions": 20000,
+   "today": 0.003,
+   "new": 0.008,
+   "approved": 0.006
+  },
+  {
+   "decisions": 12000,
+   "today": 0.002,
+   "new": 0.022,
+   "approved": 0.006
+  },
+  {
+   "group": 800,
+   "today": 0.001,
+   "new": 0.12,
+   "blocked": 0.9375
+  },
+  {
+   "group": 2000,
+   "today": 0.001,
+   "new": 0.08,
+   "blocked": 0.743
+  }
+ ]
+}

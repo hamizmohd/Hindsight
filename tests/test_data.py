@@ -11,6 +11,7 @@ from hindsight.data import FileSource
 from hindsight.demo import POLICY, SCENARIOS, write_demo
 from hindsight.errors import ContractError
 from hindsight.gate import evaluate
+from hindsight.quantiles import t_ppf
 
 
 @pytest.fixture(scope="module")
@@ -229,7 +230,8 @@ def test_v1_policies_keep_their_rules_id_and_verdict(tmp_path, monkeypatch):
     assert report["verdict"] == "approve" and report["segments"] == []
     # Estimates recorded from the v1 code on the same seed: extra demo columns changed nothing.
     effects = [m["dr"] for m in report["metrics"]]
-    v1_low = [2 * e["estimate"] - e["high"] for e in effects]  # v1's interval was symmetric
+    usual = t_ppf(1 - 0.05 / 3, 199)  # v1's interval used it on both sides
+    v1_low = [e["estimate"] - usual * e["se"] for e in effects]
     assert v1_low == pytest.approx([0.04772285967764552, -0.001398683819183045], rel=1e-9)
     # Since 2.8.0 the bound allows for rare yes/no results. It may only become more careful.
     assert all(e["low"] <= old + 1e-12 for e, old in zip(effects, v1_low, strict=True))
