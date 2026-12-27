@@ -12,7 +12,7 @@ export const WORDS = {
   "rollout.router_problem": "A router did not confirm the stop",
   "rollout.observed": "Live results added", "rollout.advanced": "Rollout moved to the next step",
   "rollout.rolled_back": "Rolled back", "rollout.completed": "Rollout completed", "rollout.aborted": "Rollout stopped",
-  "rollout.split_mismatch": "Wrong traffic split found", "rollout.watched": "Results since the rollout added",
+  "rollout.split_mismatch": "Wrong traffic split found", "rollout.unreachable": "The new model could not be reached too often", "rollout.watched": "Results since the rollout added",
   "rollout.aged": "The new model has aged", "rollout.watch_mismatch": "Wrong traffic split since the rollout",
   "rollout.watch_ended": "The new model given to everyone",
   "recheck.started": "Re-checks started", "recheck.late": "No new log for a re-check",

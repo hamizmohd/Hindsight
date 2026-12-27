@@ -3,7 +3,7 @@ import { bandChart, miniScales } from "./charts.js";
 import { action, bigState, busy, confirmDialog, crumbs, el, errorBox, facts, outcome, outcomeWord, roleText, section,
   stateTone, stateWord, status, swap, table, toast, when } from "./dom.js";
 import { ago, count, counted, dateTime, isNum, percent, plural, reader, unitName, dated, listed } from "./format.js";
-import { EFFECT, advice, effect, failedNames, modelHref, plain, results, reportHref, rolloutReason, silent, unconfirmed, unproven, weakSpots } from "./shared.js";
+import { EFFECT, advice, effect, failedNames, fallbacks, modelHref, plain, results, reportHref, rolloutReason, silent, unconfirmed, unproven, weakSpots } from "./shared.js";
 
 const POLL_MS = 5000;
 
@@ -145,6 +145,11 @@ function story(r) {
     return [plain(r.decision?.reason ?? "Every requirement held on live traffic."),
       el("p", {}, "Your router can send everyone to the new model.")];
   }
+  if (r.fallbacks.too_high && !r.decision?.split_mismatch) {
+    return [`${fallbacks(r)[1]} Live results cannot show how good the new model is, so the rollout does not go on.`,
+      el("p", {}, el("strong", {}, "Next: "), `check that the new model runs and that your router can reach it. The rollout can go on once at most ${percent(r.fallbacks.limit)} ` +
+        "of its requests in this step, and of the latest ones, fall back. After a long outage it can be faster to start again with a new evaluation.")];
+  }
   if (!r.decision) return [`Waiting for the first live results. Your router should send ${percent(at)} of ${plural(one)} to the new model.`];
   if (r.decision.split_mismatch) {
     return ["The traffic split is wrong: users are being lost or sent to the wrong model. The comparison cannot be trusted.", el("p", {}, "Stop this rollout, fix the router or the logging, and start again.")];
@@ -195,13 +200,16 @@ const DOING = { following: ["good", "Following"], changing: ["info", "Changing"]
   silent: ["bad", "Silent"], ignoring: ["bad", "Ignores the stop"] };
 
 function routers(r) {
-  if (!r.routers.length) return null;
+  const known = r.fallbacks.answered != null, line = r.state === "running" || known ? el("p", {}, status(...fallbacks(r))) : null;
+  if (!r.routers.length) return line && section("Routers", null, line);
   const all = r.routers.reduce((n, x) => n + x.candidate + x.control, 0), nameless = r.routers.reduce((n, x) => n + x.without_id, 0);
   return section("Routers", "What each router says it did since its last change of share. These are requests, not people.",
     nameless ? el("p", {}, status(nameless === all ? "bad" : "warn", `${count(nameless)} of ${counted(all, "request")} had no usable user id. They get the current model and do not count.`)) : null,
+    line,
     table("Routers", [{ label: "Router", row: true }, { label: "Status" }, { label: "Share", num: true }, { label: "To the new model", num: true },
+      { label: "Of these, not reached", num: true },
       { label: "To the current model", num: true }, { label: "Last report" }], r.routers.map((x) => [x.name, status(...DOING[x.status]), percent(x.share),
-      count(x.candidate), count(x.control), when(x.at)]), { stack: true }));
+      count(x.candidate), x.fallbacks != null ? count(x.fallbacks) : x.candidate ? "Not measured" : "–", count(x.control), when(x.at)]), { stack: true }));
 }
 
 function settings(r) {
@@ -209,6 +217,7 @@ function settings(r) {
   return el("div", { class: "stack" },
     facts([[`Fewest ${plural(one)} per group and step`, count(r.plan.min_units_per_stage)],
       ["Risk of stopping a good model", percent(r.plan.alpha)],
+      ["Requests that may fail to reach the new model", `At most ${percent(r.fallbacks.limit)}`],
       ["Kept on the old model afterwards", r.plan.holdback ? percent(r.plan.holdback) : "Nobody"], ["Project", r.project]]),
     times !== 1 ? el("p", { class: "sub" }, `The policy sets limits per decision. One ${one} makes ${times} decisions during this ` +
       `rollout, so the limits here are ${times} times those in the evaluation report.`) : null);

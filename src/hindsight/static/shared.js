@@ -3,7 +3,7 @@
 import { id } from "./api.js";
 import { miniInterval, miniScales, splitBar } from "./charts.js";
 import { busy, el, rowVerdict, state, status, table, when } from "./dom.js";
-import { isNum, percent, reader } from "./format.js";
+import { count, counted, isNum, percent, reader } from "./format.js";
 
 export const approvalCount = (r) => `${r.given.length} of ${r.needed} approvals`;
 export const policyHref = (p) => `#/policies/${id(p.project)}/${id(p.name)}`;
@@ -59,6 +59,23 @@ export function unconfirmed(r) {
   return null;
 }
 
+/** How often the current model had to answer for the new one: a tone and a sentence. Not measured is never zero. */
+export function fallbacks(r) {
+  const { requests, answered, recent, limit, too_high: tooHigh } = r.fallbacks ?? {};
+  const mute = (r.routers ?? []).some((x) => x.candidate && x.fallbacks == null);
+  if (answered == null) {
+    const why = mute ? "These routers do not report it." : r.routers?.length ? "No request was meant for it yet." : "No router reports to Hindsight.";
+    return ["neutral", `Not measured: how often the new model could not be reached. ${why}`];
+  }
+  const more = mute ? " Some routers do not report this." : "";
+  const share = requests ? answered / requests : 0;
+  const lately = tooHigh && share <= limit; // a long good time before it went away
+  const said = lately ? `The new model could not be reached for ${percent(recent)} of its latest requests, so the current model answered them.`
+    : `The new model could not be reached for ${count(answered)} of its ${counted(requests, "request")} in this step (${percent(share)}), so the current model answered them.`;
+  return tooHigh ? ["bad", said + more] : answered ? ["neutral", said + more]
+    : ["good", `The new model could be reached for all of its ${counted(requests, "request")} in this step.${more}`];
+}
+
 /** Metrics that look poor although nothing is proven: a goal below today, or most of an allowed loss used up. */
 export const weakSpots = (r) => (r.metrics ?? []).filter((m) => {
   const now = r.decision?.metrics?.find((x) => x.name === m.name)?.estimate;
@@ -76,6 +93,7 @@ export function advice(r) {
   }
   if (r.state !== "running") return null;
   if (r.decision?.split_mismatch) return ["bad", "Traffic split is wrong"];
+  if (r.fallbacks?.too_high) return ["bad", "The new model cannot be reached"];
   if (silent(r)) return ["warn", "No new results"];
   const next = percent(r.plan.stages[r.stage + 1] ?? 1);
   return { advance: weakSpots(r).length ? ["warn", `Allowed to go to ${next}, but results look weak`]
@@ -118,4 +136,4 @@ export const failedNames = (r) => (r.decision?.metrics ?? []).filter((m) => m.ou
 
 /** The advice stands next to the reason, so the reason need not repeat it. */
 export const plain = (reason) => reason.replace(/^(Roll back|Hold|Complete|Advance to [^:]*): /, "")
-  .replace(/^(this|enough|not|every|sample)\b/, (word) => word[0].toUpperCase() + word.slice(1)); // never a metric's name
+  .replace(/^(this|enough|not|every|sample|the)\b/, (word) => word[0].toUpperCase() + word.slice(1)); // never a metric's name
