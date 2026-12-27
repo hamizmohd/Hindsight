@@ -1,0 +1,94 @@
+{
+ "script": "calibration.py",
+ "version": "2.8.0",
+ "code": "9fe8e29c85ba",
+ "trials": 2000,
+ "seed": 1000,
+ "candidate_budget": 1,
+ "results": [
+  {
+   "scenario": "borderline",
+   "true_effect": 0.04260619989653773,
+   "approve": 0.048,
+   "block": 0.0505,
+   "refuse": 0.9015,
+   "evidence_ok": 0.9965,
+   "range_held_truth": 0.901,
+   "bias": -6.896130772442185e-05,
+   "sd": 0.0022965614813746623,
+   "mean_se": 0.0023294629523330887
+  },
+  {
+   "scenario": "borderline, 10 decisions per user",
+   "true_effect": 0.04264689824672822,
+   "approve": 0.04,
+   "block": 0.051,
+   "refuse": 0.909,
+   "evidence_ok": 0.996,
+   "range_held_truth": 0.9085,
+   "bias": -2.7969614421153058e-05,
+   "sd": 0.0023602688396285386,
+   "mean_se": 0.002400193616301606
+  },
+  {
+   "scenario": "borderline, weak overlap",
+   "true_effect": 0.13081029930414384,
+   "approve": 0.0415,
+   "block": 0.0365,
+   "refuse": 0.922,
+   "evidence_ok": 0.997,
+   "range_held_truth": 0.922,
+   "bias": -5.426229973819312e-05,
+   "sd": 0.011754235304980506,
+   "mean_se": 0.01196800616732351
+  },
+  {
+   "scenario": "clearly better",
+   "true_effect": 0.056690828200356744,
+   "approve": 0.9965,
+   "block": 0.0,
+   "refuse": 0.0034999999999999476,
+   "evidence_ok": 0.9965,
+   "range_held_truth": 0.907,
+   "bias": -0.00011944072580238898,
+   "sd": 0.003165584606343377,
+   "mean_se": 0.0032239850301151464
+  },
+  {
+   "scenario": "clearly worse",
+   "true_effect": -0.07204557282285988,
+   "approve": 0.0,
+   "block": 0.995,
+   "refuse": 0.0050000000000000044,
+   "evidence_ok": 0.995,
+   "range_held_truth": 0.91,
+   "bias": 8.602700316061566e-05,
+   "sd": 0.0035786632991056016,
+   "mean_se": 0.003588295935013943
+  },
+  {
+   "scenario": "no overlap",
+   "true_effect": 0.1847838844083222,
+   "approve": 0.0,
+   "block": 0.0,
+   "refuse": 1.0,
+   "evidence_ok": 0.0,
+   "range_held_truth": 0.9945,
+   "bias": 0.002109442419010471,
+   "sd": 0.12226092768208652,
+   "mean_se": 0.11649299393304482
+  },
+  {
+   "scenario": "wrong propensities",
+   "true_effect": 0.056690828200356744,
+   "approve": 0.0,
+   "block": 0.0,
+   "refuse": 1.0,
+   "evidence_ok": 0.0,
+   "range_held_truth": 0.8505,
+   "bias": -0.0010733376975685413,
+   "sd": 0.0030403536700164256,
+   "mean_se": 0.00279369704455767
+  }
+ ]
+}

@@ -1,0 +1,168 @@
+{
+ "script": "opinions_calibration.py",
+ "version": "2.8.0",
+ "code": "9fe8e29c85ba",
+ "trials": 1000,
+ "seed": 9000,
+ "results": [
+  {
+   "world": "good overlap",
+   "method": "doubly_robust",
+   "bias": -7.086327295974431e-05,
+   "rmse": 0.002961089119594686,
+   "coverage": 0.905
+  },
+  {
+   "world": "good overlap",
+   "method": "clipped",
+   "bias": -0.0008675010089853317,
+   "rmse": 0.0032781108102321595,
+   "coverage": null
+  },
+  {
+   "world": "good overlap",
+   "method": "switch",
+   "bias": -0.00012811982263442458,
+   "rmse": 0.002971987184010416,
+   "coverage": null
+  },
+  {
+   "world": "good overlap",
+   "method": "shrinkage",
+   "bias": -0.0011353260746574975,
+   "rmse": 0.0031861055541916716,
+   "coverage": null
+  },
+  {
+   "world": "good overlap",
+   "method": "snips",
+   "bias": -7.487859236184488e-05,
+   "rmse": 0.002881054868927145,
+   "coverage": 0.895
+  },
+  {
+   "world": "good overlap",
+   "method": "ips",
+   "bias": -9.814052354582706e-05,
+   "rmse": 0.003217037940117837,
+   "coverage": 0.902
+  },
+  {
+   "world": "good overlap",
+   "method": "outcome_model",
+   "bias": -0.005828093346974381,
+   "rmse": 0.006338739737269259,
+   "coverage": null
+  },
+  {
+   "world": "good overlap",
+   "called_different": 0.0
+  },
+  {
+   "world": "weak overlap",
+   "method": "doubly_robust",
+   "bias": -0.0003160391618414892,
+   "rmse": 0.01963261222454268,
+   "coverage": 0.933
+  },
+  {
+   "world": "weak overlap",
+   "method": "clipped",
+   "bias": -0.00552417291901006,
+   "rmse": 0.022381566582941693,
+   "coverage": null
+  },
+  {
+   "world": "weak overlap",
+   "method": "switch",
+   "bias": -0.0045052829229781845,
+   "rmse": 0.021414376481993715,
+   "coverage": null
+  },
+  {
+   "world": "weak overlap",
+   "method": "shrinkage",
+   "bias": -0.0069344737530229504,
+   "rmse": 0.020246757839898984,
+   "coverage": null
+  },
+  {
+   "world": "weak overlap",
+   "method": "snips",
+   "bias": -0.0004392988782339129,
+   "rmse": 0.01969627367719653,
+   "coverage": 0.891
+  },
+  {
+   "world": "weak overlap",
+   "method": "ips",
+   "bias": -0.00027337644514552757,
+   "rmse": 0.02305330093060861,
+   "coverage": 0.903
+  },
+  {
+   "world": "weak overlap",
+   "method": "outcome_model",
+   "bias": -0.0461448230679286,
+   "rmse": 0.04670697762162345,
+   "coverage": null
+  },
+  {
+   "world": "weak overlap",
+   "called_different": 0.0
+  },
+  {
+   "world": "wrong probabilities",
+   "method": "doubly_robust",
+   "bias": -0.0010885909433521245,
+   "rmse": 0.003044069601923462,
+   "coverage": 0.832
+  },
+  {
+   "world": "wrong probabilities",
+   "method": "clipped",
+   "bias": -0.013691169782185425,
+   "rmse": 0.013942791430692039,
+   "coverage": null
+  },
+  {
+   "world": "wrong probabilities",
+   "method": "switch",
+   "bias": -0.0011044085992948456,
+   "rmse": 0.0030423383640172906,
+   "coverage": null
+  },
+  {
+   "world": "wrong probabilities",
+   "method": "shrinkage",
+   "bias": -0.0019093111589907276,
+   "rmse": 0.0034241024777528985,
+   "coverage": null
+  },
+  {
+   "world": "wrong probabilities",
+   "method": "snips",
+   "bias": -0.004481160853773806,
+   "rmse": 0.005145260854558152,
+   "coverage": 0.472
+  },
+  {
+   "world": "wrong probabilities",
+   "method": "ips",
+   "bias": -0.013691169782185425,
+   "rmse": 0.013942791430692039,
+   "coverage": 0.001
+  },
+  {
+   "world": "wrong probabilities",
+   "method": "outcome_model",
+   "bias": -0.005828093346974381,
+   "rmse": 0.006338739737269259,
+   "coverage": null
+  },
+  {
+   "world": "wrong probabilities",
+   "called_different": 0.984
+  }
+ ]
+}

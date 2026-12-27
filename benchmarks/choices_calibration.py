@@ -241,14 +241,16 @@ def main() -> None:
     parser.add_argument("--trials", type=int, default=200)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--only", default="", help="cases whose name contains this")
     parser.add_argument("--json", type=Path, help="save the results here")
     args = parser.parse_args()
     print(f"{args.trials} trials per row, alpha 0.05\n")
     print("| case | n | true gain | bias | false approval | coverage (90%) | power | refused |")
     print("|---|---|---|---|---|---|---|---|")
     rows = []
+    cases = [case for case in CASES if args.only in case.name]
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        for r in pool.map(run, [(case, args.trials, args.seed) for case in CASES]):
+        for r in pool.map(run, [(case, args.trials, args.seed) for case in cases]):
             rows.append(r)
             better = "-" if r["power"] is None else f"{r['power']:.0%}"
             print(

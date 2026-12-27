@@ -1,0 +1,105 @@
+{
+ "script": "textbook_comparison.py",
+ "version": "2.8.0",
+ "code": "9fe8e29c85ba",
+ "trials": 2000,
+ "seed": 5000,
+ "results": [
+  {
+   "data": "independent decisions",
+   "method": "Hindsight",
+   "bias": -9.628831428298845e-07,
+   "rmse": 0.006645498284496529,
+   "coverage": 0.896,
+   "width": 0.02142112667931251
+  },
+  {
+   "data": "independent decisions",
+   "method": "IPS, rows",
+   "bias": -6.542685738858411e-05,
+   "rmse": 0.007045602925014045,
+   "coverage": 0.8945,
+   "width": 0.022742919145030484
+  },
+  {
+   "data": "independent decisions",
+   "method": "SNIPS, rows",
+   "bias": -4.3798337169304036e-05,
+   "rmse": 0.00668394083656427,
+   "coverage": 0.8885,
+   "width": 0.02141714322555599
+  },
+  {
+   "data": "independent decisions",
+   "method": "DR, rows",
+   "bias": -1.478011949124225e-05,
+   "rmse": 0.006652338044038601,
+   "coverage": 0.8915,
+   "width": 0.02131037050077156
+  },
+  {
+   "data": "10 decisions per user",
+   "method": "Hindsight",
+   "bias": 0.00020953168323520344,
+   "rmse": 0.006894200347139999,
+   "coverage": 0.9075,
+   "width": 0.02288013044588168
+  },
+  {
+   "data": "10 decisions per user",
+   "method": "IPS, rows",
+   "bias": 0.00034242923325539243,
+   "rmse": 0.00741302518704684,
+   "coverage": 0.872,
+   "width": 0.022764325016890973
+  },
+  {
+   "data": "10 decisions per user",
+   "method": "SNIPS, rows",
+   "bias": 0.00023230072788057998,
+   "rmse": 0.006985148377604519,
+   "coverage": 0.8785,
+   "width": 0.02142096156481333
+  },
+  {
+   "data": "10 decisions per user",
+   "method": "DR, rows",
+   "bias": 0.00019937857505569756,
+   "rmse": 0.006901643272967658,
+   "coverage": 0.8805,
+   "width": 0.021327522620870943
+  },
+  {
+   "data": "30 decisions per user",
+   "method": "Hindsight",
+   "bias": 0.00017644034797015262,
+   "rmse": 0.007931682877588886,
+   "coverage": 0.898,
+   "width": 0.02589218423721228
+  },
+  {
+   "data": "30 decisions per user",
+   "method": "IPS, rows",
+   "bias": 0.00016889154118335248,
+   "rmse": 0.008325769248101616,
+   "coverage": 0.824,
+   "width": 0.022746301233403418
+  },
+  {
+   "data": "30 decisions per user",
+   "method": "SNIPS, rows",
+   "bias": 0.00016287390022082238,
+   "rmse": 0.007949702484123657,
+   "coverage": 0.8275,
+   "width": 0.021409212101964635
+  },
+  {
+   "data": "30 decisions per user",
+   "method": "DR, rows",
+   "bias": 0.0001633179386991146,
+   "rmse": 0.007930645456834617,
+   "coverage": 0.825,
+   "width": 0.02131141441358077
+  }
+ ]
+}

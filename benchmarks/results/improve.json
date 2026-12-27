@@ -1,0 +1,55 @@
+{
+ "script": "improve_calibration.py",
+ "version": "2.8.0",
+ "code": "9fe8e29c85ba",
+ "trials": 48,
+ "seed": 1000,
+ "results": [
+  {
+   "scenario": "learnable",
+   "suggested": 1.0,
+   "worse": 0.0,
+   "worse_and_approved": 0.0,
+   "approved": 0.9791666666666666,
+   "gain_kept": 0.651016805662603
+  },
+  {
+   "scenario": "learnable, truth not linear",
+   "suggested": 0.9166666666666666,
+   "worse": 0.0,
+   "worse_and_approved": 0.0,
+   "approved": 0.875,
+   "gain_kept": 0.2630642732781792
+  },
+  {
+   "scenario": "live already optimal",
+   "suggested": 0.0,
+   "worse": 0.0,
+   "worse_and_approved": 0.0,
+   "approved": 0.0,
+   "gain_kept": 0.0
+  },
+  {
+   "scenario": "optimal, tiny data, no screen",
+   "suggested": 1.0,
+   "worse": 1.0,
+   "worse_and_approved": 0.0,
+   "approved": 0.0,
+   "gain_kept": 0.0
+  },
+  {
+   "scenario": "nothing to gain, no screen",
+   "suggested": 1.0,
+   "worse": 0.0,
+   "worse_and_approved": 0.0,
+   "approved": 0.0625,
+   "gain_kept": null
+  },
+  {
+   "scenario": "rare failures, at its limit",
+   "suggested": 959,
+   "approved": 0.03336809176225235,
+   "blocked": 0.03858185610010428
+  }
+ ]
+}
