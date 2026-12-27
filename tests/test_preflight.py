@@ -13,7 +13,7 @@ from scipy import stats
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 
-from check_forecast import Log
+from check_forecast import LOGS, REFERENCE
 
 from hindsight.api import create_app
 from hindsight.cli import main
@@ -68,12 +68,14 @@ def test_forecast_matches_the_engine(files, tmp_path):
         assert effects == sorted(effects)
 
 
-@pytest.mark.parametrize("log", [Log(0.02, 0.05), Log(0.005, 0.1)], ids=["2%", "0.5%"])
-def test_with_rare_failures_the_promised_effect_passes_in_80_percent(log):
-    # Up to pull request 14 the verdict was as optimistic as the forecast. Then it became careful,
-    # and of these logs 56% and 43% passed. Chance alone moves 150 logs by up to 9 points.
-    passed = [low < promised for promised, low in map(log.judged, range(150))]
-    assert 0.71 <= np.mean(passed) <= 0.89
+@pytest.mark.parametrize(
+    "name", ["failures, 2%, action logged at 5%", "failures, 0.5%, action logged at 10%"]
+)
+def test_with_rare_failures_the_promised_effect_passes_in_80_percent(name):
+    # The forecast once knew less than the verdict, and 53% and 46% of such logs passed. Chance
+    # alone moves the share in 150 logs by up to 9 points.
+    judged = [LOGS[name].judged(seed, (REFERENCE,))[0] for seed in range(150)]
+    assert 0.71 <= np.mean([least < promised for promised, least in judged]) <= 0.89
 
 
 def test_a_good_log_is_ready_and_spends_nothing(files, tmp_path, capsys, monkeypatch):

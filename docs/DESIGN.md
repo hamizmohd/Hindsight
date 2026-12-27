@@ -174,10 +174,32 @@ groups share the same error rate, so each one needs more data to be proven harme
 
 `hindsight check` asks what a typical candidate could prove. The reference is a model that changes a share
 *s* of all decisions, each to an action picked at random. The variance of its estimated improvement
-follows from the log alone, so the smallest effect that would pass with 80% probability does too. In a test
-the forecast stays within 20% of what the real engine finds for such a candidate. A model that chooses
-cleverly, or features that explain the outcome, need less data. No candidate is judged, so no slot of the
-budget is used.
+follows from the log alone, and so does the slope of the bound that [allows for luck](#uncertainty). Together they give
+the smallest effect that would pass with 80% probability, by the same bound that decides the verdict
+(`src/hindsight/skew.py`). In a test the forecast stays within 20% of what the real engine finds for such a candidate. A
+model that chooses cleverly, or features that explain the outcome, need less data. No candidate is judged, so no slot of
+the budget is used.
+
+Measured on 1,000 logs per row with 20,000 decisions and two actions: how often did the promised effect pass, if the
+candidate changes a tenth, half or all of the decisions (`python benchmarks/check_forecast.py`)? It should be 80%, and
+chance moves each number by up to 2.6 points. "Before" is the forecast from the plain standard error, on the same logs.
+
+| Log | before: 10% | 50% | 100% | now: 10% | 50% | 100% |
+|---|---|---|---|---|---|---|
+| Failures, 20%, action logged at 30% | 78.7% | 78.5% | 79.8% | 81.5% | 79.3% | 80.4% |
+| Failures, 2%, action logged at 30% | 71.7% | 78.8% | 78.3% | 79.5% | 82.0% | 81.0% |
+| Failures, 2%, action logged at 5% | 31.4% | 53.4% | 60.3% | 79.9% | 79.6% | 82.1% |
+| Failures, 0.5%, action logged at 10% | 4.7% | 45.7% | 53.3% | 82.1% | 81.9% | 81.5% |
+| Failures, 0.5%, action logged at 5% | 0.0% | 26.2% | 36.6% | 78.3% | 81.4% | 83.7% |
+| Costs, mild | 38.5% | 60.5% | 64.0% | 84.1% | 82.6% | 81.4% |
+| Costs, a few huge | 0.0% | 8.6% | 16.2% | 83.5% | 84.8% | 84.4% |
+| Failures, 20%, 20 decisions per user | 42.8% | 68.0% | 70.2% | 86.3% | 82.8% | 81.7% |
+| Failures, 1%, 20 decisions per user | 0.0% | 3.5% | 21.4% | 81.6% | 84.7% | 86.5% |
+| Costs, mild, 20 decisions per user | 13.1% | 43.9% | 52.8% | 83.6% | 80.9% | 83.7% |
+
+With costs and with many decisions per user it is a little too careful, by up to 7 points. An honest forecast is a larger
+number: for 0.5% failures, an action logged at 5% and half of the decisions changed, the smallest effect is 1.9 times
+what it said before, and for a few huge costs 2.8 times.
 
 ## How wrong could the logged probabilities be?
 
@@ -504,9 +526,10 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   the last few percent of the log is diluted.
 - **Suggested models are simple.** They are linear per action, so they can miss gains that need a
   richer model (in one non-linear simulation they kept 26% of what was possible).
-- **`hindsight check` promises too much for rare failures.** Its forecast uses the plain standard error, the verdict the
-  safer bound. An effect that it says will pass in 80% of the logs passed in 76% when a fifth of all results were
-  failures, but in 26% to 43% when failures were at 0.5% (1,000 logs each). Plan for a larger log there.
+- **`hindsight check` forecasts for a model that picks at random.** One that moves many decisions to an action the log
+  rarely shows can need more data than it says. It forecasts the bound only, not whether the other evidence checks will
+  pass. For costs and for many decisions per user it asks for a little more than needed
+  ([measured](#before-there-is-a-model)).
 - **Rows without a user column.** Units then come from the row number, so another order of the same rows moves the
   interval a little. In 240 shuffled logs exactly at the limit, one verdict changed.
 - **Memory.** Rows are streamed, but decision ids are held to detect duplicates.
