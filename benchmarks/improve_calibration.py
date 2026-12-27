@@ -20,6 +20,7 @@ for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+from saving import save
 
 from hindsight.config import Columns, Metric, ReleasePolicy, Statistics
 from hindsight.improve import improve, load_scorer
@@ -160,14 +161,17 @@ def check_scorer() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trials", type=int, default=16, help="runs per scenario")
-    parser.add_argument("--workers", type=int, default=2, choices=(1, 2))
+    parser.add_argument("--workers", type=int, default=2, choices=range(1, 6))
+    parser.add_argument("--seed", type=int, default=1000)
+    parser.add_argument("--json", type=Path, help="save the results here")
     args = parser.parse_args()
     started = time.time()
     check_scorer()
-    jobs = [(name, 1000 + t) for name in SCENARIOS for t in range(args.trials)]
+    jobs = [(name, args.seed + t) for name in SCENARIOS for t in range(args.trials)]
     with ProcessPoolExecutor(args.workers) as pool:
         results = list(pool.map(trial, jobs))
     print(f"{args.trials} runs per scenario, {N:,} decisions each, alpha 0.05\n")
+    saved = []
     header = f"{'scenario':<31}{'suggested':>10}{'worse':>7}{'worse+approved':>16}"
     print(header + f"{'approved':>10}{'gain kept':>11}{'gain if approved':>18}")
     for name in SCENARIOS:
@@ -182,10 +186,21 @@ def main() -> None:
         each_text = f"{np.mean([r[3] for r in approved]):+.4f}" if approved else "-"
         best = possible_gain(name)
         kept_text = f"{kept:.0%}" if best > 1e-9 else "n/a"
+        saved.append(
+            {
+                "scenario": name,
+                "suggested": suggested,
+                "worse": worse / n,
+                "worse_and_approved": both / n,
+                "approved": len(approved) / n,
+                "gain_kept": kept if best > 1e-9 else None,
+            }
+        )
         print(
             f"{name:<31}{suggested:>10.0%}{worse:>7}{f'{both} ({both / n:.1%})':>16}"
             f"{len(approved) / n:>10.0%}{kept_text:>11}{each_text:>18}"
         )
+    save(args.json, "improve_calibration.py", saved, trials=args.trials, seed=args.seed)
     print(f"\n{time.time() - started:.0f} s")
 
 

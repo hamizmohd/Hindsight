@@ -3,7 +3,9 @@
 IPS, self-normalised IPS and doubly robust estimates are written out below in a few lines each,
 with the usual percentile bootstrap over rows. That interval is right when decisions are
 independent. Real logs hold many decisions per user, and then it is too narrow.
-The baselines are our own code, not any particular library.
+The baselines are our own code, not any particular library. All ranges here are for the candidate's
+result itself. The range the gate judges, for the improvement, is made the same way but is wider
+where luck could hide rare harm (skew.py).
 
     python benchmarks/textbook_comparison.py
 """
@@ -14,11 +16,13 @@ import argparse
 import math
 import os
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
 
 import numpy as np
+from saving import save
 from scipy import stats
 
 from hindsight.config import Metric, ReleasePolicy, Statistics
@@ -93,23 +97,31 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--trials", type=int, default=400)
     p.add_argument("--workers", type=int, default=3)
+    p.add_argument("--seed", type=int, default=5000)
+    p.add_argument("--json", type=Path, help="save the results here")
     a = p.parse_args()
-    truth = true_value()
+    truth, rows = true_value(), []
     print(f"{a.trials} trials per row, {N:,} decisions, true value {truth:.4f}, 90% intervals")
     print(f"{'data':<24}{'method':<14}{'bias':>9}{'RMSE':>9}{'coverage':>10}{'width':>9}")
     with ProcessPoolExecutor(a.workers) as pool:
         for world, per_user in WORLDS.items():
-            jobs = [(5000 + i, per_user) for i in range(a.trials)]
+            jobs = [(a.seed + i, per_user) for i in range(a.trials)]
             runs = np.array(list(pool.map(trial, jobs, chunksize=5)))
             for i, name in enumerate(NAMES):
                 v, low, high = runs[:, i].T
+                row = {
+                    "bias": float(v.mean() - truth),
+                    "rmse": math.sqrt(((v - truth) ** 2).mean()),
+                    "coverage": float(np.mean((low <= truth) & (truth <= high))),
+                    "width": float((high - low).mean()),
+                }
+                rows.append({"data": world, "method": name, **row})
                 print(
-                    f"{world:<24}{name:<14}{v.mean() - truth:>+9.4f}"
-                    f"{math.sqrt(((v - truth) ** 2).mean()):>9.4f}"
-                    f"{np.mean((low <= truth) & (truth <= high)):>10.1%}"
-                    f"{(high - low).mean():>9.4f}",
+                    f"{world:<24}{name:<14}{row['bias']:>+9.4f}{row['rmse']:>9.4f}"
+                    f"{row['coverage']:>10.1%}{row['width']:>9.4f}",
                     flush=True,
                 )
+    save(a.json, "textbook_comparison.py", rows, trials=a.trials, seed=a.seed)
 
 
 if __name__ == "__main__":

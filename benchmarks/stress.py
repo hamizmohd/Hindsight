@@ -11,7 +11,6 @@ equally good, where naming any winner is wrong.
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import os
 import time
@@ -25,8 +24,8 @@ for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
 
 import numpy as np
+from saving import save
 
-from hindsight import __version__
 from hindsight.compare import compare
 from hindsight.config import Evidence, Metric, ReleasePolicy, Segments, Statistics
 from hindsight.continuous import NumberBatch, bandwidth_for, judge_numbers
@@ -370,7 +369,8 @@ CASES: dict[str, World] = {
     "lists, whole, rare": Lists(20_000, 0.1, yes(0.003), yes(0.02), changed=1, whole=True),
     "lists, whole, two changes": Lists(40_000, 0.2, yes(0.003), yes(0.02), changed=2, whole=True),
     "prices, rare failure": Numbers(20_000, 5.0, yes(0.008)),
-    "prices, rare failure at the edge": Numbers(20_000, 0.0, yes(0.008)),
+    # At the edge 20,000 decisions are too few: the gate refuses to answer.
+    "prices, rare failure at the edge": Numbers(120_000, 0.0, yes(0.008)),
     "prices, rare conversion": Numbers(20_000, 5.0, yes(0.008), UP),
     "prices, cost": Numbers(20_000, 5.0, money(0.05, 1.0)),
 }
@@ -433,16 +433,7 @@ def main() -> None:
     print(f"{args.trials} logs per case, seeds from {args.seed}; at most {ALPHA:.0%} may be wrong")
     began = time.perf_counter()
     rows = measure(names, args.trials, args.seed, args.workers, show)
-    if args.json:
-        saved = {
-            "script": "stress.py",
-            "version": __version__,
-            "trials": args.trials,
-            "seed": args.seed,
-            "alpha": ALPHA,
-            "results": rows,
-        }
-        args.json.write_text(json.dumps(saved, indent=1) + "\n", encoding="utf-8")
+    save(args.json, "stress.py", rows, trials=args.trials, seed=args.seed, alpha=ALPHA)
     print(f"{time.perf_counter() - began:.0f} s, {args.workers} processes")
 
 

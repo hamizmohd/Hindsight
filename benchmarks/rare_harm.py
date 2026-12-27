@@ -13,11 +13,13 @@ import argparse
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
 
 import numpy as np
+from saving import save
 
 from hindsight.config import Metric, ReleasePolicy, Segments, Statistics
 from hindsight.data import ArraySource, Batch, Float, hash_ints
@@ -34,8 +36,8 @@ LIMITS = (
 GROUPS = ((20_000, 0.04, 0.2, 0.001, 0.12), (20_000, 0.1, 0.1, 0.001, 0.08))
 
 
-def verdict(job: tuple[int, float, float, float, float, float | None, int]) -> str:
-    n, share, today, then, limit, group, seed = job
+def verdict(job: tuple[int, int, int, float, float, float, float, float | None]) -> str:
+    seed, budget, n, share, today, then, limit, group = job
     rng = np.random.default_rng(seed)
     action = (rng.random(n) < share).astype(int)
     small = rng.random(n) < (group or 0)
@@ -54,7 +56,7 @@ def verdict(job: tuple[int, float, float, float, float, float | None, int]) -> s
             ),
         ),
         segments=Segments(columns=("group",) if group else ()),
-        statistics=Statistics(candidate_budget=1),
+        statistics=Statistics(candidate_budget=budget),
     )
     data = Batch(
         rng.normal(size=(n, 2)),
@@ -73,23 +75,30 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--trials", type=int, default=1000)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--budget", type=int, default=1, help="candidates one log may judge")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--json", type=Path, help="save the results here")
     args = parser.parse_args()
-    started = time.perf_counter()
+    started, rows = time.perf_counter(), []
     with ProcessPoolExecutor(args.workers) as pool:
 
         def share(word: str, *world: float | None) -> float:
-            jobs = [(*world, seed) for seed in range(args.trials)]
+            jobs = [(args.seed + i, args.budget, *world) for i in range(args.trials)]
             return sum(v == word for v in pool.map(verdict, jobs, chunksize=20)) / args.trials
 
         print("Exactly at its limit, the hardest case: approved wrongly (at most 5% allowed)")
         for n, logged, today, more in LIMITS:
             # The verdict compares with the whole log, where some already met the new action.
             rate = share("approve", n, logged, today, today + more, -more * (1 - logged), None)
+            rows.append({"decisions": n, "today": today, "new": today + more, "approved": rate})
             print(f"  {n:>6,} decisions, failures {today:.1%} -> {today + more:.1%}: {rate:.1%}")
         print("\nOne small group clearly harmed, limit 2 points: blocked")
         for n, group, logged, today, then in GROUPS:
             rate = share("block", n, logged, today, then, -0.02, group)
+            rows.append({"group": round(n * group), "today": today, "new": then, "blocked": rate})
             print(f"  {n * group:>6,.0f} of {n:,}, failures {today:.1%} -> {then:.0%}: {rate:.1%}")
+    settings = {"trials": args.trials, "seed": args.seed, "candidate_budget": args.budget}
+    save(args.json, "rare_harm.py", rows, **settings)
     print(f"\n{time.perf_counter() - started:.0f} s, {args.workers} processes")
 
 

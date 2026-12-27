@@ -2,9 +2,8 @@
 
 python benchmarks/recheck_calibration.py --series 400
 
-Every log is a new simulated one. A verdict on the main metric follows from the estimate, its
-standard error and the error the re-check may spend, so one evaluation per log answers all
-questions below.
+Every log is a new simulated one, judged twice: under the rules of its re-check, and with the full
+allowed error, as if nobody counted. The verdict on the main metric follows from the range.
 """
 
 from __future__ import annotations
@@ -13,17 +12,18 @@ import argparse
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
 
 import numpy as np
+from saving import save
 
 from hindsight.config import Metric, ReleasePolicy, Statistics
 from hindsight.data import ArraySource
 from hindsight.gate import evaluate
-from hindsight.quantiles import t_ppf
-from hindsight.rechecks import share
+from hindsight.rechecks import judged_by
 from hindsight.simulate import simulate, true_uplift
 
 N, LOOKS, ALPHA, CHANGE = 10_000, 24, 0.05, 12
@@ -36,45 +36,64 @@ POLICY = ReleasePolicy(
 )  # fmt: skip
 
 
-def trial(seed: int) -> tuple[float, float, float]:
-    report = evaluate(ArraySource(simulate(N, seed, **WORLD).data, clustered=True), POLICY)
-    dr = report.estimates.metrics[0].dr
-    return dr.estimate, dr.se, dr.low
+def trial(job: tuple[int, int]) -> tuple[tuple[float, float], tuple[float, float], float]:
+    """The range under the rules of this re-check, the range with the full error, and its error."""
+    seed, look = job
+    log = ArraySource(simulate(N, seed, **WORLD).data, clustered=True)
+    ours, usual = (
+        evaluate(log, policy).estimates.metrics[0].dr
+        for policy in (judged_by(POLICY, look), POLICY)
+    )
+    return (ours.low, ours.high), (usual.low, usual.high), usual.se
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--series", type=int, default=400)
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--seed", type=int, default=50_000)
+    p.add_argument("--json", type=Path, help="save the results here")
     a = p.parse_args()
     began, truth = time.time(), true_uplift(**WORLD)[0]
+    jobs = [(a.seed + i, i % LOOKS) for i in range(a.series * LOOKS)]
     with ProcessPoolExecutor(a.workers) as pool:
-        out = np.array(
-            list(pool.map(trial, range(50_000, 50_000 + a.series * LOOKS), chunksize=40))
-        )
-    df = POLICY.statistics.buckets - 1
-    usual = t_ppf(1 - ALPHA, df)
-    # This script recomputes intervals, so it must agree with the engine's own.
-    if not np.allclose(out[:, 0] - usual * out[:, 1], out[:, 2]):
-        raise SystemExit("The engine makes its interval in another way now. Change this script.")
-    error = (out[:, 0] - truth).reshape(-1, LOOKS)
-    se = out[:, 1].reshape(-1, LOOKS)
-    ours = np.array([t_ppf(1 - ALPHA * share(k), df) for k in range(LOOKS)])
+        out = list(pool.map(trial, jobs, chunksize=40))
+    # How far each end lies from the truth. The model is at its limit when that limit is the truth:
+    # it is approved when the low end is above 0, and blocked when the high end is below 0.
+    ours, usual = (np.array([row[i] for row in out]).reshape(-1, LOOKS, 2) - truth for i in (0, 1))
+    typical = float(np.median([row[2] for row in out]))
     print(f"{a.series} models, {LOOKS} re-checks each, {N:,} decisions per log, alpha {ALPHA:.0%}")
-    print(f"typical standard error {100 * np.median(se):.2f} points\n")
+    print(f"typical standard error {100 * typical:.2f} points\n")
     print("Exactly at its limit          re-checks here   full error each time")
-    for what, sign in (("ever wrongly approved", 1), ("ever wrongly blocked", -1)):
-        rates = [(sign * error > c * se).any(axis=1).mean() for c in (ours, usual)]
-        print(f"  {what:<27} {rates[0]:>12.1%} {rates[1]:>20.1%}")
+    rows: list[dict[str, object]] = []
+    for what, wrong in (
+        ("ever wrongly approved", [(r[..., 0] > 0).any(axis=1).mean() for r in (ours, usual)]),
+        ("ever wrongly blocked", [(r[..., 1] < 0).any(axis=1).mean() for r in (ours, usual)]),
+    ):
+        rows.append({"what": what, "here": float(wrong[0]), "full_error": float(wrong[1])})
+        print(f"  {what:<27} {wrong[0]:>12.1%} {wrong[1]:>20.1%}")
+
     print(f"\n1 point better until re-check {CHANGE}, then worse by")
     for gap in (0.0025, 0.005, 0.01):
         now = np.where(np.arange(LOOKS) < CHANGE, 0.01, -gap)
-        blocked = error + now < -ours * se
+        blocked = ours[..., 1] + now < 0
         late = blocked[:, CHANGE:]
         found = late.any(axis=1)
-        delay = np.median(late.argmax(axis=1)[found]) + 1 if found.any() else float("nan")
-        print(f"  {100 * gap:.2f} points: blocked {found.mean():.1%}, median after {delay:.0f} "
-              f"logs, too early {blocked[:, :CHANGE].any(axis=1).mean():.1%}")  # fmt: skip
+        delay = float(np.median(late.argmax(axis=1)[found]) + 1) if found.any() else None
+        early = float(blocked[:, :CHANGE].any(axis=1).mean())
+        rows.append(
+            {
+                "worse_by": gap,
+                "blocked": float(found.mean()),
+                "after_logs": delay,
+                "too_early": early,
+            }
+        )
+        print(
+            f"  {100 * gap:.2f} points: blocked {found.mean():.1%}, median after {delay} "
+            f"logs, too early {early:.1%}"
+        )
+    save(a.json, "recheck_calibration.py", rows, series=a.series, looks=LOOKS, seed=a.seed)
     print(f"\n{time.time() - began:.0f} s")
 
 
