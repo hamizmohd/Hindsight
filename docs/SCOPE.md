@@ -31,13 +31,13 @@ They work without each other, and the core works without them.
 | [nginx settings](../kits/nginx/hindsight.conf) | nginx carries your traffic already | Yes, on Linux |
 | [Signed verdicts](GUIDE.md#prove-who-issued-a-verdict) | someone must be able to check who issued a verdict | Yes |
 
-**Support:** faults are fixed, security faults first. They get no new abilities for now.
+**Support:** faults are fixed when time allows, security faults first. They get no new abilities for now.
 
 ## Also included
 
 `compare`, `improve`, `replay`, `recheck`, watching a finished rollout, approvals by other people, saved policies,
 alerts, `hindsight route`, answers for OpenFeature tools and the [GitHub Action](../action.yml). They build on the
-core and are tested with it. Faults are fixed, and they get no new abilities for now either.
+core and are tested with it. Faults are fixed when time allows here too, and they get no new abilities for now either.
 
 ## No new extras
 
