@@ -3,10 +3,10 @@
     PYTHONPATH=<older source>/src python benchmarks/approval_cost.py --json before.json
     python benchmarks/approval_cost.py --before before.json --json after.json
 
-Every candidate here changes nothing, so it deserves approval, but the gate has to prove that from
-the log. `room` is how much worse than today the policy lets a model be: with more room the proof is
-easier. The first run finds the room at which that version approves 50%, 80%, 95% and 99% of the
-logs. The second run tells how often its own version approves with the same room, on the same logs.
+Every candidate here deserves approval, but the gate has to prove that from the log. `room` is how
+far the true result is above the limit of the policy: with more room the proof is easier. The first
+run finds the room at which that version approves 50%, 80%, 95% and 99% of the logs. The second run
+tells how often its own version approves with the same room, on the same logs.
 For `compare`, room is how much better one candidate has to be before it is named the winner.
 """
 
@@ -25,13 +25,13 @@ for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import numpy as np
 from saving import save
-from stress import UP, Lists, Pair, Single, money, yes
+from stress import CASES, UP, Lists, Pair, Shop, Single, money, yes
 
 from hindsight.data import ArraySource
 from hindsight.gate import evaluate
 
 SHARES = (0.5, 0.8, 0.95, 0.99)
-WORLDS: dict[str, Single | Pair | Lists] = {
+WORLDS: dict[str, Single | Pair | Lists | Shop] = {
     "conversions, 20%": Single(10_000, 0.3, yes(0.2), yes(0.2), UP),
     "conversions, 20%, 10 decisions per user": Single(
         10_000, 0.3, yes(0.2), yes(0.2), UP, per_user=10, alike=0.5
@@ -46,6 +46,11 @@ WORLDS: dict[str, Single | Pair | Lists] = {
     ),
     "cost, 30% of decisions, mild": Single(10_000, 0.1, money(0.3, 1.0), money(0.3, 1.0)),
     "cost, 5% of decisions, a few huge": Single(20_000, 0.1, money(0.05, 1.5), money(0.05, 1.5)),
+    **{
+        name: world
+        for name, world in CASES.items()
+        if isinstance(world, Shop) and not world.groups and "rare" not in name
+    },
     "ranked lists, failures, 1%": Lists(20_000, 0.1, yes(0.01), yes(0.01), changed=1),
     "compare, conversions, 20%": Pair(10_000, (0.06, 0.5), yes(0.2), UP),
     "compare, failures, 1%": Pair(20_000, (0.06, 0.5), yes(0.01)),
@@ -63,10 +68,17 @@ def room_needed(job: tuple[str, int, int]) -> float:
         listed, _ = world.report(seed)
         sound = all(c["passed"] for c in listed["checks"])
         return -listed["metrics"][0]["dr"]["low"] if sound else np.inf
-    batch, policy = replace(world, budget=budget).data(seed)
-    report = evaluate(ArraySource(batch, clustered=world.per_user > 1), policy)
+    if isinstance(world, Shop):
+        clustered = world.active
+        batch, policy = world.data(seed)
+        chosen = policy.statistics.model_copy(update={"candidate_budget": budget})
+        policy = policy.model_copy(update={"statistics": chosen})
+    else:
+        clustered = world.per_user > 1
+        batch, policy = replace(world, budget=budget).data(seed)
+    report = evaluate(ArraySource(batch, clustered=clustered), policy)
     sound = all(c.passed for c in report.checks)
-    return -report.estimates.metrics[0].dr.low if sound else np.inf
+    return world.truth - report.estimates.metrics[0].dr.low if sound else np.inf
 
 
 def main() -> None:
@@ -88,7 +100,7 @@ def main() -> None:
     rooms = {row["model"]: row["room"] for row in old["results"]} if old else {}
     with ProcessPoolExecutor(args.workers) as pool:
         for name in WORLDS:
-            if args.budget > 1 and not isinstance(WORLDS[name], Single):
+            if args.budget > 1 and isinstance(WORLDS[name], Pair | Lists):
                 continue
             jobs = [(name, args.budget, args.seed + t) for t in range(args.trials)]
             needed = np.array(list(pool.map(room_needed, jobs, chunksize=5)))
