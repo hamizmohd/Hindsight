@@ -1,8 +1,11 @@
 # Roadmap
 
 Version 1 answered one question well: may this model go live? The work since removes the reasons why a team
-could not use it. Version 2.8.0 has everything that is ticked below. Each milestone closes a gap named in
-[COMPARISON.md](COMPARISON.md) or found while preparing real logs.
+could not use it. Version 2.8.0 has everything that is ticked below, except where it says "not released yet". Each milestone
+closes a gap named in [COMPARISON.md](COMPARISON.md) or found while preparing real logs.
+
+**No new extras for now.** Until a real team uses the core, work goes into the core: that its verdicts are right, and that
+it is easy to start with. [SCOPE.md](SCOPE.md) says what is core and what is extra.
 
 Two rules hold throughout: everything stays free and runs on your own computer, and nothing ships without a
 test that fails when it breaks.
@@ -41,9 +44,10 @@ Hindsight says what the share should be. Something has to send the users.
 - [x] A small router that assigns users, follows the rollout and fails safe
 - [x] Answers for feature-flag tools, through OpenFeature
 - [x] Ready settings for nginx (2.7.0)
-- [ ] The same for other common proxies
+- [ ] The same for other common proxies. Not before a team asks for one
 - [x] A check that the router really followed
-- [ ] Notice sooner when harm begins late in a long rollout
+- [x] Notice sooner when harm begins late in a long rollout (not released yet)
+- [x] Hold a rollout while the new model cannot be reached (not released yet)
 
 ## 5. Other languages
 

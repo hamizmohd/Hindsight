@@ -17,7 +17,7 @@ inputs:
     description: >-
       Audit database. It enforces the candidate budget and fixed rules, so it must survive between
       runs, also after a failed gate (see docs/INTEGRATION.md, or use a self-hosted runner). A fresh
-      database every run lets people retry until something passes.
+      database every run lets people retry until something passes, so the step then prints a warning.
     required: false
     default: hindsight.db
   project:
@@ -76,6 +76,34 @@ runs:
         HS_PROJECT: ${{ inputs.project }}
         HS_REPORT: ${{ inputs.report }}
       run: |
+        # A new database has forgotten every earlier attempt on this log. Say so, and how to keep it.
+        case "$HS_DATABASE" in
+          postgres://* | postgresql://*) ;;
+          *)
+            if [ ! -s "$HS_DATABASE" ]; then
+              guide=https://github.com/hamizmohd/Hindsight/blob/main/docs/INTEGRATION.md#in-github-actions
+              echo "::warning title=Hindsight starts with a new database::It cannot know how often this log was" \
+                "judged before, or by which rules. That is right for the very first run only. If you see this in" \
+                "every run, people can retry until something passes. The fix is in this step's log and in $guide"
+              file="${HS_DATABASE//[$'\r\n']/ }"
+              # Written in two parts, because GitHub would fill in the expression here.
+              key='hindsight-$''{{ github.run_id }}-$''{{ github.run_attempt }}'
+              printf '%s\n' \
+                "To keep the database between runs, put this step before Hindsight:" "" \
+                "  - uses: actions/cache/restore@v6" \
+                "    with:" \
+                "      path: $file" \
+                "      key: $key" \
+                "      restore-keys: hindsight-" "" \
+                "and this one after it:" "" \
+                "  - uses: actions/cache/save@v6" \
+                "    if: always()  # a blocked model must be remembered too" \
+                "    with:" \
+                "      path: $file" \
+                "      key: $key" "" \
+                "A cache can be deleted. If nobody may reset the limit, use a self-hosted runner with a file that stays." ""
+            fi ;;
+        esac
         args=(evaluate "--logs=$HS_LOGS" "--candidate=$HS_CANDIDATE" "--policy=$HS_POLICY")
         args+=("--db=$HS_DATABASE" "--project=$HS_PROJECT")
         if [ -n "$HS_REPORT" ]; then args+=("--report=$HS_REPORT"); fi

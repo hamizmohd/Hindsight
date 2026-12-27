@@ -450,7 +450,7 @@ its own log cannot tell whether it ages: use a holdback for that.
 
 ## Company sign-in
 
-The [README](../README.md#run-it-for-a-team) shows the smallest setup. All settings of the server:
+[TEAM.md](TEAM.md#company-sign-in) shows the smallest setup. All settings of the server:
 
 | Setting | Meaning |
 |---|---|

@@ -409,6 +409,33 @@ func TestFollowsByItselfAndStopsWhenClosed(t *testing.T) {
 	same(t, before, len(f.requests()), "requests after closing")
 }
 
+func TestALookThatWaitedForTheGoodbyeAsksNothing(t *testing.T) {
+	f := serve(t, func(asked) any {
+		return map[string]any{"id": "r1", "state": "rolled_back", "traffic_share": 0}
+	})
+	var started atomic.Pointer[Router]
+	var once sync.Once
+	reached, goOn := make(chan struct{}), make(chan struct{})
+	router := good(StartRouter(f.URL, "r1", RouterOptions{Refresh: 20 * time.Millisecond, Warn: quiet, clock: func() times {
+		// After a stop, the follower reads the clock once without the lock, just before it looks. Hold it there.
+		if r := started.Load(); r != nil && r.looking.TryLock() {
+			r.looking.Unlock()
+			once.Do(func() {
+				close(reached)
+				<-goOn
+			})
+		}
+		return times{}
+	}}))(t)
+	started.Store(router)
+	<-reached
+	router.Close()
+	before := len(f.requests())
+	close(goOn)
+	time.Sleep(150 * time.Millisecond)
+	same(t, before, len(f.requests()), "requests after the goodbye")
+}
+
 func TestRefusesUnsafeOrWrongSettings(t *testing.T) {
 	for _, c := range []struct {
 		url, id string
