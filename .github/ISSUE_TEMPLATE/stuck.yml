@@ -1,0 +1,25 @@
+name: I got stuck, or something is missing
+description: The first steps were unclear, or Hindsight cannot do what you need
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What did you want to do?
+      description: The decision your system makes, and what you hoped Hindsight would tell you.
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where did it stop you?
+    validations:
+      required: true
+  - type: dropdown
+    id: use
+    attributes:
+      label: Do you use the core on real data already?
+      description: New extras are only added when a real team needs them. See docs/SCOPE.md.
+      options:
+        - "Yes"
+        - Not yet, I am trying it out
+        - "No"

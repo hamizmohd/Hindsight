@@ -1,0 +1,156 @@
+# Guide
+
+- [Install](#install)
+- [Use your own data](#use-your-own-data)
+- [Check the log first](#check-the-log-first)
+- [Get the verdict](#get-the-verdict)
+- [Confirm a verdict](#confirm-a-verdict)
+- [Let someone else agree first](#let-someone-else-agree-first)
+- [Keep your release rules in versions](#keep-your-release-rules-in-versions)
+- [Prove who issued a verdict](#prove-who-issued-a-verdict)
+
+## Install
+
+Needs Python 3.11 or newer. It is tested on Windows and Linux. It should run on macOS
+too, but the tests do not run there. The first command takes a minute or two:
+
+```
+python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/heads/main.zip
+python -m hindsight serve
+```
+
+To keep it apart from your other Python packages, or if your system says that its Python is "externally managed",
+run `python -m venv hindsight-env` first. Then use `hindsight-env\Scripts\python` on Windows, or
+`hindsight-env/bin/python` elsewhere, in place of `python`.
+Wherever these pages say `hindsight`, `python -m hindsight` does the same.
+
+The dashboard is at <http://localhost:8321>. Its guided tour goes from an approval to a rollout that is stopped.
+Everything is saved in `hindsight.db`, in the folder you started it from.
+
+## Use your own data
+
+[INTEGRATION.md](INTEGRATION.md) shows how to add logging to a live service with
+`hindsight.sdk`, and [examples/offers.py](../examples/offers.py) runs the whole journey offline.
+
+In the dashboard, **New evaluation** asks for two files, recognises their columns, and turns your
+answers into the rules. JSON lines, SQLite, Parquet, compressed files and other CSV styles are prepared
+there first, column by column. It names the problems it finds before you send anything. For the command line you
+need three files; the first two hold the same decisions in the same order.
+
+**Decision log:** what happened.
+
+| decision_id | user_id | action | propensity | x0 | converted | complained |
+|---|---|---|---|---|---|---|
+| d1 | u1 | bundle | 0.22 | 0.4 | 1 | 0 |
+
+`propensity` is the probability the live system gave the action it took. **You must log this, and the
+live system must sometimes explore.** Without it, no method can answer the question reliably.
+
+**Candidate:** the probability the new model gives every action, in `p_<action>` columns summing to 1.
+
+| decision_id | p_no_offer | p_bundle | ... |
+|---|---|---|---|
+| d1 | 0.10 | 0.65 | ... |
+
+**Policy:** what the model must prove. `hindsight demo better` writes a commented example.
+
+```toml
+name = "Offer model v2"
+
+[columns]
+cluster = "user_id"          # decisions by one user are not independent
+features = ["x0"]
+
+[[metrics]]
+name = "converted"
+role = "primary"
+min_improvement = 0.0        # must be better than today
+
+[[metrics]]
+name = "complained"
+role = "guardrail"
+direction = "decrease"
+min_improvement = -0.01      # tolerate at most 1 extra complaint per 100 decisions
+```
+
+The rules are fixed the first time a log is used, and each log may judge three candidates by default. Both limits make
+it harder to try again until something passes. They are a guard, not a lock: reordering or converting the log does not
+reset them, but dropping rows from it does, and so does a new database. If that matters to you, give everyone one
+shared database that they cannot replace, such as [a server for the team](TEAM.md).
+
+## Check the log first
+
+You do not need a new model to find out whether your log can judge one:
+
+```
+hindsight check --logs demo/logs.csv --policy demo/policy.toml
+```
+
+It says whether the live system explored enough, whether the logged probabilities are believable, and
+the smallest change this log could prove. It records nothing and uses none of the log's three attempts.
+The same check is a button on the New evaluation page.
+
+## Get the verdict
+
+```
+hindsight demo better --out demo
+hindsight evaluate --logs demo/logs.csv --candidate demo/candidate.csv --policy demo/policy.toml
+```
+
+In a deployment pipeline the exit code is the decision: 0 approve, 1 block, 2 not enough evidence. 3 means an error,
+never a verdict.
+
+## Confirm a verdict
+
+Download a report as JSON. Anyone with that file and the original data can recompute it, without your
+server or its database. Exit code 0 means every number was reproduced, 1 means something differs.
+Use the version named in the report, because versions can calculate differently:
+
+```
+hindsight replay hindsight-1a2b3c4d.json --logs demo/logs.csv --candidate demo/candidate.csv
+```
+
+## Let someone else agree first
+
+An admin can require that one to five people besides the submitter approve a model before its rollout starts, in
+Settings or with:
+
+```
+hindsight project approvals default 1
+```
+
+Models that wait appear on the Overview. An approval needs a personal access key, nobody can approve a model they
+submitted, and every approval and change of the setting is in the audit trail. It compares keys and accounts, so it
+cannot stop one person who holds two: [what it cannot stop](DESIGN.md#approvals).
+
+## Keep your release rules in versions
+
+Save a policy under a name. Every change becomes the next version, and each version says in words what it changed and,
+where that is certain, whether it makes approval easier:
+
+```
+hindsight policy save offers policy.toml --note "Finance accepts a little more"
+hindsight policy changes offers
+hindsight evaluate --logs log.csv --candidate model.csv --saved-policy offers@2
+```
+
+Without `@2` the newest version is used. The dashboard has the same under Settings, and a report's Record tab names
+the version whose rules it used.
+
+## Prove who issued a verdict
+
+Make a key once, and give the `.pub` file to everyone who checks your verdicts:
+
+```
+hindsight signing new team-key
+```
+
+Set `HINDSIGHT_SIGNING_KEY` to the path of the secret file `team-key`. From then on the server and the command
+line sign every verdict. Whoever receives a report as JSON can check it:
+
+```
+hindsight verify hindsight-1a2b3c4d.json --public-key team-key.pub
+```
+
+Exit code 0 means that your key signed it and nothing was changed, 1 means it is not genuine. Signing uses
+`ssh-keygen`, which comes with Windows and macOS and is in the `openssh-client` package on Linux.

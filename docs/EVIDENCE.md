@@ -1,0 +1,56 @@
+# Does it work?
+
+Every number here comes from a script in [benchmarks/](../benchmarks). The [case study](CASE-STUDY.md) names the script
+for each and has the details, including what went wrong on the way.
+
+## On a real shop
+
+ZOZOTOWN, a fashion site, ran two recommendation policies side by side and published the logs. The table is in the
+[README](../README.md#one-example): in all three campaigns the real improvement fell inside the predicted interval.
+
+In the opposite direction, with up to 12.4 million decisions, the estimates were also within 1.6 standard errors of the
+truth, but the gate gave no verdict: some items were shown 5% to 36% less often than the logged probabilities said.
+
+## On a real email experiment
+
+64,000 customers were randomly sent one of two emails or none. For six different targeting rules, Hindsight saw half of
+the customers and predicted the visit rate of the other half, 25 times each. 88% of the results fell inside the 90%
+range. Emailing nobody: 10.6% predicted, 10.6% happened. Emailing by past purchases: 18.4% predicted, 18.5% happened.
+
+## On simulations with known answers
+
+2,000 trials each, 10,000 decisions, 5% error rate requested:
+
+| Situation | Approve | Block | Refuse |
+|---|---|---|---|
+| Exactly on the limit (should approve at most 5%) | 4.8% | 5.2% | 90.0% |
+| Same, 10 decisions per user | 4.2% | 5.2% | 90.6% |
+| Same, policies overlap weakly | 4.2% | 5.3% | 90.5% |
+| Clearly better | 99.7% | 0% | 0.3% |
+| Clearly worse | 0% | 99.5% | 0.5% |
+| Policies barely overlap | 0% | 0% | 100% |
+| Log recorded wrong probabilities | 0% | 0% | 100% |
+
+## Against textbook methods
+
+400 trials. A 90% interval should hold the truth 90% of the time:
+
+| Decisions per user | Hindsight | IPS | SNIPS | Doubly robust |
+|---|---|---|---|---|
+| 1 | 89.5% | 89.0% | 88.0% | 88.5% |
+| 10 | 91.5% | 86.8% | 88.5% | 88.2% |
+| 30 | 90.8% | 81.5% | 82.8% | 83.0% |
+
+The textbook versions were written for this comparison and treat every row as independent. That is
+the usual shortcut, and it becomes overconfident when users return.
+
+## Under load
+
+On one Windows laptop: 3 million decisions judged in 15 seconds with 540 MB of memory; 40 clients at once with no failed
+request; about 8 minutes of steady traffic with flat memory; the server killed 20 times mid-work with no acknowledged
+result lost and none counted twice.
+
+## What this does not show
+
+These are public data, simulations and one laptop. No company uses Hindsight yet.
+[DESIGN.md](DESIGN.md#known-limits) lists every known limit.
