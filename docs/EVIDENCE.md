@@ -19,36 +19,44 @@ range. Emailing nobody: 10.6% predicted, 10.6% happened. Emailing by past purcha
 
 ## On simulations with known answers
 
-2,000 trials each, 10,000 decisions, 5% error rate requested:
+2,000 trials each, 10,000 decisions, 5% error rate requested, one candidate per log (`candidate_budget = 1`):
 
 | Situation | Approve | Block | Refuse |
 |---|---|---|---|
-| Exactly on the limit (should approve at most 5%) | 4.8% | 5.2% | 90.0% |
-| Same, 10 decisions per user | 4.2% | 5.2% | 90.6% |
-| Same, policies overlap weakly | 4.2% | 5.3% | 90.5% |
+| Exactly on the limit (should approve at most 5%) | 4.8% | 5.1% | 90.1% |
+| Same, 10 decisions per user | 4.0% | 5.1% | 90.9% |
+| Same, policies overlap weakly | 4.2% | 3.6% | 92.2% |
 | Clearly better | 99.7% | 0% | 0.3% |
 | Clearly worse | 0% | 99.5% | 0.5% |
 | Policies barely overlap | 0% | 0% | 100% |
 | Log recorded wrong probabilities | 0% | 0% | 100% |
 
+By default the 5% are shared over three candidates. A model exactly on the limit is then approved in 1.2% to 1.5% of
+these logs, and a clearly better one still in 99.7%.
+
+Rare failures, a few huge costs, small groups and ranked lists are harder. With the model exactly on the limit, no such
+case led to a wrong approval more often than 5%, beyond what chance explains. Some sound models need more data for that.
+[DESIGN.md](DESIGN.md#uncertainty) has both sides in numbers, and every result is saved in
+[benchmarks/results/](../benchmarks/results).
+
 ## Against textbook methods
 
-400 trials. A 90% interval should hold the truth 90% of the time:
+2,000 trials. A 90% interval should hold the truth 90% of the time:
 
 | Decisions per user | Hindsight | IPS | SNIPS | Doubly robust |
 |---|---|---|---|---|
-| 1 | 89.5% | 89.0% | 88.0% | 88.5% |
-| 10 | 91.5% | 86.8% | 88.5% | 88.2% |
-| 30 | 90.8% | 81.5% | 82.8% | 83.0% |
+| 1 | 89.6% | 89.5% | 88.8% | 89.1% |
+| 10 | 90.8% | 87.2% | 87.8% | 88.0% |
+| 30 | 89.8% | 82.4% | 82.8% | 82.5% |
 
 The textbook versions were written for this comparison and treat every row as independent. That is
 the usual shortcut, and it becomes overconfident when users return.
 
 ## Under load
 
-On one Windows laptop: 3 million decisions judged in 15 seconds with 540 MB of memory; 40 clients at once with no failed
-request; about 8 minutes of steady traffic with flat memory; the server killed 20 times mid-work with no acknowledged
-result lost and none counted twice.
+On one Windows laptop: 3 million decisions judged in about 14 seconds with up to 650 MB of memory; 40 clients at once
+with no failed request; about 8 minutes of steady traffic with flat memory; the server killed 20 times mid-work with no
+acknowledged result lost and none counted twice.
 
 ## What this does not show
 
