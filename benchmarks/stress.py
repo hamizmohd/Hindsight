@@ -26,7 +26,7 @@ for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 import numpy as np
 from saving import save
 
-from hindsight.compare import compare
+from hindsight.compare import Comparison, compare
 from hindsight.config import Evidence, Metric, ReleasePolicy, Segments, Statistics
 from hindsight.continuous import NumberBatch, bandwidth_for, judge_numbers
 from hindsight.data import ArraySource, Batch, Float, hash_ints
@@ -159,8 +159,8 @@ class Pair:
     alike: float = 0.0
     moved: float = 1.0
 
-    def run(self, seed: int) -> tuple[bool, bool, bool]:
-        """Did it name the rarely logged candidate as better, another one, was the log sound?"""
+    def compared(self, seed: int) -> tuple[Comparison, bool]:
+        """What `compare` says, and whether every check accepted the log."""
         rng = np.random.default_rng(seed)
         n, k = self.n, len(self.logged)
         shares = np.array([*self.logged, 1 - sum(self.logged)])
@@ -177,8 +177,12 @@ class Pair:
             candidate = np.where(moves[:, None], chosen, shares)
             batch = Batch(x, action, shares[action], y[:, None], candidate, hash_ints(user))
             reports.append((f"c{j}", evaluate(ArraySource(batch, self.per_user > 1), policy)))
-        winners = [p.better for p in compare(reports).pairs if p.better]
-        sound = all(c.passed for _, r in reports for c in r.checks)
+        return compare(reports), all(c.passed for _, r in reports for c in r.checks)
+
+    def run(self, seed: int) -> tuple[bool, bool, bool]:
+        """Did it name the rarely logged candidate as better, another one, was the log sound?"""
+        result, sound = self.compared(seed)
+        winners = [p.better for p in result.pairs if p.better]
         return "c0" in winners, any(w != "c0" for w in winners), sound
 
 
@@ -195,7 +199,8 @@ class Lists:
     whole: bool = False  # one yes/no outcome for the list, instead of one per position
     moved: float = 1.0
 
-    def run(self, seed: int) -> tuple[bool, bool, bool]:
+    def report(self, seed: int) -> tuple[dict[str, Any], float]:
+        """The report, and the true improvement."""
         rng = np.random.default_rng(seed)
         n = self.n
         touched = np.arange(3) < self.changed
@@ -229,7 +234,10 @@ class Lists:
             policy_for(metric(self.direction, truth)),
             outcomes="list" if self.whole else "position",
         )
-        return _read(report)
+        return report, truth
+
+    def run(self, seed: int) -> tuple[bool, bool, bool]:
+        return _read(self.report(seed)[0])
 
 
 @dataclass(frozen=True)
