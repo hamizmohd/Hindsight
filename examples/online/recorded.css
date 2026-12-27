@@ -1,0 +1,16 @@
+/* The strip above every page that says this is an example. */
+.example { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px var(--gutter);
+  background: var(--brand-tint); border-bottom: 1px solid var(--line); }
+.example p { margin: 0; }
+.example p:first-child { flex: 1 1 420px; max-width: 78ch; }
+.example ul { flex: 1 0 100%; order: 3; display: flex; flex-wrap: wrap; gap: 6px 20px; list-style: none; margin: 0; padding: 0; }
+html:not(.first-page) .example .only-first { display: none; }
+body { grid-template-rows: auto 1fr; } /* a short page must not stretch the strip */
+.side { grid-row: 1 / span 2; }
+.example a.button { text-decoration: none; }
+.example + main { grid-column: 2; }
+@media (max-width: 759px) {
+  .side { grid-row: auto; }
+  .example, .example + main { grid-column: 1; }
+}
+@media print { .example { display: none; } }

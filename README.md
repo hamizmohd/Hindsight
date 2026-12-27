@@ -7,6 +7,9 @@
 **A release gate for decision models. It judges a new model from decisions you already logged,
 before any customer sees it, then watches its rollout.**
 
+**[Look at an example](https://hamizmohd.github.io/Hindsight/)** in your browser, with nothing to install, or
+[try it on your computer](#try-it) with two commands.
+
 You have a new pricing, ranking, offer or recommendation model. An A/B test is slow, and a bad model
 costs money while it runs. Hindsight replays your logs, estimates what the new model *would have*
 done, and answers with one of three verdicts:
@@ -19,22 +22,24 @@ done, and answers with one of three verdicts:
 
 It runs on your own machine. There are no API keys, paid services or uploads to anyone.
 
-![A verdict: the cheaper language-model router is approved](docs/images/report.png)
+[![A verdict: the cheaper language-model router is approved](docs/images/report.png)](https://hamizmohd.github.io/Hindsight/#/evaluations/2f31ebba488277f9e2cdfc6bc27546be)
 
 ## Try it
 
-Needs Python 3.11 or newer. In PowerShell:
+Needs Python 3.11 or newer, on Windows, macOS or Linux. The first command takes a minute or two:
 
-```powershell
-git clone https://github.com/hamizmohd/Hindsight.git
-cd Hindsight
-python -m venv .venv
-.venv\Scripts\pip install .
-.venv\Scripts\hindsight serve
+```
+python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/heads/main.zip
+python -m hindsight serve
 ```
 
 Open <http://localhost:8321> and take the guided tour: five short steps on simulated data, from an
-approval to a rollout that is stopped. On macOS or Linux use `.venv/bin/` instead.
+approval to a rollout that is stopped. Everything is saved in `hindsight.db`, in the folder you started it from.
+
+To keep it apart from your other Python packages, or if your system says that its Python is "externally managed",
+run `python -m venv hindsight-env` first. Then use `hindsight-env\Scripts\python` on Windows, or
+`hindsight-env/bin/python` elsewhere, in place of `python`.
+Wherever this guide says `hindsight`, `python -m hindsight` does the same.
 
 ## What it does
 
