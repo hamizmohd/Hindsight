@@ -40,6 +40,7 @@ REPORT = {
 }
 
 BEFORE_RECHECKS = """
+DROP TABLE fallbacks;
 DROP TABLE sessions;
 DROP TABLE people;
 DROP TABLE recheck_batches;

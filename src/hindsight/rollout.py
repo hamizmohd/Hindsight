@@ -70,6 +70,14 @@ Sample ratio mismatch
     in each stage (Lindon and Malek, arXiv 2011.03567), multiplied over stages. By Ville's
     inequality it ever exceeds ``1 / max_split_imbalance_p`` with at most that probability.
 
+Fallbacks
+    When the new model cannot be reached, the current one answers. Such a request still counts for
+    the new model, because moving it would no longer compare random groups. But it says nothing
+    about the new model: with a share ``f`` of them, every difference is seen as ``1 - f`` of its
+    size, and a model that is down looks exactly as good as the current one. So a rollout cannot
+    advance or complete while ``f`` is above ``max_fallback_share``. At the default of 5%, harm is
+    understated by at most a twentieth of itself. Harm that shows all the same still rolls back.
+
 Decisions are stateless: the caller must treat ROLLBACK and COMPLETE as final.
 """
 
@@ -133,6 +141,7 @@ class RolloutPlan:
     alpha: float = 0.05
     max_split_imbalance_p: float = 0.0001  # sample ratio mismatch alarm
     holdback: float = 0.0  # share that keeps the old model afterwards, see ``aging``
+    max_fallback_share: float = 0.05  # of the new model's requests, see "Fallbacks" above
 
     def __post_init__(self) -> None:
         stages = self.stages
@@ -155,6 +164,30 @@ class RolloutPlan:
             check_holdback(self.holdback)
             if 1 - self.holdback < stages[-1]:
                 raise ContractError("The last stage already leaves fewer users than the holdback")
+        f = self.max_fallback_share
+        if not _is_number(f) or not 0 <= f <= 0.5:
+            raise ContractError("max_fallback_share must be from 0 to 0.5")
+
+
+@dataclass(frozen=True)
+class Fallbacks:
+    """How many of the new model's requests the current model answered, where routers can tell."""
+
+    requests: int  # to the new model, in this step
+    answered: int  # of these, by the current model
+    recent: float = 0.0  # the share lately, which a long good time cannot hide
+
+    def problem(self, limit: float) -> str | None:
+        """Why nobody may go further now, or None."""
+        share = self.answered / self.requests if self.requests else 0.0
+        if max(share, self.recent) <= limit:
+            return None
+        seen, when = (share, "in this step") if share > limit else (self.recent, "lately")
+        return (
+            f"the new model could not be reached for {seen * 100:.3g}% of its requests {when}, and "
+            "the current model answered them. Results cannot show how good the new model is until "
+            f"this is at most {limit * 100:.3g}%. Check that it runs and can be reached."
+        )
 
 
 class Action(StrEnum):
@@ -414,7 +447,10 @@ def judge_metrics(
 
 
 def decide(
-    plan: RolloutPlan, metrics: Sequence[LiveMetric], history: Sequence[StageTotals]
+    plan: RolloutPlan,
+    metrics: Sequence[LiveMetric],
+    history: Sequence[StageTotals],
+    fallbacks: Fallbacks | None = None,  # None: no router can tell
 ) -> Decision:
     """Judge the rollout from everything seen so far. Safe to call after every observation."""
     check_metrics(metrics)
@@ -459,6 +495,8 @@ def decide(
             "wrongly, so the comparison cannot be trusted. Fix the router or logging, then "
             "start a new rollout.",
         )
+    if problem := fallbacks and fallbacks.problem(plan.max_fallback_share):
+        return result(Action.HOLD, f"Hold: {problem}")
     needed = plan.min_units_per_stage
     if candidate < needed or control < needed:
         return result(

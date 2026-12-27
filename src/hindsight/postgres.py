@@ -56,6 +56,19 @@ _V12 = (
 )""",
 )
 
+_FALLBACKS = f"""CREATE TABLE fallbacks (
+  rollout_id {_T} NOT NULL REFERENCES rollouts (id),
+  stage BIGINT NOT NULL,
+  requests BIGINT NOT NULL,
+  answered BIGINT NOT NULL,
+  recent_requests DOUBLE PRECISION NOT NULL,
+  recent_answered DOUBLE PRECISION NOT NULL,
+  at {_T} NOT NULL,
+  warned BIGINT NOT NULL,
+  PRIMARY KEY (rollout_id, stage)
+)"""
+_V13 = ("ALTER TABLE router_reports ADD COLUMN fallbacks BIGINT", _FALLBACKS)
+
 # A new database gets all tables in their latest form, and an older one gets the steps after it.
 _SCHEMA = (
     f"""CREATE TABLE evaluations (
@@ -193,6 +206,7 @@ END $$""",
   without_id BIGINT NOT NULL,
   max_age DOUBLE PRECISION NOT NULL,
   told BIGINT NOT NULL,
+  fallbacks BIGINT,
   PRIMARY KEY (rollout_id, router)
 )""",
     f"""CREATE TABLE rechecks (
@@ -221,6 +235,7 @@ END $$""",
     "NOT NULL)",
     "INSERT INTO hindsight_version (id, version) VALUES (1, 0)",
     *_V12,
+    _FALLBACKS,
 )
 
 
@@ -476,7 +491,10 @@ class Postgres:
         return self.version(db) > 0
 
     def statements(self, version: int) -> tuple[str, ...]:
-        return _SCHEMA if version < 1 else _V12 if version < 12 else ()
+        if version < 1:
+            return _SCHEMA
+        steps = ((12, _V12), (13, _V13))
+        return tuple(s for made, step in steps if version < made for s in step)
 
     def highest_event(self, db: Database) -> int:
         return int(db.execute("SELECT seq FROM last_event").fetchone()[0])

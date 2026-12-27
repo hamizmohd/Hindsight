@@ -301,6 +301,18 @@ def _view(db: Database, row: Row, history: bool = True) -> dict[str, Any]:
         "period": len(periods) - (0 if full or not periods else 1) if row["watching"] else None,
     }
     view["routers"] = following.routers(db, row, share)
+    seen, limit = following.fallbacks(db, row["id"], row["stage"]), following.fallback_limit(row)
+    problem = seen.problem(limit) if seen and state == "running" else None
+    view["fallbacks"] = {
+        "limit": limit,
+        "requests": seen.requests if seen else 0,
+        "answered": seen.answered if seen else None,  # None: no router can tell
+        "recent": seen.recent if seen else None,
+        "too_high": bool(problem),
+    }
+    if problem and view["decision"] and view["decision"]["action"] == "advance":
+        # It was given before the new model went away. The next results will change it for good.
+        view["decision"] = {**view["decision"], "action": "hold", "reason": f"Hold: {problem}"}
     if state in STOPPED:
         checked = db.execute(  # a person's word goes before that of the routers
             "SELECT actor, at, action FROM events WHERE subject = ? AND action IN "
@@ -566,7 +578,8 @@ def _judge(
     `action` and `detail` describe what changed; the event also seals the resulting decision.
     """
     plan = _parse_plan(json.loads(row["plan"]))
-    decision = decide(plan, _live(row), [_totals(s) for s in stages])
+    seen = following.fallbacks(db, row["id"], len(stages) - 1)
+    decision = decide(plan, _live(row), [_totals(s) for s in stages], seen)
     earlier = _last_decision(db, row)
     if earlier.get("split_mismatch") and decision.action is not Action.ROLLBACK:
         # Clean data added later would hide the alarm, but the bad units stay in the totals.
@@ -721,6 +734,9 @@ def advance(store: Store, rollout_id: str, actor: str) -> dict[str, Any]:
         shares = json.loads(row["plan"])["stages"]
         if not decision or decision["action"] != "advance" or row["stage"] + 1 >= len(shares):
             raise Conflict("The latest decision is not 'advance'. Send more observations first.")
+        seen = following.fallbacks(db, rollout_id, row["stage"])
+        if problem := seen and seen.problem(following.fallback_limit(row)):
+            raise Conflict(f"Not now: {problem}")
         stages = json.loads(row["totals"])
         # Snapshots are cumulative, so the new stage starts as a copy of the last one.
         stages.append({**stages[-1], "share": shares[len(stages)]})

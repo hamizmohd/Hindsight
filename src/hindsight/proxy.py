@@ -130,7 +130,7 @@ class Proxy(Decider):
         self.client.close()
 
     async def _handle(self, scope: Scope, receive: Receive, send: Send) -> None:
-        route = self.router.route(self.unit(scope["headers"]))
+        route = self.router.route(self.unit(scope["headers"]), watched=True)
         headers = [
             (k, v)
             for k, v in _passed_on(scope["headers"])
@@ -183,6 +183,7 @@ class Proxy(Decider):
             if arm == "control":
                 raise
             # Nothing was sent yet, so asking the other model cannot do anything twice.
+            self.router.fell_back()
             log.warning("Hindsight router: the new model is down (%s)", exc)
             answer = await self._ask(scope, "control", headers, body)
         try:

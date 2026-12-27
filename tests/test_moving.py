@@ -36,7 +36,7 @@ def fill(store):
     rollout = service.start_rollout(store, run, PLAN, "ana")["id"]
     sent = observation("k1")
     service.observe(store, rollout, *(sent[k] for k in ("key", "candidate", "control")), "ana")
-    said = following.Report("a" * 32, "running", 0.1, 3, 40, 0, 7.5)
+    said = following.Report("a" * 32, "running", 0.2, 3, 40, 0, 7.5, fallbacks=1)
     service.report_router(store, rollout, said, "edge")
     other = approved(store, name="waiting")
     series = rechecks.start(store, other, "ana", folder="offers")

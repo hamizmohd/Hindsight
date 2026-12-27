@@ -300,3 +300,37 @@ def test_a_copy_has_its_own_name_and_counts(router, server, monkeypatch):
     assert server.reports[-1]["router"] != server.reports[0]["router"]
     assert sum(told(server)[2:4]) == 1
     monkeypatch.undo()
+
+
+def fallbacks(router):
+    return json.loads(router._report()[1]).get("fallbacks", "unknown")
+
+
+def test_fallbacks_are_reported_only_when_every_request_is_watched(server, router):
+    assert fallbacks(router) == "unknown"  # nothing seen yet
+    for user in USERS:
+        router.route(user, watched=True)
+    assert fallbacks(router) == 0
+    router.fell_back()
+    assert fallbacks(router) == 1
+    sent = [router.route(u).arm for u in USERS[:20]]  # by someone who does not promise to tell
+    assert "candidate" in sent and fallbacks(router) == "unknown"
+
+
+def test_a_fallback_from_before_a_change_of_share_is_not_too_many(server, router):
+    for _ in range(5):
+        router.fell_back()
+    met = next(u for u in USERS if assign(u, "r1", 0.5) == "candidate")
+    router.route(met, watched=True)
+    assert fallbacks(router) == 1
+
+
+def test_an_older_server_still_gets_its_reports(server, router, caplog):
+    for user in USERS:
+        router.route(user, watched=True)
+    server.refuses = 422  # it knows no fallbacks
+    router._look()
+    assert "fallbacks" in server.reports[-1] and "server is older" in caplog.text
+    server.refuses = None
+    router._look()
+    assert "fallbacks" not in server.reports[-1] and server.reports[-1]["candidate"] > 0

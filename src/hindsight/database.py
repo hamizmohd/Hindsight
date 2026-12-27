@@ -15,7 +15,7 @@ from typing import Any, Protocol
 
 from .errors import ContractError
 
-VERSION = 12
+VERSION = 13
 
 
 class DatabaseInUse(RuntimeError):
@@ -357,6 +357,23 @@ _V12 = (
 )""",
 )
 
+# How often the new model could not be reached, per step of a rollout, added up over its routers.
+# `recent_...` fade with time. A router that cannot tell leaves NULL, which is unknown, not zero.
+_V13 = (
+    "ALTER TABLE router_reports ADD COLUMN fallbacks INTEGER",
+    """CREATE TABLE fallbacks (
+  rollout_id TEXT NOT NULL REFERENCES rollouts (id),
+  stage INTEGER NOT NULL,
+  requests INTEGER NOT NULL,
+  answered INTEGER NOT NULL,
+  recent_requests REAL NOT NULL,
+  recent_answered REAL NOT NULL,
+  at TEXT NOT NULL,
+  warned INTEGER NOT NULL,
+  PRIMARY KEY (rollout_id, stage)
+)""",
+)
+
 
 class _OnlyServer:
     """The OS drops the lock even if the process crashes."""
@@ -455,6 +472,7 @@ class Sqlite:
             (10, _V10),
             (11, _V11),
             (12, _V12),
+            (13, _V13),
         )
         return tuple(s for made, step in steps if version < made for s in step)
 

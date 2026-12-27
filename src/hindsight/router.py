@@ -26,6 +26,7 @@ log = logging.getLogger("hindsight")
 ENDED = ("rolled_back", "aborted")
 AFTER = 600.0  # seconds of reports after the end, to show that no request went the wrong way
 CANNOT_REPORT = (403, 404, 405, 501)  # a key that may only read, or an older server
+NOT_UNDERSTOOD = 422  # what a server before 2.9 says to a report with fallbacks
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,7 @@ class Router:
         self._told: str | None = None
         self._warned = False
         self._reports = True
+        self._tells = True
         self._fresh()
         self._look()
         self._begin()
@@ -156,13 +158,14 @@ class Router:
         seen = self._trusted()
         return seen.state if seen else "unknown"
 
-    def route(self, unit_id: str | None) -> Route:
+    def route(self, unit_id: str | None, *, watched: bool = False) -> Route:
+        """`watched` promises a call of `fell_back` if the new model then cannot be reached."""
         if self._process != os.getpid():  # a web server copied this process, without its threads
             self._fresh()
             self._begin()
         seen = self._trusted()
         if seen is None:
-            self._count(None, "control", False)
+            self._count(None, "control")
             return Route("control", False)
         try:
             arm = assign(unit_id, self.rollout_id, seen.share)  # type: ignore[arg-type]
@@ -170,10 +173,15 @@ class Router:
             if unit_id and not self._warned:
                 self._warned = True
                 log.warning("Hindsight router: %s. Such requests get the current model", exc)
-            self._count(seen, "control", True)
+            self._count(seen, "control", "without_id")
             return Route("control", False)
-        self._count(seen, arm, False)
+        self._count(seen, arm, *(("watched",) if watched and arm == "candidate" else ()))
         return Route(arm, not seen.final)
+
+    def fell_back(self) -> None:
+        """The new model could not be reached, and the current one is asked instead."""
+        with self._lock:
+            self._sent["fallbacks"] = self._sent.get("fallbacks", 0) + 1
 
     def _fresh(self) -> None:
         """A name and counts of its own, for this router or a copy of it in another process."""
@@ -187,12 +195,19 @@ class Router:
         if epoch != self._epoch:
             self._epoch, self._sent = epoch, {}
 
-    def _count(self, seen: _Seen | None, arm: Arm, nameless: bool) -> None:
+    def _count(self, seen: _Seen | None, *names: str) -> None:
         with self._lock:
             self._enter(seen)
-            self._sent[arm] = self._sent.get(arm, 0) + 1
-            if nameless:
-                self._sent["without_id"] = self._sent.get("without_id", 0) + 1
+            for name in names:
+                self._sent[name] = self._sent.get(name, 0) + 1
+
+    def _fallbacks(self, sent: dict[str, int]) -> dict[str, int]:
+        """Empty while unknown, which is not zero: some of the requests may not be watched."""
+        candidate = sent.get("candidate", 0)
+        if not self._tells or not candidate or sent.get("watched", 0) < candidate:
+            return {}
+        # One that began before the last change of share may end after it.
+        return {"fallbacks": min(sent.get("fallbacks", 0), candidate)}
 
     def _report(self, leaving: bool = False) -> tuple[tuple[str, float], bytes]:
         with self._lock:
@@ -203,6 +218,7 @@ class Router:
             "state": epoch[0],
             "share": epoch[1],
             **{k: sent.get(k, 0) for k in ("candidate", "control", "without_id")},
+            **self._fallbacks(sent),
             "max_age": self.max_age,
             "name": self._name,
             "leaving": leaving,
@@ -236,6 +252,12 @@ class Router:
                 if exc.status is None:
                     raise  # no answer at all, so asking again would only take longer
                 refused = exc.status
+                if refused == NOT_UNDERSTOOD and self._tells and b'"fallbacks"' in body:
+                    self._tells = False  # the next report comes without them, and is understood
+                    log.warning(
+                        "Hindsight router: the server is older than this router, so it cannot "
+                        "watch how often the new model is unreachable. Update it"
+                    )
         # A report that is refused, for whatever reason, must not keep a stop from arriving.
         view = self._server.request(self._url)
         if refused in CANNOT_REPORT:  # reading works, so it is the reporting that does not

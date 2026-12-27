@@ -6,17 +6,22 @@ stays invisible, so no message here may claim more than "every router that repor
 
 from __future__ import annotations
 
+import json
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .database import Database, Row
+from .rollout import Fallbacks, RolloutPlan
 from .store import Conflict, Store, add_event, now
 
 STOPPED = ("rolled_back", "aborted")
 MAX_ROUTERS = 500  # of one rollout
 RECENT = timedelta(days=1)  # older stops are no longer watched
 FORGET = 3600  # seconds after a router of a running rollout fell silent
+FADES = 600.0  # seconds after which a request counts half in the recent share of fallbacks
+CALM = 10  # fallbacks in a step before anyone is alerted, as the first few prove little
 PATIENCE = 3  # answers that may get lost before a router counts as ignoring them
 
 
@@ -31,6 +36,7 @@ class Report:
     max_age: float
     name: str | None = None
     leaving: bool = False
+    fallbacks: int | None = None  # to the new model but answered by the current one; None: unknown
 
 
 def _time(text: str) -> datetime:
@@ -80,7 +86,7 @@ def routers(
                 "name": r["name"],
                 "status": word,
                 **{k: r[k] for k in ("router", "at", "share", "candidate", "control")},
-                "without_id": r["without_id"],
+                **{k: r[k] for k in ("without_id", "fallbacks")},
             }
         )
     return out
@@ -133,17 +139,88 @@ def _forget(db: Database, rollout_id: str) -> None:
             )
 
 
+def fallback_limit(row: Row) -> float:
+    """Rollouts from before 2.9 have none in their plan, so they get the usual one."""
+    plan = json.loads(row["plan"])
+    return float(plan.get("max_fallback_share", RolloutPlan.max_fallback_share))
+
+
+def fallbacks(db: Database, rollout_id: str, stage: int) -> Fallbacks | None:
+    """What all routers together saw in this step, or None if none of them can tell."""
+    row = db.execute(
+        "SELECT * FROM fallbacks WHERE rollout_id = ? AND stage = ?", (rollout_id, stage)
+    ).fetchone()
+    if row is None:
+        return None
+    recent = _share(row["recent_answered"], row["recent_requests"])
+    return Fallbacks(row["requests"], row["answered"], recent)
+
+
+def _share(answered: float, requests: float) -> float:
+    """A request may be counted a moment before its fallback, and have faded by then."""
+    return min(answered / requests, 1.0) if requests > 0 else 0.0
+
+
+def _add_fallbacks(db: Database, row: Row, report: Report, old: Row | None) -> None:
+    """Add what is new in this report. The sums outlive the router, which may restart any time."""
+    stages = json.loads(row["plan"])["stages"]
+    at = [i for i, share in enumerate(stages) if math.isclose(share, report.share, rel_tol=1e-9)]
+    if report.fallbacks is None or report.state != "running" or not at:
+        return
+    requests, answered = report.candidate, min(report.fallbacks, report.candidate)
+    same = old and (old["state"], old["share"]) == (report.state, report.share)
+    if old and same and old["fallbacks"] is not None:
+        seen = old["candidate"], old["fallbacks"]
+        if seen[0] <= requests and seen[1] <= answered:  # else it began to count anew
+            requests, answered = requests - seen[0], answered - seen[1]
+    if not requests and not answered:
+        return
+    clock, key = datetime.now(UTC), (row["id"], at[0])
+    sums = db.execute("SELECT * FROM fallbacks WHERE rollout_id = ? AND stage = ?", key).fetchone()
+    total, recent, warned = (requests, answered), (float(requests), float(answered)), 0
+    if sums:
+        keep = 0.5 ** (max((clock - _time(sums["at"])).total_seconds(), 0.0) / FADES)
+        total = sums["requests"] + requests, sums["answered"] + answered
+        recent = (
+            sums["recent_requests"] * keep + requests,
+            sums["recent_answered"] * keep + answered,
+        )
+        warned = sums["warned"]
+    now_seen, limit = Fallbacks(*total, _share(recent[1], recent[0])), fallback_limit(row)
+    problem = now_seen.problem(limit)
+    if (
+        problem
+        and not warned
+        and total[1] >= CALM
+        and (row["state"], row["stage"]) == ("running", at[0])
+    ):
+        reason = f"{problem[0].upper()}{problem[1:]}"
+        add_event(db, "system", "rollout.unreachable", row["id"], {"reason": reason})
+        warned = 1
+    elif not now_seen.problem(limit / 2):  # well below, so that hovering does not alert each time
+        warned = 0
+    db.execute(
+        "INSERT INTO fallbacks (rollout_id, stage, requests, answered, recent_requests, "
+        "recent_answered, at, warned) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (rollout_id, stage) DO UPDATE SET requests = excluded.requests, "
+        "answered = excluded.answered, recent_requests = excluded.recent_requests, "
+        "recent_answered = excluded.recent_answered, at = excluded.at, warned = excluded.warned",
+        (*key, *total, *recent, clock.isoformat(), warned),
+    )
+
+
 def note(db: Database, row: Row, report: Report, actor: str) -> None:
     """Save the newest report of a router, inside the caller's transaction."""
     key = (row["id"], report.router)
     ended = row["state"] in STOPPED
+    old = db.execute(
+        "SELECT * FROM router_reports WHERE rollout_id = ? AND router = ?", key
+    ).fetchone()
+    _add_fallbacks(db, row, report, old)
     if report.leaving and not (ended and report.state in STOPPED):
         db.execute("DELETE FROM router_reports WHERE rollout_id = ? AND router = ?", key)
         _conclude(db, row)
         return
-    old = db.execute(
-        "SELECT told FROM router_reports WHERE rollout_id = ? AND router = ?", key
-    ).fetchone()
     if old is None:
         if not ended:  # after a stop, a router that vanished must stay in view
             _forget(db, row["id"])
@@ -155,11 +232,12 @@ def note(db: Database, row: Row, report: Report, actor: str) -> None:
     told = old["told"] if old else 0
     db.execute(
         "INSERT INTO router_reports (rollout_id, router, name, at, state, share, "
-        "candidate, control, without_id, max_age, told) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "candidate, control, without_id, max_age, told, fallbacks) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT (rollout_id, router) DO UPDATE SET name = excluded.name, at = excluded.at, "
         "state = excluded.state, share = excluded.share, candidate = excluded.candidate, "
         "control = excluded.control, without_id = excluded.without_id, "
-        "max_age = excluded.max_age, told = excluded.told",
+        "max_age = excluded.max_age, told = excluded.told, fallbacks = excluded.fallbacks",
         (
             *key,
             report.name or actor,
@@ -171,6 +249,7 @@ def note(db: Database, row: Row, report: Report, actor: str) -> None:
             report.without_id,
             report.max_age,
             told,
+            report.fallbacks,
         ),
     )
     _conclude(db, row)
