@@ -300,14 +300,19 @@ then look as good as the current one. So Hindsight also counts these requests. I
 requests meant for the new model, in this step or lately, the rollout can neither advance nor complete, the page says
 why, and an alert goes out. Harm still rolls back at once.
 
+- **The next step, or the end, waits a moment for the routers.** Results can arrive before a router knows and reports
+  what became of its requests. So once the results are good enough, every router has to report again, and account for
+  all requests that it had sent by then. Then the rollout goes on by itself. This usually takes up to 10 seconds, with
+  nginx up to 20. In a script, ask again (`hindsight rollout status`) instead of expecting the answer with the results.
+  Nobody waits for routers that cannot tell, that have fallen silent, or that do not exist, and harm never waits.
 - Another limit goes into the plan when you start through the API: `"max_fallback_share": 0.02`. The highest is 0.5.
   The page shows it as "Requests that may fail to reach the new model". [Why 5%](DESIGN.md#during-the-rollout).
 - To go on, bring the new model back. The share falls as good requests arrive. If it was down for long, start a new
   rollout instead, because the results so far are partly those of the current model.
 - **Only `hindsight route` and nginx with our settings measure this.** A router inside your own service (Python, or a
   kit) chooses the model but does not see whether it answered, and neither does OFREP. The page then says "Not
-  measured", never zero, and nothing is held back. If your service falls back to the current model by itself, watch
-  that yourself.
+  measured", never zero, and nothing is held back. With routers of both kinds, the page says how many of the requests
+  were measured. If your service falls back to the current model by itself, watch that yourself.
 - **Update the server first, then the routers.** A router before 2.9 does not send the number, so it is not measured
   either. A newer router with an older server works, but leaves the number out.
 
@@ -329,7 +334,9 @@ Then copy [these settings](../kits/nginx/hindsight.conf) to where your nginx rea
 - WebSockets work, and so does everything else that your nginx does.
 - Without an answer within a second, everyone gets the current model. When the new model cannot be reached, the
   current one answers, and nginx tells Hindsight. For that the settings contain a second server, which listens on
-  `127.0.0.1:8323`, for this machine only. Choose another port if yours is taken, in both places.
+  `127.0.0.1:8323`, for this machine only. Choose another port if yours is taken, in both places. nginx says nothing
+  when a request did arrive, so one counts as reached after 10 seconds without news. Keep `proxy_connect_timeout`
+  well below that.
 - **If you copied these settings before 2.9, copy them again.** The old ones go on working, but do not say when the new
   model cannot be reached, so the page shows "Not measured".
 - Report exactly the requests that reach a model with the header `X-Hindsight-Arm`, as above.

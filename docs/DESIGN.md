@@ -213,6 +213,13 @@ not stop a rollout. *f* is judged over the whole step, and also lately (older re
 that a long good time does not hide a model that is down now. A rollback comes before this check and needs no
 permission from it. Routers that do not send the number are unknown, and never count as zero.
 
+Whether a request reached the new model is known a little later than it was sent, and reported later still. Until then
+it counts as pending, not as fine. A completed rollout is final, so results alone cannot complete one or allow a step
+up: from the moment they would, every router must report once more, and know the outcome of all requests it had sent
+by that report. Users behind the results were routed before, so their requests are covered. Then everything is judged
+again without new results. The wait begins only once in a step, so frequent results cannot prolong it. It ends without
+a router that falls silent, and after two minutes in any case. Routers that cannot tell are not waited for.
+
 Harm beyond the limit rolls back at once, and that is final. Moving up a stage always needs a person
 or your own automation to ask for it.
 
@@ -417,7 +424,10 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   must be. A fall in conversion from 5% to 4% after 20,000 users of the new model was found in 87% of simulated
   rollouts, after 36,000 more users.
 - **A new model that cannot be reached** is noticed only through `hindsight route` or nginx with the settings in
-  `kits/nginx`. A router inside your own service cannot tell, and the page then says so. If the current model answers
+  `kits/nginx`. A router inside your own service cannot tell, and the page then says so. nginx reports only failures,
+  so a request counts as reached after 10 seconds of silence. A fallback that takes longer, after a slow upload, is
+  still counted, but late. Visitors who give up while nginx is still trying to connect count as reached; with
+  `hindsight route` they do not. If the current model answers
   up to 5% of the new one's requests, harm is understated by up to a twentieth. After a completed rollout, while some
   users keep the old model, these requests are counted for each router but change nothing.
 - **Rollouts that run during the upgrade to these rules** get their first later start with their next results. For
