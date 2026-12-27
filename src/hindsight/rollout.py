@@ -53,6 +53,16 @@ Error budget (``alpha`` is per kind of mistake)
       every metric to pass at once (an intersection-union test), so no split over metrics.
     A given truth allows only one of the two mistakes, so ``alpha`` is not halved between them.
 
+Late harm
+    Pooled with a long good time, harm that begins late shows slowly. So the results since later
+    starting points are judged too, each alone and with the same kind of bound. A new start is set
+    once the smaller arm has another ``late_units``, which depends on how many units arrived and
+    never on what they did. Within the ``alpha / m`` of a metric, the whole keeps four fifths and
+    start ``k`` (from 1) may spend ``1 / (k (k + 1))`` of the last fifth. All parts together are
+    at most ``alpha / m`` however many starts there are, and the union bound needs no independence
+    between them. Only a few old starts are kept, which can only lower the error. This can fail a
+    metric but never pass it. See ``benchmarks/rollout_calibration.py`` for what it gains.
+
 Quiet metrics
     A guardrail such as errors may never fire, and then there is no variance to work with. For a
     metric that counts yes/no events, "no more than U" is still provable. If X_i is 0 or 1 with
@@ -69,6 +79,16 @@ Sample ratio mismatch
     Exact and valid at every sample size: a Beta mixture likelihood ratio against the known share
     in each stage (Lindon and Malek, arXiv 2011.03567), multiplied over stages. By Ville's
     inequality it ever exceeds ``1 / max_split_imbalance_p`` with at most that probability.
+
+Fallbacks
+    When the new model cannot be reached, the current one answers. Such a request still counts for
+    the new model, because moving it would no longer compare random groups. But it says nothing
+    about the new model: with a share ``f`` of them, every difference is seen as ``1 - f`` of its
+    size, and a model that is down looks exactly as good as the current one. So a rollout cannot
+    advance or complete while ``f`` is above ``max_fallback_share``. At the default of 5%, harm is
+    understated by at most a twentieth of itself. Harm that shows all the same still rolls back.
+    Routers know and report this a little later than the results may come, so ``service`` lets a
+    rollout go further only once they have reported again. ``following`` says how.
 
 Decisions are stateless: the caller must treat ROLLBACK and COMPLETE as final.
 """
@@ -94,6 +114,7 @@ MIN_ARM_UNITS = 100  # below this the normal approximation is not trusted
 MIN_EVENTS = 10.0  # expected in the smaller arm
 _SPLIT_CONCENTRATION = 500.0  # how tightly the mismatch alternative sits around the share
 _QUIET = 0.1  # part of alpha kept for metrics with too few events for the normal bound
+_LATE = 0.2  # part of alpha kept for harm that begins late
 _LARGEST = 1e100  # keeps squares of totals finite
 
 
@@ -117,6 +138,16 @@ class StageTotals:
 
 
 @dataclass(frozen=True)
+class Start:
+    """A moment to judge from, see "Late harm": the running totals of both arms at that time."""
+
+    number: int  # from 1, counting those that are no longer kept
+    stage: int
+    candidate: ArmTotals
+    control: ArmTotals
+
+
+@dataclass(frozen=True)
 class LiveMetric:
     name: str
     sign: float  # +1 if higher is better, -1 if lower is better
@@ -133,6 +164,7 @@ class RolloutPlan:
     alpha: float = 0.05
     max_split_imbalance_p: float = 0.0001  # sample ratio mismatch alarm
     holdback: float = 0.0  # share that keeps the old model afterwards, see ``aging``
+    max_fallback_share: float = 0.05  # of the new model's requests, see "Fallbacks" above
 
     def __post_init__(self) -> None:
         stages = self.stages
@@ -155,6 +187,30 @@ class RolloutPlan:
             check_holdback(self.holdback)
             if 1 - self.holdback < stages[-1]:
                 raise ContractError("The last stage already leaves fewer users than the holdback")
+        f = self.max_fallback_share
+        if not _is_number(f) or not 0 <= f <= 0.5:
+            raise ContractError("max_fallback_share must be from 0 to 0.5")
+
+
+@dataclass(frozen=True)
+class Fallbacks:
+    """How many of the new model's requests the current model answered, where routers can tell."""
+
+    requests: int  # to the new model, in this step
+    answered: int  # of these, by the current model
+    recent: float = 0.0  # the share lately, which a long good time cannot hide
+
+    def problem(self, limit: float) -> str | None:
+        """Why nobody may go further now, or None."""
+        share = self.answered / self.requests if self.requests else 0.0
+        if max(share, self.recent) <= limit:
+            return None
+        seen, when = (share, "in this step") if share > limit else (self.recent, "lately")
+        return (
+            f"the new model could not be reached for {seen * 100:.3g}% of its requests {when}, and "
+            "the current model answered them. Results cannot show how good the new model is until "
+            f"this is at most {limit * 100:.3g}%. Check that it runs and can be reached."
+        )
 
 
 class Action(StrEnum):
@@ -176,6 +232,8 @@ class MetricStatus:
     low: float | None
     high: float | None
     outcome: str  # "pass", "fail" or "uncertain"
+    # If the harm was found in the newest units alone: how many. All numbers are then about them.
+    since: int | None = None
 
 
 @dataclass(frozen=True)
@@ -185,13 +243,18 @@ class Decision:
     stage: int  # index into plan.stages, from 0
     metrics: tuple[MetricStatus, ...]
     split_mismatch: bool = False
+    waiting: str | None = None  # since when it holds only until the routers have reported
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **({"waiting": self.waiting} if self.waiting else {}),
             "action": self.action.value,
             "reason": self.reason,
             "stage": self.stage,
-            "metrics": [asdict(m) for m in self.metrics],
+            "metrics": [
+                {k: v for k, v in asdict(m).items() if k != "since" or v is not None}
+                for m in self.metrics
+            ],
             "split_mismatch": self.split_mismatch,
         }
 
@@ -240,8 +303,10 @@ def _check_arm(arm: ArmTotals, metrics: int, where: str) -> None:
         _check_sums(arm.count, total, squares, abs(squares), where)
 
 
-def _per_stage(history: Sequence[StageTotals], metrics: int) -> tuple[Float, Float, Float]:
-    """Validate snapshots and difference them.
+def _per_stage(
+    history: Sequence[StageTotals], metrics: int, start: Start | None = None
+) -> tuple[Float, Float, Float]:
+    """Validate snapshots and difference them. With a ``start``, only what came after it.
 
     Returns counts (arm x stage) and totals and squares (arm x metric x stage); arm 0 is the
     candidate.
@@ -251,6 +316,9 @@ def _per_stage(history: Sequence[StageTotals], metrics: int) -> tuple[Float, Flo
     totals, squares = np.zeros((2, metrics, stages)), np.zeros((2, metrics, stages))
     for a, name in enumerate(("candidate", "control")):
         previous = ArmTotals(0, (0.0,) * metrics, (0.0,) * metrics)
+        if start:
+            previous = getattr(start, name)
+            _check_arm(previous, metrics, f"Start {start.number} {name}")
         for k, stage in enumerate(history):
             arm: ArmTotals = getattr(stage, name)
             where = f"Stage {k} {name}"
@@ -282,9 +350,9 @@ def _spread(count: Float, total: Float, squares: Float) -> Float:
     return np.where(out > 1e-12 * np.abs(squares), out, 0.0)
 
 
-def _tuning(plan: RolloutPlan) -> float:
+def _tuning(plan: RolloutPlan, alpha: float | None = None) -> float:
     """The mixture parameter ``r``: tightest near four times the smallest stage."""
-    log = -2 * math.log(2 * plan.alpha)
+    log = -2 * math.log(2 * (plan.alpha if alpha is None else alpha))
     return 4 * plan.min_units_per_stage / (log + math.log1p(log))
 
 
@@ -333,6 +401,52 @@ def _sequence(
     return estimate, estimate - halves[0], estimate + halves[1], ready
 
 
+def whole_alpha(alpha: float) -> float:
+    """What the test of all results together may spend on finding harm."""
+    return (1 - _LATE) * alpha
+
+
+def late_alpha(alpha: float, number: int) -> float:
+    """What the test of the results since this start may spend."""
+    return _LATE * alpha / (number * (number + 1))
+
+
+def late_units(plan: RolloutPlan) -> int:
+    """Units of the smaller arm from one start to the next, and before one says anything."""
+    return max(plan.min_units_per_stage, MIN_ARM_UNITS)
+
+
+def still_kept(number: int, newest: int) -> bool:
+    """Close together among the newest and thinned out before, so that there are always few."""
+    age = newest - number
+    return number % (1 << max((age // 2).bit_length() - 1, 0)) == 0
+
+
+def _late_harm(
+    plan: RolloutPlan,
+    metric: LiveMetric,
+    windows: Sequence[tuple[Start, Float, Float, Float]],
+    index: int,
+    share: float,
+) -> MetricStatus | None:
+    """The clearest harm in the results since any later start. ``share`` is this metric's alpha."""
+    found: MetricStatus | None = None
+    for start, counts, totals, squares in windows:
+        alpha = late_alpha(share, start.number)
+        estimate, low, high, _ = _sequence(
+            counts,
+            metric.sign * totals[:, index],
+            squares[:, index],
+            _tuning(plan, alpha),
+            (alpha, alpha),
+        )
+        if high < metric.min_improvement and (found is None or high < (found.high or 0.0)):
+            found = MetricStatus(
+                metric.name, float(estimate), float(low), float(high), "fail", int(counts.sum())
+            )
+    return found
+
+
 def _quiet_low(
     counts: Float, totals: Float, sign: float, events_per_unit: float, alpha: float
 ) -> float:
@@ -375,13 +489,16 @@ def judge_metrics(
     squares: Float,
     r: float,
     alpha: float,
+    harm_alpha: float | None = None,
 ) -> tuple[MetricStatus, ...]:
     """Compare every metric with its limit. Arrays as from ``_per_stage``.
 
     ``alpha`` bounds the chance that any metric at its limit ever fails, and the chance that all
-    of them ever pass at once although one misses its limit.
+    of them ever pass at once although one misses its limit. ``harm_alpha`` replaces it for the
+    first of the two.
     """
     out = []
+    harm_alpha = alpha if harm_alpha is None else harm_alpha
     enough = counts[:, (counts > 0).all(axis=0)].sum(axis=1).min() >= MIN_ARM_UNITS
     zero_one = (totals >= 0).all(axis=(0, 2)) & np.isclose(
         totals.sum(axis=(0, 2)), squares.sum(axis=(0, 2)), rtol=1e-12, atol=0
@@ -392,7 +509,10 @@ def judge_metrics(
             metric.sign * totals[:, j],
             squares[:, j],
             r,
-            (alpha * (1 if metric.events_per_unit is None else 1 - _QUIET), alpha / len(metrics)),
+            (
+                alpha * (1 if metric.events_per_unit is None else 1 - _QUIET),
+                harm_alpha / len(metrics),
+            ),
         )
         outcome = "uncertain"
         # Harm needs only the unit floor. Next to a large healthy arm, the expected number of
@@ -414,7 +534,11 @@ def judge_metrics(
 
 
 def decide(
-    plan: RolloutPlan, metrics: Sequence[LiveMetric], history: Sequence[StageTotals]
+    plan: RolloutPlan,
+    metrics: Sequence[LiveMetric],
+    history: Sequence[StageTotals],
+    fallbacks: Fallbacks | None = None,  # None: no router can tell
+    starts: Sequence[Start] = (),
 ) -> Decision:
     """Judge the rollout from everything seen so far. Safe to call after every observation."""
     check_metrics(metrics)
@@ -430,7 +554,21 @@ def decide(
 
     counts, totals, squares = _per_stage(history, len(metrics))
     stage = len(history) - 1
-    statuses = judge_metrics(metrics, counts, totals, squares, _tuning(plan), plan.alpha)
+    statuses = judge_metrics(
+        metrics, counts, totals, squares, _tuning(plan), plan.alpha, whole_alpha(plan.alpha)
+    )
+    windows = []
+    for start in starts:
+        since = _per_stage(history[start.stage :], len(metrics), start)
+        used = (since[0] > 0).all(axis=0)
+        if since[0][:, used].sum(axis=1).min() >= late_units(plan):
+            windows.append((start, *since))
+    statuses = tuple(
+        s
+        if s.outcome == "fail"
+        else _late_harm(plan, m, windows, j, plan.alpha / len(metrics)) or s
+        for j, (m, s) in enumerate(zip(metrics, statuses, strict=True))
+    )
     failed = [s.name for s in statuses if s.outcome == "fail"]
     unproven = [s.name for s in statuses if s.outcome != "pass"]
 
@@ -445,6 +583,8 @@ def decide(
         reason = (
             f"Roll back: {' and '.join(failed)} got clearly worse than allowed on live traffic."
         )
+        if newest := [f"the newest {s.since:,} units for {s.name}" for s in statuses if s.since]:
+            reason += f" This shows in {' and '.join(newest)}, not yet in all results together."
         if mismatch:
             reason += " The traffic split is also off, so check the router."
         return result(Action.ROLLBACK, reason)
@@ -459,6 +599,8 @@ def decide(
             "wrongly, so the comparison cannot be trusted. Fix the router or logging, then "
             "start a new rollout.",
         )
+    if problem := fallbacks and fallbacks.problem(plan.max_fallback_share):
+        return result(Action.HOLD, f"Hold: {problem}")
     needed = plan.min_units_per_stage
     if candidate < needed or control < needed:
         return result(

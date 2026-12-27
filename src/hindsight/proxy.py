@@ -10,12 +10,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 
 from starlette.types import Message, Receive, Scope, Send
 
 from .errors import ContractError
-from .router import Router
+from .router import Route, Router
 from .sdk import Arm
 from .upstream import Answer, Broken, Client, Headers, Origin, Unreachable, origin
 
@@ -24,6 +24,13 @@ log = logging.getLogger("hindsight")
 ARM_HEADER = "x-hindsight-arm"
 COUNTS_HEADER = "x-hindsight-counts"
 HEALTH = "/_hindsight/healthz"
+# The settings for nginx use these two, which older settings and other proxies do not. So Hindsight
+# knows whether it would hear of a fallback, and never takes silence for "none".
+WATCHED = "/_hindsight/arm-and-fallbacks"
+FALLBACK = "/_hindsight/fallback"
+# nginx only tells of fallbacks. If it has not after this many seconds, the new model was reached.
+# Its settings allow 2 seconds to connect.
+SILENCE = 10.0
 # These describe one connection, not the request, so they end here.
 HOP = {
     b"connection",
@@ -88,7 +95,13 @@ class Decider:
             await self._handle(scope, receive, send)
 
     async def _handle(self, scope: Scope, receive: Receive, send: Send) -> None:
-        route = self.router.route(self.unit(scope["headers"]))
+        if scope["path"] == FALLBACK:
+            self.router.fell_back()
+            await _answer(send, 200, {"noted": True})
+            return
+        watched = scope["path"] == WATCHED
+        within = SILENCE if watched else None
+        route = self.router.route(self.unit(scope["headers"]), watched=watched, within=within)
         counts = b"yes" if route.counts else b"no"
         said = [(ARM_HEADER.encode(), route.arm.encode()), (COUNTS_HEADER.encode(), counts)]
         await _answer(send, 200, {"arm": route.arm, "counts": route.counts}, said)
@@ -130,7 +143,7 @@ class Proxy(Decider):
         self.client.close()
 
     async def _handle(self, scope: Scope, receive: Receive, send: Send) -> None:
-        route = self.router.route(self.unit(scope["headers"]))
+        route = self.router.route(self.unit(scope["headers"]), watched=True)
         headers = [
             (k, v)
             for k, v in _passed_on(scope["headers"])
@@ -153,7 +166,7 @@ class Proxy(Decider):
             started = True
             await send(message)
 
-        work = asyncio.create_task(self._exchange(scope, route.arm, headers, body, passing))
+        work = asyncio.create_task(self._exchange(scope, route, headers, body, passing))
         leaving = asyncio.create_task(body.left())
         try:
             await asyncio.wait({work, leaving}, return_when=asyncio.FIRST_COMPLETED)
@@ -175,16 +188,17 @@ class Proxy(Decider):
             await asyncio.gather(work, leaving, return_exceptions=True)
 
     async def _exchange(
-        self, scope: Scope, arm: Arm, headers: Headers, body: _Body, send: Send
+        self, scope: Scope, route: Route, headers: Headers, body: _Body, send: Send
     ) -> None:
-        try:
-            answer = await self._ask(scope, arm, headers, body)
-        except Unreachable as exc:
-            if arm == "control":
-                raise
-            # Nothing was sent yet, so asking the other model cannot do anything twice.
-            log.warning("Hindsight router: the new model is down (%s)", exc)
+        if route.arm == "control":
             answer = await self._ask(scope, "control", headers, body)
+        else:
+            try:
+                answer = await self._ask_new(scope, route, headers, body)
+            except Unreachable as exc:
+                # Nothing was sent yet, so asking the other model cannot do anything twice.
+                log.warning("Hindsight router: the new model is down (%s)", exc)
+                answer = await self._ask(scope, "control", headers, body)
         try:
             raw = _passed_on(answer.headers)
             await send({"type": "http.response.start", "status": answer.status, "headers": raw})
@@ -194,12 +208,42 @@ class Proxy(Decider):
         finally:
             await answer.close()
 
-    async def _ask(self, scope: Scope, arm: Arm, headers: Headers, body: _Body) -> Answer:
+    async def _ask_new(self, scope: Scope, route: Route, headers: Headers, body: _Body) -> Answer:
+        """Ask the new model, and tell the router as soon as it is known whether it was reached."""
+        trying = told = False
+
+        def tell(reached: bool) -> None:
+            nonlocal told
+            if not told:
+                told = True
+                self.router.settled(route, reached)
+
+        def opening(now: bool) -> None:
+            nonlocal trying
+            trying = now
+            if not now:
+                tell(True)
+
+        try:
+            return await self._ask(scope, "candidate", headers, body, opening)
+        finally:
+            # A visitor who left while the connection was still being tried did not reach it either.
+            tell(not trying)
+
+    async def _ask(
+        self,
+        scope: Scope,
+        arm: Arm,
+        headers: Headers,
+        body: _Body,
+        opening: Callable[[bool], None] = lambda _: None,
+    ) -> Answer:
         path: bytes = scope.get("raw_path") or scope["path"].encode("ascii", "replace")
         if query := scope["query_string"]:
             path += b"?" + query  # as it came, never spelt anew
         pieces = body.pieces() if body.expected else None
-        return await self.client.ask(self.targets[arm], scope["method"], path, headers, pieces)
+        target = self.targets[arm]
+        return await self.client.ask(target, scope["method"], path, headers, pieces, opening)
 
 
 class _Body:

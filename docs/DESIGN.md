@@ -177,10 +177,48 @@ Measured at the limit, with a look after every 1,000 users and α = 5%, 2,000 ro
 
 | how often the event happens | false rollback | ordinary tests at every look |
 |---|---|---|
-| 5% | 3.2% | 38.9% |
-| 0.5% | 1.1% | 24.5% |
+| 5% | 2.4% | 38.9% |
+| 5%, with a baseline that changes between steps | 2.9% | 43.4% |
+| 0.5% | 0.8% | 24.5% |
 | 0.1% | 0.4% | 16.6% |
 | 99.9% | 0.3% | 13.3% |
+
+**Harm that begins late.** One average since the start hides it behind the good time before. So the results since
+later starting points are judged too, each alone. A new start is set whenever the smaller group has another
+`min_units_per_stage` users, whatever their results were. The average of everything keeps four fifths of the allowed
+error, and start *k* may spend 1/(*k*(*k*+1)) of the last fifth. This adds up to α however long the rollout is, and
+needs no independence. Old starts are thinned out, so that only a few are stored. A later start can cause a rollback,
+but never allow a step up. Same benchmark, against judging only the one average, as versions up to 2.8 did:
+
+| what goes wrong | found | users until the rollback | one average: found | users |
+|---|---|---|---|---|
+| errors rise from 2% to 6%, 1.5 points allowed, after 20,000 users of the new model | 99.9% | 9,000 | 81.4% | 40,000 |
+| conversion falls from 5% to 3%, after 20,000 | 99.5% | 11,000 | 98.5% | 17,000 |
+| the same, after 50,000 | 89.7% | 13,000 | 72.2% | 24,000 |
+| from 1 point better to 1 point worse, after 20,000 | 96.4% | 48,000 | 60.2% | 83,000 |
+| conversion falls from 5% to 4%, after 20,000 | 87.4% | 36,000 | 86.7% | 38,000 |
+| conversion is 3% instead of 5% from the start | 100% | 67,000 | 100% | 66,000 |
+| conversion is 4.5% instead of 5% from the start | 80.1% | 140,000 | 82.8% | 137,000 |
+
+Users are those of both groups, after the harm began, as a median over the rollouts where it was found. The last two
+rows are the price: harm from the start is found slightly later, because the average has less error to spend.
+
+**When the new model cannot be reached**, `hindsight route` and nginx let the current model answer. These requests
+must count for the new model. Leaving them out would compare selected users, for example only those outside the busy
+hours in which it breaks down. But if a share *f* of its requests is answered by the current model, every difference
+shows at only 1 − *f* of its size, and a dead model looks exactly as good as the current one. So the rollout can
+neither advance nor complete while *f* is above `max_fallback_share`. The default is 5%: harm is then understated by at
+most a twentieth, which is little next to the width of the intervals, while a restart or a short network fault does
+not stop a rollout. *f* is judged over the whole step, and also lately (older requests count half after 10 minutes), so
+that a long good time does not hide a model that is down now. A rollback comes before this check and needs no
+permission from it. Routers that do not send the number are unknown, and never count as zero.
+
+Whether a request reached the new model is known a little later than it was sent, and reported later still. Until then
+it counts as pending, not as fine. A completed rollout is final, so results alone cannot complete one or allow a step
+up: from the moment they would, every router must report once more, and know the outcome of all requests it had sent
+by that report. Users behind the results were routed before, so their requests are covered. Then everything is judged
+again without new results. The wait begins only once in a step, so frequent results cannot prolong it. It ends without
+a router that falls silent, and after two minutes in any case. Routers that cannot tell are not waited for.
 
 Harm beyond the limit rolls back at once, and that is final. Moving up a stage always needs a person
 or your own automation to ask for it.
@@ -382,9 +420,18 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
 - **The budget is a guard, not a lock.** Reordering or converting a log does not reset it, but dropping
   rows does. The half that `improve` holds out keeps
   the budget of its log. Logs judged with version 0.1 count afresh after the upgrade.
-- **Harm that begins late in a long rollout** shows slowly, because all results since the start are judged together.
-  If errors rise from 2% to 6% after 20,000 good users in each group, the rollback needs about 15,000 more. After the
-  rollout, a holdback judges each period alone.
+- **Slight harm that begins late in a rollout** still shows slowly, and the later it begins, the stronger the evidence
+  must be. A fall in conversion from 5% to 4% after 20,000 users of the new model was found in 87% of simulated
+  rollouts, after 36,000 more users.
+- **A new model that cannot be reached** is noticed only through `hindsight route` or nginx with the settings in
+  `kits/nginx`. A router inside your own service cannot tell, and the page then says so. nginx reports only failures,
+  so a request counts as reached after 10 seconds of silence. A fallback that takes longer, after a slow upload, is
+  still counted, but late. Visitors who give up while nginx is still trying to connect count as reached; with
+  `hindsight route` they do not. If the current model answers
+  up to 5% of the new one's requests, harm is understated by up to a twentieth. After a completed rollout, while some
+  users keep the old model, these requests are counted for each router but change nothing.
+- **Rollouts that run during the upgrade to these rules** get their first later start with their next results. For
+  them the allowed error of false rollbacks can be up to a fifth larger, once.
 - **Combinations of groups** are checked only with `pairs = true`, and never three columns at once.
 - **Time order.** The freshness check trusts that the log is in time order. A change that began in
   the last few percent of the log is diluted.

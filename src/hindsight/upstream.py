@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import ssl
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -194,7 +194,16 @@ class Client:
         path: bytes,
         headers: Headers,
         body: AsyncIterator[bytes] | None = None,
+        opening: Callable[[bool], None] = lambda _: None,
     ) -> Answer:
+        """`opening` hears True before a new connection is tried, and False once it stands."""
+
+        async def new_link() -> _Link:
+            opening(True)
+            link = await self._open(target)
+            opening(False)
+            return link
+
         try:
             head = h11.Request(
                 method=method, target=path, headers=[(b"host", target.name), *headers]
@@ -208,14 +217,14 @@ class Client:
                 break
             link.close()
         else:
-            return await self._try(target, await self._open(target), head, body)
+            return await self._try(target, await new_link(), head, body)
         try:
             return await self._try(target, link, head, body)
         except Broken:
             # The model may have closed this kept connection just now. Reading twice is harmless.
             if body is not None or method not in ("GET", "HEAD", "OPTIONS"):
                 raise
-        return await self._try(target, await self._open(target), head, None)
+        return await self._try(target, await new_link(), head, None)
 
     async def _try(
         self, target: Origin, link: _Link, head: h11.Request, body: AsyncIterator[bytes] | None

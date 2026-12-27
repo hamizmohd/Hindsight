@@ -388,6 +388,8 @@ class RouterReport(_Body):
     candidate: Count
     control: Count
     without_id: Count = 0
+    fallbacks: Count | None = None  # routers that cannot tell, or are older, leave it out
+    pending: Count = 0  # sent to the new model, but not known yet whether they reached it
     max_age: float = Field(gt=0, le=86400)
     name: str | None = Field(None, pattern=r"^[^\x00-\x1f\x7f]{1,100}$")
     leaving: bool = False
