@@ -102,7 +102,7 @@ jobs:
         with:
           pattern: coverage-*
           path: measured
-      - run: coverage combine measured/*
+      - run: coverage combine measured/*/.coverage*
       # Raise the minimum when the value rises. Never lower it to make a change pass.
       - run: coverage report --sort=cover --fail-under=90
   package:
