@@ -114,6 +114,7 @@ Docker, access keys, company sign-in, PostgreSQL and alerts are described in [TE
 - [Integration](docs/INTEGRATION.md): logging in a live service, GitHub Actions, rollouts, re-checks
 - [Features](docs/FEATURES.md): everything it can do, and where
 - [Scope](docs/SCOPE.md): what is core, what is extra, and what support to expect
+- [Pilot](docs/pilot): test or review it
 - [Evidence](docs/EVIDENCE.md) and the [case study](docs/CASE-STUDY.md), including what went wrong
 - [Comparison](docs/COMPARISON.md) with other tools, and where they are better
 - [Roadmap](docs/ROADMAP.md), [changes](CHANGELOG.md), [contributing](CONTRIBUTING.md) and
