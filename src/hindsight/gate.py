@@ -12,7 +12,7 @@ from .config import Metric, ReleasePolicy
 from .data import Source
 from .drift import ContextDrift
 from .engine import HIST_EDGES, Estimates, Interval, estimate
-from .quantiles import norm_ppf
+from .quantiles import norm_ppf, t_ppf
 
 Z_LIMIT = 4.0
 
@@ -175,7 +175,9 @@ def _outcome(metric: Metric, effect: Interval) -> str:
 
 def _decisions_needed(policy: ReleasePolicy, est: Estimates, outcomes: list[str]) -> int | None:
     """Log size giving 80% power if the current estimates are the truth."""
-    z = norm_ppf(1 - policy.statistics.effective_alpha) + norm_ppf(0.8)
+    alpha = policy.statistics.effective_alpha
+    z = norm_ppf(1 - alpha) + norm_ppf(0.8)
+    critical = t_ppf(1 - alpha, est.diagnostics.occupied_buckets - 1)
     worst = 0.0
     for metric, m, outcome in zip(policy.metrics, est.metrics, outcomes, strict=True):
         if outcome != "uncertain":
@@ -183,8 +185,8 @@ def _decisions_needed(policy: ReleasePolicy, est: Estimates, outcomes: list[str]
         margin = m.dr.estimate - metric.min_improvement
         if margin <= 0:
             return None
-        upper = m.dr.high - m.dr.estimate
-        wider = (m.dr.estimate - m.dr.low) / upper if upper > 0 else 1.0  # rare yes/no results
+        usual = critical * m.dr.se
+        wider = (m.dr.estimate - m.dr.low) / usual if usual > 0 else 1.0  # see skew.py
         worst = max(worst, est.diagnostics.decisions * (z * m.dr.se * wider / margin) ** 2)
     if not worst or worst > 1e12:
         return None
