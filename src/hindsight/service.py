@@ -37,6 +37,7 @@ from .improve import improve
 from .rollout import (
     Action,
     ArmTotals,
+    Decision,
     LiveMetric,
     RolloutPlan,
     StageTotals,
@@ -316,7 +317,8 @@ def _view(db: Database, row: Row, history: bool = True) -> dict[str, Any]:
     view["fallbacks"] = {
         "limit": limit,
         "requests": seen.requests if seen else 0,
-        "answered": seen.answered if seen else None,  # None: no router can tell
+        "answered": seen.answered if seen else None,  # None: nothing is known
+        "unmeasured": following.unmeasured(db, row["id"], row["stage"]),
         "recent": seen.recent if seen else None,
         "too_high": bool(problem),
     }
@@ -570,7 +572,8 @@ def _last_decision(db: Database, row: Row) -> dict[str, Any]:
         return {}
     last = db.execute(
         "SELECT detail FROM events WHERE subject = ? "
-        "AND action IN ('rollout.observed', 'rollout.advanced') ORDER BY seq DESC LIMIT 1",
+        "AND action IN ('rollout.observed', 'rollout.advanced', 'rollout.confirmed') "
+        "ORDER BY seq DESC LIMIT 1",
         (row["id"],),
     ).fetchone()
     recorded = json.loads(last["detail"]).get("decision_sha256") if last else None
@@ -621,6 +624,8 @@ def _judge(
         )
     if earlier.get("split_mismatch"):
         decision = replace(decision, split_mismatch=True)
+    if decision.action in (Action.ADVANCE, Action.COMPLETE):
+        decision = _once_heard(db, row, decision, earlier)
     state = {Action.ROLLBACK: "rolled_back", Action.COMPLETE: "completed"}.get(
         decision.action, "running"
     )
@@ -652,6 +657,38 @@ def _judge(
         add_event(db, actor, "rollout.split_mismatch", row["id"], {"reason": decision.reason})
     if state != "running":
         add_event(db, actor, f"rollout.{state}", row["id"], {"reason": decision.reason})
+
+
+def _once_heard(db: Database, row: Row, decision: Decision, earlier: dict[str, Any]) -> Decision:
+    """Hold until the routers know whether the requests behind these results were reached."""
+    before = earlier if earlier.get("stage") == decision.stage else {}
+    if before.get("action") == decision.action.value:
+        return decision  # they were heard then, and what they say now is in `decide` already
+    since = before.get("waiting") or following.ask(db, row)
+    if not (left := following.unheard(db, row, since)):
+        return decision
+    who = "a router says" if left == 1 else f"{left} routers say"
+    reason = (
+        f"Hold: the results are good enough. This goes on by itself once {who} "
+        "whether the new model could be reached. That usually takes a few seconds."
+    )
+    return replace(decision, action=Action.HOLD, reason=reason, waiting=since)
+
+
+def _go_on(db: Database, row: Row) -> None:
+    """Judge again without new results, if the last router that was waited for has reported."""
+    if row["state"] != "running" or not row["decision"]:
+        return
+    since = json.loads(row["decision"]).get("waiting")
+    if not since or following.unheard(db, row, since):
+        return
+    try:
+        _last_decision(db, row)
+    except Conflict as exc:  # altered data. The router must still hear what to do
+        log.warning("Rollout %s stays where it is: %s", row["id"], exc)
+        return
+    stages, starts = json.loads(row["totals"]), json.loads(row["starts"])
+    _judge(db, row, stages, starts, "system", "rollout.confirmed", {})
 
 
 def _running(row: Row) -> None:
@@ -825,7 +862,8 @@ def report_router(
     with store.write() as db:
         row = _row(db, rollout_id)
         following.note(db, row, report, actor)
-        view = _view(db, row, history=False)
+        _go_on(db, row)
+        view = _view(db, _row(db, rollout_id), history=False)
         return {k: view[k] for k in ("id", "state", "stage", "traffic_share")}
 
 

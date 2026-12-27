@@ -1,5 +1,6 @@
 """The forwarding server, between real sockets."""
 
+import asyncio
 import gzip
 import http.client
 import socket
@@ -25,11 +26,17 @@ class Fixed:
 
     def __init__(self):
         self.asked, self.stopped, self.fallbacks, self.watched = [], False, 0, 0
+        self.reached = 0
 
     def fell_back(self):
         self.fallbacks += 1
 
-    def route(self, unit, *, watched=False):
+    def settled(self, route, reached):
+        assert route.arm == "candidate"
+        self.reached += reached
+        self.fallbacks += not reached
+
+    def route(self, unit, *, watched=False, within=None):
         self.asked.append(unit)
         self.watched += watched
         if unit is None or self.stopped:
@@ -293,6 +300,55 @@ def test_a_request_that_may_have_arrived_is_not_repeated():
     thread.join()
     listener.close()
     assert len(hits) == 3 and not old.seen and not router.fallbacks
+    assert router.reached == 3
+
+
+def test_it_is_known_at_once_whether_the_new_model_was_reached():
+    """A slow answer keeps nobody waiting for that."""
+    router, asked, go = Fixed(), threading.Event(), threading.Event()
+
+    async def slow(scope, receive, send):
+        if scope["type"] != "http":
+            return
+        asked.set()
+        await asyncio.to_thread(go.wait, 20)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    with running(slow) as new:
+        there = f"http://127.0.0.1:{new}"
+        with running(Proxy(router, control=there, candidate=there, cookie="u")) as port:
+            visit = threading.Thread(
+                target=ask, args=(port,), kwargs={"headers": {"Cookie": "u=new"}}
+            )
+            visit.start()
+            assert asked.wait(20)
+            assert (router.reached, router.fallbacks) == (1, 0)
+            go.set()
+            visit.join()
+    assert (router.reached, router.fallbacks) == (1, 0)
+
+
+def test_who_leaves_while_the_new_model_does_not_answer_the_door_did_not_reach_it(monkeypatch):
+    """Otherwise a dead machine looks fine wherever visitors have little patience."""
+    router, trying = Fixed(), threading.Event()
+
+    async def nobody(self, target):
+        trying.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr("hindsight.upstream.Client._open", nobody)
+    down = f"http://127.0.0.1:{free()}"
+    with running(Proxy(router, control=down, candidate=down, cookie="u")) as port:
+        link = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        link.request("GET", "/", headers={"Cookie": "u=new"})
+        assert trying.wait(20)
+        link.close()
+        for _ in range(200):
+            if router.fallbacks:
+                break
+            time.sleep(0.05)
+    assert (router.reached, router.fallbacks) == (0, 1)
 
 
 @pytest.mark.parametrize("url", ["shop", "ftp://x", "http://x/path", "http://u:p@x", "http://x?q"])

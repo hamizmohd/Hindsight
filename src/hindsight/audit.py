@@ -110,7 +110,7 @@ class _Rollout:
 
     def add(self, action: str, detail: dict[str, Any]) -> None:
         last = self.stages[-1]
-        if action in ("rollout.observed", "rollout.advanced"):
+        if action in ("rollout.observed", "rollout.advanced", "rollout.confirmed"):
             self.seals.append(detail.get("decision_sha256"))
             self.starts = detail.get("starts_sha256")
         if action == "rollout.observed":

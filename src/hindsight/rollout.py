@@ -87,6 +87,8 @@ Fallbacks
     size, and a model that is down looks exactly as good as the current one. So a rollout cannot
     advance or complete while ``f`` is above ``max_fallback_share``. At the default of 5%, harm is
     understated by at most a twentieth of itself. Harm that shows all the same still rolls back.
+    Routers know and report this a little later than the results may come, so ``service`` lets a
+    rollout go further only once they have reported again. ``following`` says how.
 
 Decisions are stateless: the caller must treat ROLLBACK and COMPLETE as final.
 """
@@ -241,9 +243,11 @@ class Decision:
     stage: int  # index into plan.stages, from 0
     metrics: tuple[MetricStatus, ...]
     split_mismatch: bool = False
+    waiting: str | None = None  # since when it holds only until the routers have reported
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **({"waiting": self.waiting} if self.waiting else {}),
             "action": self.action.value,
             "reason": self.reason,
             "stage": self.stage,

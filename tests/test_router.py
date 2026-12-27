@@ -302,27 +302,55 @@ def test_a_copy_has_its_own_name_and_counts(router, server, monkeypatch):
     monkeypatch.undo()
 
 
-def fallbacks(router):
-    return json.loads(router._report()[1]).get("fallbacks", "unknown")
+def outcomes(router):
+    """Fallbacks and requests that nobody knows the end of, or None if it cannot tell."""
+    said = json.loads(router._report()[1])
+    return (said["fallbacks"], said["pending"]) if "fallbacks" in said else None
 
 
-def test_fallbacks_are_reported_only_when_every_request_is_watched(server, router):
-    assert fallbacks(router) == "unknown"  # nothing seen yet
-    for user in USERS:
-        router.route(user, watched=True)
-    assert fallbacks(router) == 0
+NEW = next(u for u in USERS if assign(u, "r1", 0.5) == "candidate")
+
+
+def test_a_request_counts_as_known_only_once_its_end_is(server, router):
+    assert outcomes(router) is None  # nothing seen yet
+    first, second = (router.route(NEW, watched=True) for _ in range(2))
+    assert outcomes(router) == (0, 2)
+    router.settled(first, True)
+    assert outcomes(router) == (0, 1)
+    router.settled(second, False)
+    assert outcomes(router) == (1, 0)
+    router.route(NEW)  # by someone who does not promise to tell
+    assert outcomes(router) is None
+
+
+def test_silence_means_reached_only_after_a_while(router, clock):
+    for _ in range(3):
+        router.route(NEW, watched=True, within=10)
     router.fell_back()
-    assert fallbacks(router) == 1
-    sent = [router.route(u).arm for u in USERS[:20]]  # by someone who does not promise to tell
-    assert "candidate" in sent and fallbacks(router) == "unknown"
-
-
-def test_a_fallback_from_before_a_change_of_share_is_not_too_many(server, router):
+    assert outcomes(router) == (1, 2)
+    clock.ticks += 9
+    router.route(NEW, watched=True, within=10)
+    assert outcomes(router) == (1, 3)
+    clock.ticks += 2
+    assert outcomes(router) == (1, 1)
+    router.fell_back()
+    assert outcomes(router) == (2, 0)
+    router.fell_back()  # it took longer, so it was taken for reached
+    assert outcomes(router) == (3, 0)
     for _ in range(5):
         router.fell_back()
-    met = next(u for u in USERS if assign(u, "r1", 0.5) == "candidate")
-    router.route(met, watched=True)
-    assert fallbacks(router) == 1
+    assert outcomes(router) == (4, 0)  # never more than there were
+
+
+def test_an_end_from_before_a_change_of_share_does_not_count(server, router):
+    before = router.route(NEW, watched=True)
+    router.route(NEW, watched=True, within=10)
+    server.view = {**server.view, "traffic_share": 0.6}
+    router._look()
+    router.route(NEW, watched=True)
+    router.settled(before, False)
+    router.fell_back()
+    assert outcomes(router) == (0, 1)
 
 
 def test_an_older_server_still_gets_its_reports(server, router, caplog):

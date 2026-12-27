@@ -220,6 +220,42 @@ def test_a_dead_new_model_behind_nginx_stops_the_rollout_from_going_on(tmp_path)
 
 
 @needs_nginx
+@pytest.mark.parametrize("dead", [True, False])
+def test_results_that_are_quicker_than_nginx_wait_for_it(tmp_path, monkeypatch, dead):
+    """nginx says nothing about a request that arrived, so only silence can show that it did."""
+    monkeypatch.setattr("hindsight.proxy.SILENCE", 3.0)
+    store = Store(tmp_path / "a.db")
+    rollout = service.start_rollout(store, approved(store), {**PLAN, "stages": [0.5]}, "ana")["id"]
+    key = create_key(store, "nginx", "router", "cli")["secret"]
+    with (
+        running(Model(b"old")) as a,
+        running(Model(b"new")) as b,
+        running(create_app(tmp_path / "a.db", token="t" * 32)) as hindsight,
+        Router(f"http://127.0.0.1:{hindsight}", rollout, key=key, refresh=0.2) as router,
+        running(Decider(router, header="X-User-Id")) as c,
+        nginx(tmp_path, a, free() if dead else b, c) as visitor,
+    ):
+        begun = time.monotonic()
+        for user_id in USERS:
+            visitor.get("/", headers=user(user_id))
+        good = arm(1000, converted=0.4, complained=0.01), arm(1000)
+        after = service.observe(store, rollout, "k", *good, "ana")
+        assert (after["state"], after["decision"]["action"]) == ("running", "hold")
+
+        def now():
+            return service.rollout_view(store, rollout)
+
+        if dead:
+            assert until(lambda: "could not be reached" in now()["decision"]["reason"], 20)
+            assert now()["state"] == "running" and now()["fallbacks"]["too_high"]
+        else:
+            assert until(lambda: now()["state"] == "completed", 20)
+            assert time.monotonic() - begun > 3
+            assert now()["fallbacks"]["answered"] == 0
+        assert store.verify_events()["ok"]
+
+
+@needs_nginx
 def test_a_streamed_answer_is_not_held_back_by_the_fallback(tmp_path):
     done = threading.Event()
 

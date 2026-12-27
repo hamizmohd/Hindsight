@@ -361,6 +361,9 @@ _V12 = (
 # `recent_...` fade with time. A router that cannot tell leaves NULL, which is unknown, not zero.
 _V13 = (
     "ALTER TABLE router_reports ADD COLUMN fallbacks INTEGER",
+    "ALTER TABLE router_reports ADD COLUMN pending INTEGER NOT NULL DEFAULT 0",
+    # What the router still has to say before the rollout may go on. See `following.ask`.
+    "ALTER TABLE router_reports ADD COLUMN due INTEGER",
     # Moments of a rollout to judge from again, so that harm that begins late is not averaged away.
     "ALTER TABLE rollouts ADD COLUMN starts TEXT NOT NULL DEFAULT '[]'",
     """CREATE TABLE fallbacks (
@@ -368,6 +371,7 @@ _V13 = (
   stage INTEGER NOT NULL,
   requests INTEGER NOT NULL,
   answered INTEGER NOT NULL,
+  unmeasured INTEGER NOT NULL,
   recent_requests REAL NOT NULL,
   recent_answered REAL NOT NULL,
   at TEXT NOT NULL,

@@ -2,13 +2,20 @@
 
 It covers routers that report, and nothing else. Traffic that reaches a model by another way
 stays invisible, so no message here may claim more than "every router that reports".
+
+Whether the new model could be reached is known a moment after a request was sent there, and
+routers report only every few seconds. Results may come sooner, and a completed rollout is final.
+So when results would let a rollout go further, `ask` notes that every router has to report once
+more, and to know by then what became of all requests that it had sent. `unheard` counts those
+that have not.
+Nobody waits for routers that cannot tell, that fell silent, or that do not exist.
 """
 
 from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,6 +29,8 @@ RECENT = timedelta(days=1)  # older stops are no longer watched
 FORGET = 3600  # seconds after a router of a running rollout fell silent
 FADES = 600.0  # seconds after which a request counts half in the recent share of fallbacks
 CALM = 10  # fallbacks in a step before anyone is alerted, as the first few prove little
+ASKED = -1  # as `due`: has not reported since it was asked. From 0: outcomes it must know first
+LONGEST = 120.0  # seconds to wait for a router that reports, but never what it was asked for
 PATIENCE = 3  # answers that may get lost before a router counts as ignoring them
 
 
@@ -37,6 +46,7 @@ class Report:
     name: str | None = None
     leaving: bool = False
     fallbacks: int | None = None  # to the new model but answered by the current one; None: unknown
+    pending: int = 0  # to the new model, and not known yet whether they reached it
 
 
 def _time(text: str) -> datetime:
@@ -86,7 +96,7 @@ def routers(
                 "name": r["name"],
                 "status": word,
                 **{k: r[k] for k in ("router", "at", "share", "candidate", "control")},
-                **{k: r[k] for k in ("without_id", "fallbacks")},
+                **{k: r[k] for k in ("without_id", "fallbacks", "pending")},
             }
         )
     return out
@@ -145,15 +155,34 @@ def fallback_limit(row: Row) -> float:
     return float(plan.get("max_fallback_share", RolloutPlan.max_fallback_share))
 
 
-def fallbacks(db: Database, rollout_id: str, stage: int) -> Fallbacks | None:
-    """What all routers together saw in this step, or None if none of them can tell."""
-    row = db.execute(
+def _sums(db: Database, rollout_id: str, stage: int) -> Row | None:
+    found: Row | None = db.execute(
         "SELECT * FROM fallbacks WHERE rollout_id = ? AND stage = ?", (rollout_id, stage)
     ).fetchone()
-    if row is None:
+    return found
+
+
+def unmeasured(db: Database, rollout_id: str, stage: int) -> int:
+    """Requests to the new model in this step, from routers that cannot tell if it was reached."""
+    row = _sums(db, rollout_id, stage)
+    return int(row["unmeasured"]) if row else 0
+
+
+def fallbacks(db: Database, rollout_id: str, stage: int) -> Fallbacks | None:
+    """What the routers that can tell saw in this step, or None if nothing is known."""
+    row = _sums(db, rollout_id, stage)
+    if row is None or not row["requests"]:
         return None
     recent = _share(row["recent_answered"], row["recent_requests"])
     return Fallbacks(row["requests"], row["answered"], recent)
+
+
+def _known(report: Report) -> tuple[int, int, int]:
+    """Requests to the new model with a known outcome, fallbacks among them, and unmeasured ones."""
+    if report.fallbacks is None:
+        return 0, 0, report.candidate
+    known = max(report.candidate - report.pending, 0)
+    return known, min(report.fallbacks, known), 0
 
 
 def _share(answered: float, requests: float) -> float:
@@ -161,22 +190,73 @@ def _share(answered: float, requests: float) -> float:
     return min(answered / requests, 1.0) if requests > 0 else 0.0
 
 
+def _about(report: Row | Report, row: Row) -> bool:
+    """Whether a report describes the step that the rollout is in."""
+    said = report if isinstance(report, Report) else Report(**_fields(report))
+    share = json.loads(row["plan"])["stages"][row["stage"]]
+    return said.state == "running" and math.isclose(said.share, share, rel_tol=1e-9)
+
+
+def _fields(row: Row) -> dict[str, Any]:
+    return {f.name: row[f.name] for f in fields(Report) if f.name != "leaving"}
+
+
+def ask(db: Database, row: Row) -> str:
+    """Begin to wait for the routers. Returns the time."""
+    for r in db.execute(
+        "SELECT * FROM router_reports WHERE rollout_id = ?", (row["id"],)
+    ).fetchall():
+        cannot_tell = _about(r, row) and r["candidate"] and r["fallbacks"] is None
+        db.execute(
+            "UPDATE router_reports SET due = ? WHERE rollout_id = ? AND router = ?",
+            (None if cannot_tell else ASKED, row["id"], r["router"]),
+        )
+    return datetime.now(UTC).isoformat()
+
+
+def unheard(db: Database, row: Row, since: str) -> int:
+    """How many routers the rollout still waits for."""
+    clock = datetime.now(UTC)
+    if (clock - _time(since)).total_seconds() > LONGEST:
+        return 0
+    share = json.loads(row["plan"])["stages"][row["stage"]]
+    asked = db.execute(
+        "SELECT * FROM router_reports WHERE rollout_id = ? AND due IS NOT NULL", (row["id"],)
+    )
+    return sum(_word(r, row, share, clock, None) != "silent" for r in asked)
+
+
+def _due(row: Row, report: Report, old: Row | None) -> int | None:
+    """What this router still owes after this report, or None."""
+    if old is None or old["due"] is None or row["state"] != "running":
+        return None
+    due = int(old["due"])
+    if not _about(report, row):
+        return due
+    if not report.candidate or report.fallbacks is None:
+        return None  # it sent nothing there, or cannot tell
+    if due == ASKED or report.candidate < due:  # or it began to count anew
+        due = report.candidate
+    return None if report.candidate - report.pending >= due else due
+
+
 def _add_fallbacks(db: Database, row: Row, report: Report, old: Row | None) -> None:
     """Add what is new in this report. The sums outlive the router, which may restart any time."""
     stages = json.loads(row["plan"])["stages"]
     at = [i for i, share in enumerate(stages) if math.isclose(share, report.share, rel_tol=1e-9)]
-    if report.fallbacks is None or report.state != "running" or not at:
+    if report.state != "running" or not at:
         return
-    requests, answered = report.candidate, min(report.fallbacks, report.candidate)
-    same = old and (old["state"], old["share"]) == (report.state, report.share)
-    if old and same and old["fallbacks"] is not None:
-        seen = old["candidate"], old["fallbacks"]
-        if seen[0] <= requests and seen[1] <= answered:  # else it began to count anew
-            requests, answered = requests - seen[0], answered - seen[1]
-    if not requests and not answered:
+    requests, answered, mute = _known(report)
+    if old and (old["state"], old["share"]) == (report.state, report.share):
+        seen = _known(Report(**_fields(old)))
+        if report.candidate >= old["candidate"]:  # else it began to count anew
+            requests, answered, mute = (
+                max(new - was, 0) for new, was in zip((requests, answered, mute), seen, strict=True)
+            )
+    if not requests and not answered and not mute:
         return
     clock, key = datetime.now(UTC), (row["id"], at[0])
-    sums = db.execute("SELECT * FROM fallbacks WHERE rollout_id = ? AND stage = ?", key).fetchone()
+    sums = _sums(db, *key)
     total, recent, warned = (requests, answered), (float(requests), float(answered)), 0
     if sums:
         keep = 0.5 ** (max((clock - _time(sums["at"])).total_seconds(), 0.0) / FADES)
@@ -185,7 +265,7 @@ def _add_fallbacks(db: Database, row: Row, report: Report, old: Row | None) -> N
             sums["recent_requests"] * keep + requests,
             sums["recent_answered"] * keep + answered,
         )
-        warned = sums["warned"]
+        mute, warned = mute + sums["unmeasured"], sums["warned"]
     now_seen, limit = Fallbacks(*total, _share(recent[1], recent[0])), fallback_limit(row)
     problem = now_seen.problem(limit)
     if (
@@ -200,12 +280,13 @@ def _add_fallbacks(db: Database, row: Row, report: Report, old: Row | None) -> N
     elif not now_seen.problem(limit / 2):  # well below, so that hovering does not alert each time
         warned = 0
     db.execute(
-        "INSERT INTO fallbacks (rollout_id, stage, requests, answered, recent_requests, "
-        "recent_answered, at, warned) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-        "ON CONFLICT (rollout_id, stage) DO UPDATE SET requests = excluded.requests, "
-        "answered = excluded.answered, recent_requests = excluded.recent_requests, "
+        "INSERT INTO fallbacks (rollout_id, stage, requests, answered, unmeasured, "
+        "recent_requests, recent_answered, at, warned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (rollout_id, stage) DO UPDATE SET requests = excluded.requests, answered = "
+        "excluded.answered, unmeasured = excluded.unmeasured, "
+        "recent_requests = excluded.recent_requests, "
         "recent_answered = excluded.recent_answered, at = excluded.at, warned = excluded.warned",
-        (*key, *total, *recent, clock.isoformat(), warned),
+        (*key, *total, mute, *recent, clock.isoformat(), warned),
     )
 
 
@@ -232,12 +313,13 @@ def note(db: Database, row: Row, report: Report, actor: str) -> None:
     told = old["told"] if old else 0
     db.execute(
         "INSERT INTO router_reports (rollout_id, router, name, at, state, share, "
-        "candidate, control, without_id, max_age, told, fallbacks) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "candidate, control, without_id, max_age, told, fallbacks, pending, due) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT (rollout_id, router) DO UPDATE SET name = excluded.name, at = excluded.at, "
         "state = excluded.state, share = excluded.share, candidate = excluded.candidate, "
         "control = excluded.control, without_id = excluded.without_id, "
-        "max_age = excluded.max_age, told = excluded.told, fallbacks = excluded.fallbacks",
+        "max_age = excluded.max_age, told = excluded.told, fallbacks = excluded.fallbacks, "
+        "pending = excluded.pending, due = excluded.due",
         (
             *key,
             report.name or actor,
@@ -250,6 +332,8 @@ def note(db: Database, row: Row, report: Report, actor: str) -> None:
             report.max_age,
             told,
             report.fallbacks,
+            report.pending,
+            _due(row, report, old),
         ),
     )
     _conclude(db, row)

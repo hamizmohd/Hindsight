@@ -61,6 +61,7 @@ _FALLBACKS = f"""CREATE TABLE fallbacks (
   stage BIGINT NOT NULL,
   requests BIGINT NOT NULL,
   answered BIGINT NOT NULL,
+  unmeasured BIGINT NOT NULL,
   recent_requests DOUBLE PRECISION NOT NULL,
   recent_answered DOUBLE PRECISION NOT NULL,
   at {_T} NOT NULL,
@@ -69,6 +70,8 @@ _FALLBACKS = f"""CREATE TABLE fallbacks (
 )"""
 _V13 = (
     "ALTER TABLE router_reports ADD COLUMN fallbacks BIGINT",
+    "ALTER TABLE router_reports ADD COLUMN pending BIGINT NOT NULL DEFAULT 0",
+    "ALTER TABLE router_reports ADD COLUMN due BIGINT",
     f"ALTER TABLE rollouts ADD COLUMN starts {_T} NOT NULL DEFAULT '[]'",
     _FALLBACKS,
 )
@@ -212,6 +215,8 @@ END $$""",
   max_age DOUBLE PRECISION NOT NULL,
   told BIGINT NOT NULL,
   fallbacks BIGINT,
+  pending BIGINT NOT NULL DEFAULT 0,
+  due BIGINT,
   PRIMARY KEY (rollout_id, router)
 )""",
     f"""CREATE TABLE rechecks (

@@ -143,8 +143,9 @@ def test_the_limit_is_part_of_the_plan(store):
 
 def test_advice_given_before_the_new_model_went_away_is_withdrawn(store):
     rollout = begin(store)
+    give(store, rollout, "a")
     say(store, rollout, 100, 0)
-    assert give(store, rollout, "a")["decision"]["action"] == "advance"
+    assert view(store, rollout)["decision"]["action"] == "advance"
     say(store, rollout, 150, 50)
     now = view(store, rollout)["decision"]
     assert now["action"] == "hold" and "33.3% of its requests in this step" in now["reason"]
@@ -176,7 +177,9 @@ def test_a_long_good_time_does_not_hide_that_it_is_down_now(store, later):
     assert held["state"] == "running" and "of its requests lately" in held["decision"]["reason"]
     later(3600)
     assert not say(store, rollout, 102_000, 100)["too_high"]
-    assert give(store, rollout, "b")["state"] == "completed"
+    assert give(store, rollout, "b")["state"] == "running"
+    say(store, rollout, 102_000, 100)
+    assert view(store, rollout)["state"] == "completed"
 
 
 def test_the_sums_outlive_a_router_and_count_nothing_twice(store):
@@ -247,6 +250,7 @@ def test_a_database_from_2_8_is_upgraded(tmp_path, store):
     say(store, rollout, 40, None)
     edit(store, "DROP TABLE fallbacks", "ALTER TABLE router_reports DROP COLUMN fallbacks")
     edit(store, "ALTER TABLE rollouts DROP COLUMN starts")
+    edit(store, *(f"ALTER TABLE router_reports DROP COLUMN {c}" for c in ("pending", "due")))
     postgres = hasattr(store.engine, "open")
     edit(
         store,

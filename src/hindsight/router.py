@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 import time
 import uuid
+from collections import deque
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .errors import ContractError
@@ -33,6 +35,7 @@ NOT_UNDERSTOOD = 422  # what a server before 2.9 says to a report with fallbacks
 class Route:
     arm: Arm
     counts: bool  # whether this request is part of the comparison and should be reported
+    turn: int = field(default=0, compare=False, repr=False)  # of the counts it belongs to
 
 
 @dataclass(frozen=True)
@@ -158,8 +161,12 @@ class Router:
         seen = self._trusted()
         return seen.state if seen else "unknown"
 
-    def route(self, unit_id: str | None, *, watched: bool = False) -> Route:
-        """`watched` promises a call of `fell_back` if the new model then cannot be reached."""
+    def route(
+        self, unit_id: str | None, *, watched: bool = False, within: float | None = None
+    ) -> Route:
+        """`watched` promises to tell whether the new model was then reached, by a call of
+        `settled`. With `within`, only `fell_back` is called, and that many seconds without it mean
+        that the model was reached. Until then nobody knows, and the reports say so."""
         if self._process != os.getpid():  # a web server copied this process, without its threads
             self._fresh()
             self._begin()
@@ -175,43 +182,77 @@ class Router:
                 log.warning("Hindsight router: %s. Such requests get the current model", exc)
             self._count(seen, "control", "without_id")
             return Route("control", False)
-        self._count(seen, arm, *(("watched",) if watched and arm == "candidate" else ()))
-        return Route(arm, not seen.final)
+        if arm == "control" or not watched:
+            return Route(arm, not seen.final, self._count(seen, arm))
+        return Route(arm, not seen.final, self._count(seen, arm, "watched", within=within))
+
+    def settled(self, route: Route, reached: bool) -> None:
+        """Say once, for a watched request to the new model, whether that was reached."""
+        with self._lock:
+            if route.turn == self._turn:  # else its counts are gone
+                self._add("settled", *(() if reached else ("fallbacks",)))
 
     def fell_back(self) -> None:
-        """The new model could not be reached, and the current one is asked instead."""
+        """One of the requests routed with `within` could not reach the new model."""
         with self._lock:
-            self._sent["fallbacks"] = self._sent.get("fallbacks", 0) + 1
+            self._ripen()
+            if self._open:  # which of them does not matter, so the one that waited longest
+                self._open[0][1] -= 1
+                if not self._open[0][1]:
+                    self._open.popleft()
+                self._add("settled", "fallbacks")
+            elif self._sent.get("fallbacks", 0) < self._sent.get("settled", 0):
+                self._add("fallbacks")  # it came late, and was taken for reached
 
     def _fresh(self) -> None:
         """A name and counts of its own, for this router or a copy of it in another process."""
         self._id, self._lock = uuid.uuid4().hex, threading.Lock()
         self._epoch: tuple[str, float] = ("unknown", 0.0)
         self._sent: dict[str, int] = {}
+        self._turn = 0
+        self._open: deque[list[float]] = deque()  # when silence means reached, and how many
 
     def _enter(self, seen: _Seen | None) -> None:
         """Counts belong to one state and share, and start again with the next."""
         epoch = (seen.state, seen.share) if seen else ("unknown", 0.0)
         if epoch != self._epoch:
             self._epoch, self._sent = epoch, {}
+            self._turn += 1
+            self._open.clear()
 
-    def _count(self, seen: _Seen | None, *names: str) -> None:
+    def _add(self, *names: str) -> None:
+        for name in names:
+            self._sent[name] = self._sent.get(name, 0) + 1
+
+    def _count(self, seen: _Seen | None, *names: str, within: float | None = None) -> int:
         with self._lock:
             self._enter(seen)
-            for name in names:
-                self._sent[name] = self._sent.get(name, 0) + 1
+            self._add(*names)
+            if within is not None:
+                until = math.ceil((time.monotonic() + within) * 10) / 10  # few, however busy it is
+                if self._open and self._open[-1][0] >= until:
+                    self._open[-1][1] += 1
+                else:
+                    self._open.append([until, 1])
+            return self._turn
+
+    def _ripen(self) -> None:
+        """Requests that nobody complained about in time have reached the new model."""
+        while self._open and self._open[0][0] <= time.monotonic():
+            self._sent["settled"] = self._sent.get("settled", 0) + int(self._open.popleft()[1])
 
     def _fallbacks(self, sent: dict[str, int]) -> dict[str, int]:
         """Empty while unknown, which is not zero: some of the requests may not be watched."""
         candidate = sent.get("candidate", 0)
         if not self._tells or not candidate or sent.get("watched", 0) < candidate:
             return {}
-        # One that began before the last change of share may end after it.
-        return {"fallbacks": min(sent.get("fallbacks", 0), candidate)}
+        pending = candidate - sent.get("settled", 0)
+        return {"fallbacks": sent.get("fallbacks", 0), "pending": pending}
 
     def _report(self, leaving: bool = False) -> tuple[tuple[str, float], bytes]:
         with self._lock:
             self._enter(self._trusted())
+            self._ripen()
             epoch, sent = self._epoch, dict(self._sent)
         body = {
             "router": self._id,
