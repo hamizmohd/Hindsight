@@ -88,8 +88,11 @@ const reads = (r, m, values) => reader({ ...m, scale: r.scales?.[m.name] }, valu
 /** The change of some metrics in one phrase, such as "converted −1.0 and complained +2.9 per 100 users". */
 const figures = (r, names) => listed(names.map((n) => {
   const m = r.metrics.find((x) => x.name === n), at = metricOf(r.decision, n);
-  return `${n} ${reads(r, m, [at.estimate, at.low, at.high]).effect(at.estimate)}`;
+  return `${n} ${reads(r, m, [at.estimate, at.low, at.high]).effect(at.estimate)}${at.since ? ` among ${newest(r, at)}` : ""}`;
 }));
+
+/** Harm that began late is judged from the newest users alone, so its figures are about them. */
+const newest = (r, at) => `the newest ${count(at.since)} ${plural(people(r))}`;
 
 const metricOf = (decision, name) => decision?.metrics?.find((m) => m.name === name);
 
@@ -327,7 +330,8 @@ function metrics(r) {
     "raising the chance of a false alarm." + (times > 1 && r.metrics.some((m) => m.min_improvement) ? ` One ${people(r)} makes ${times} ` +
       `decisions here, so limits are ${times} times those in the report.` : ""),
   results("Live results", [{ label: "Metric", row: true }, ...EFFECT], r.metrics.map((m) => {
-    const latest = metricOf(r.decision, m.name), name = el("div", {}, m.name, el("div", { class: "sub" }, roleText(m)));
+    const latest = metricOf(r.decision, m.name), name = el("div", {}, m.name, el("div", { class: "sub" }, roleText(m)),
+      latest?.since ? el("div", { class: "sub" }, `Only ${newest(r, latest)}`) : null);
     if (!latest) return [name, "–", el("span", { class: "muted" }, "No results yet"), el("span", { class: "asked" }, reads(r, m, []).asks()), "–"];
     const p = { name: m.name, ...latest, min_improvement: m.min_improvement };
     return [name, ...effect(reads(r, m, [latest.estimate, latest.low, latest.high]), p, miniScales([{ primary: p }])({ primary: p })), liveOutcome(r, m, latest)];
@@ -341,7 +345,7 @@ function metrics(r) {
       label: `${m.name}, ${outcomeWord(latest.outcome, m.min_improvement)}, over time`, key: `live-${i}`, read,
       limit: m.min_improvement, centre: true,
       points: points.map((q) => ({ x: q.n + 1, estimate: q.value.estimate, low: q.value.low, high: q.value.high,
-        tip: `${dateTime(q.h.at)}, ${percent(q.h.share)} of traffic: ${read.effect(q.value.estimate)}, likely ${read.range(q.value.low, q.value.high)}` })),
+        tip: `${dateTime(q.h.at)}, ${percent(q.h.share)} of traffic: ${read.effect(q.value.estimate)}, likely ${read.range(q.value.low, q.value.high)}${q.value.since ? `, only ${newest(r, q.value)}` : ""}` })),
       xTick: () => [[points[0].n + 1, clock(points[0].h.at)], ...(points.length > 1 ? [[points.at(-1).n + 1, clock(points.at(-1).h.at)]] : [])],
       columns: [{ label: "Time", row: true }, { label: "Traffic", num: true }, { label: "Change", num: true }, { label: "Likely range", num: true }],
       tableRows: points.map((q) => [dateTime(q.h.at), percent(q.h.share), read.effect(q.value.estimate), read.range(q.value.low, q.value.high)]),

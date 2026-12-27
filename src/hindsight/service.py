@@ -34,7 +34,17 @@ from .errors import ContractError
 from .following import STOPPED
 from .gate import Report, evaluate
 from .improve import improve
-from .rollout import Action, ArmTotals, LiveMetric, RolloutPlan, StageTotals, decide
+from .rollout import (
+    Action,
+    ArmTotals,
+    LiveMetric,
+    RolloutPlan,
+    StageTotals,
+    Start,
+    decide,
+    late_units,
+    still_kept,
+)
 from .store import Conflict, NotFound, Store, add_event, canonical, now
 
 log = logging.getLogger("hindsight")
@@ -528,12 +538,30 @@ def _arm(value: Mapping[str, Any], metrics: int, name: str) -> dict[str, Any]:
     return {"count": count, **sums}
 
 
-def _totals(stage: Mapping[str, Any]) -> StageTotals:
+def _both(saved: Mapping[str, Any]) -> tuple[ArmTotals, ArmTotals]:
     candidate, control = (
         ArmTotals(a["count"], tuple(a["total"]), tuple(a["total_squares"]))
-        for a in (stage[name] for name in ARMS)
+        for a in (saved[name] for name in ARMS)
     )
-    return StageTotals(stage["share"], candidate, control)
+    return candidate, control
+
+
+def _totals(stage: Mapping[str, Any]) -> StageTotals:
+    return StageTotals(stage["share"], *_both(stage))
+
+
+def _add_start(
+    starts: list[dict[str, Any]], stages: list[dict[str, Any]], plan: RolloutPlan
+) -> list[dict[str, Any]]:
+    """Results may also be judged from here on, once enough came since the last such moment."""
+    now, last = stages[-1], starts[-1] if starts else None
+    added = min(now[a]["count"] - (last[a]["count"] if last else 0) for a in ARMS)
+    if added < late_units(plan):
+        return starts
+    number = last["number"] + 1 if last else 1
+    kept = [s for s in starts if still_kept(s["number"], number)]
+    new = {"number": number, "stage": len(stages) - 1, **{a: now[a] for a in ARMS}}
+    return [*kept, new]
 
 
 def _last_decision(db: Database, row: Row) -> dict[str, Any]:
@@ -569,6 +597,7 @@ def _judge(
     db: Database,
     row: Row,
     stages: list[dict[str, Any]],
+    starts: list[dict[str, Any]],
     actor: str,
     action: str,
     detail: dict[str, Any],
@@ -579,7 +608,8 @@ def _judge(
     """
     plan = _parse_plan(json.loads(row["plan"]))
     seen = following.fallbacks(db, row["id"], len(stages) - 1)
-    decision = decide(plan, _live(row), [_totals(s) for s in stages], seen)
+    later = [Start(s["number"], s["stage"], *_both(s)) for s in starts]
+    decision = decide(plan, _live(row), [_totals(s) for s in stages], seen, later)
     earlier = _last_decision(db, row)
     if earlier.get("split_mismatch") and decision.action is not Action.ROLLBACK:
         # Clean data added later would hide the alarm, but the bad units stay in the totals.
@@ -596,10 +626,12 @@ def _judge(
     )
     text, at, stage = canonical(decision.to_dict()), now(), len(stages) - 1
     seal = decision_digest(stage, stages[-1]["share"], text)
-    add_event(db, actor, action, row["id"], {**detail, "decision_sha256": seal})
+    kept = canonical(starts)
+    seals = {"decision_sha256": seal, "starts_sha256": text_digest(kept)}
+    add_event(db, actor, action, row["id"], {**detail, **seals})
     db.execute(
         "UPDATE rollouts SET state = ?, stage = ?, decision = ?, totals = ?, updated_at = ?, "
-        "watching = ? WHERE id = ?",
+        "watching = ?, starts = ? WHERE id = ?",
         (
             state,
             stage,
@@ -607,6 +639,7 @@ def _judge(
             canonical(stages),
             at,
             int(state == "completed" and plan.holdback > 0),
+            kept,
             row["id"],
         ),
     )
@@ -675,7 +708,8 @@ def _add_increment(
             },
         }
     detail = {"key": key, "stage": len(stages) - 1, "source": source, **increment}
-    _judge(db, row, stages, actor, "rollout.observed", detail)
+    starts = _add_start(json.loads(row["starts"]), stages, _parse_plan(json.loads(row["plan"])))
+    _judge(db, row, stages, starts, actor, "rollout.observed", detail)
 
 
 def observe(
@@ -740,7 +774,8 @@ def advance(store: Store, rollout_id: str, actor: str) -> dict[str, Any]:
         stages = json.loads(row["totals"])
         # Snapshots are cumulative, so the new stage starts as a copy of the last one.
         stages.append({**stages[-1], "share": shares[len(stages)]})
-        _judge(db, row, stages, actor, "rollout.advanced", {"share": stages[-1]["share"]})
+        detail = {"share": stages[-1]["share"]}
+        _judge(db, row, stages, json.loads(row["starts"]), actor, "rollout.advanced", detail)
         return _view(db, _row(db, rollout_id))
 
 

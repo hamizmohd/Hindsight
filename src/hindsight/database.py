@@ -361,6 +361,8 @@ _V12 = (
 # `recent_...` fade with time. A router that cannot tell leaves NULL, which is unknown, not zero.
 _V13 = (
     "ALTER TABLE router_reports ADD COLUMN fallbacks INTEGER",
+    # Moments of a rollout to judge from again, so that harm that begins late is not averaged away.
+    "ALTER TABLE rollouts ADD COLUMN starts TEXT NOT NULL DEFAULT '[]'",
     """CREATE TABLE fallbacks (
   rollout_id TEXT NOT NULL REFERENCES rollouts (id),
   stage INTEGER NOT NULL,

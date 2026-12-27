@@ -246,6 +246,7 @@ def test_a_database_from_2_8_is_upgraded(tmp_path, store):
     rollout = begin(store)
     say(store, rollout, 40, None)
     edit(store, "DROP TABLE fallbacks", "ALTER TABLE router_reports DROP COLUMN fallbacks")
+    edit(store, "ALTER TABLE rollouts DROP COLUMN starts")
     postgres = hasattr(store.engine, "open")
     edit(
         store,

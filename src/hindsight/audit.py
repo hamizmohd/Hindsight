@@ -104,6 +104,7 @@ class _Rollout:
         zero = [0.0] * len(self.limits)
         arm = {"count": 0, "total": zero, "total_squares": zero}
         self.seals: list[str | None] = []  # None: recorded before decisions were sealed
+        self.starts: str | None = None  # None: from before 2.9, which kept none
         self.watching, self.periods, self.health = False, [], None  # type: ignore[var-annotated]
         self.stages = [{"share": start["plan"]["stages"][0], "candidate": arm, "control": arm}]
 
@@ -111,6 +112,7 @@ class _Rollout:
         last = self.stages[-1]
         if action in ("rollout.observed", "rollout.advanced"):
             self.seals.append(detail.get("decision_sha256"))
+            self.starts = detail.get("starts_sha256")
         if action == "rollout.observed":
             for name in ("candidate", "control"):
                 old, new = last[name], detail[name]
@@ -293,7 +295,7 @@ def state_problem(db: Database) -> str | None:
 
     for row in db.execute(
         "SELECT id, evaluation_id, state, stage, plan, metrics, totals, decision, watching, "
-        "periods, health FROM rollouts"
+        "periods, health, starts FROM rollouts"
     ):
         where, seen = f"Rollout {row['id']}", rollouts.pop(row["id"], None)
         if seen is None:
@@ -308,6 +310,10 @@ def state_problem(db: Database) -> str | None:
             return f"{where} is not in the state its events lead to"
         if json.loads(row["totals"]) != seen.stages:
             return f"{where} has totals that differ from its observations"
+        if (text_digest(row["starts"]) if row["starts"] != "[]" or seen.starts else None) != (
+            seen.starts
+        ):
+            return f"{where} has altered starting points, which are used to find late harm"
         if bool(row["watching"]) != seen.watching:
             return f"{where} is watched, or no longer watched, without a record"
         if json.loads(row["periods"]) != seen.periods:

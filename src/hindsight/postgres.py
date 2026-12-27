@@ -67,7 +67,11 @@ _FALLBACKS = f"""CREATE TABLE fallbacks (
   warned BIGINT NOT NULL,
   PRIMARY KEY (rollout_id, stage)
 )"""
-_V13 = ("ALTER TABLE router_reports ADD COLUMN fallbacks BIGINT", _FALLBACKS)
+_V13 = (
+    "ALTER TABLE router_reports ADD COLUMN fallbacks BIGINT",
+    f"ALTER TABLE rollouts ADD COLUMN starts {_T} NOT NULL DEFAULT '[]'",
+    _FALLBACKS,
+)
 
 # A new database gets all tables in their latest form, and an older one gets the steps after it.
 _SCHEMA = (
@@ -155,7 +159,8 @@ END $$""",
   updated_at {_T} NOT NULL,
   watching BIGINT NOT NULL DEFAULT 0,
   periods {_T} NOT NULL DEFAULT '[]',
-  health {_T}
+  health {_T},
+  starts {_T} NOT NULL DEFAULT '[]'
 )""",
     f"""CREATE TABLE rollout_history (
   {_SEQ},

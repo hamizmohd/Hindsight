@@ -129,7 +129,8 @@ export async function demoButtons(ctx, problem, project) {
 /** Why a rollout is where it is. An aborted one keeps its last advice, which no longer applies. */
 export const rolloutReason = (r, waiting) => r.state === "aborted"
   ? "Stopped by a person. Your router should send no traffic to the new model."
-  : r.state === "rolled_back" && failedNames(r).length ? `${failedNames(r).join(" and ")} got clearly worse than allowed on live traffic.`
+  : r.state === "rolled_back" && failedNames(r).length ? `${failedNames(r).join(" and ")} got clearly worse than allowed on live traffic.` +
+    (r.decision.metrics.some((m) => m.since) ? " The newest results show it, all results together do not yet." : "")
     : r.watching && r.health ? r.health.reason : plain(r.decision?.reason ?? waiting);
 
 export const failedNames = (r) => (r.decision?.metrics ?? []).filter((m) => m.outcome === "fail").map((m) => m.name);
