@@ -104,7 +104,7 @@ jobs:
           path: measured
       - run: coverage combine measured/*/.coverage*
       # Raise the minimum when the value rises. Never lower it to make a change pass.
-      - run: coverage report --sort=cover --fail-under=90
+      - run: coverage report --sort=cover --show-missing --fail-under=95
   package:
     runs-on: ubuntu-latest
     steps:
