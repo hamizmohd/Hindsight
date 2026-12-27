@@ -1,0 +1,38 @@
+name: A verdict seems wrong
+description: It approved, blocked or refused, and you think it should not have
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This is public. Please leave out customer data. Numbers from the report are enough.
+  - type: textarea
+    id: verdict
+    attributes:
+      label: Which verdict did you get, and why do you think it is wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: What the command printed
+      description: The part from the verdict to the evidence checks. Rename anything that is private.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: policy
+    attributes:
+      label: The policy file
+      render: toml
+  - type: textarea
+    id: log
+    attributes:
+      label: How the log was made
+      description: How the live system chose actions, and where the probabilities come from.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From `hindsight --version`
+    validations:
+      required: true
