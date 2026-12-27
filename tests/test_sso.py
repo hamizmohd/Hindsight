@@ -431,7 +431,10 @@ def test_an_older_database_is_upgraded(tmp_path):
     db = tmp_path / "a.db"
     store = Store(db)
     create_key(store, "ana", "admin", "cli")
-    edit(store, "DROP TABLE sessions", "DROP TABLE people")
+    edit(store, "DROP TABLE sessions", "DROP TABLE people", "DROP TABLE fallbacks")
+    edit(store, "ALTER TABLE router_reports DROP COLUMN fallbacks")
+    edit(store, "ALTER TABLE rollouts DROP COLUMN starts")
+    edit(store, *(f"ALTER TABLE router_reports DROP COLUMN {c}" for c in ("pending", "due")))
     with store.engine.writing() as raw:
         raw.execute(
             "UPDATE hindsight_version SET version = 11"

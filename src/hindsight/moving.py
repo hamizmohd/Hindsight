@@ -32,6 +32,7 @@ TABLES: dict[str, str | None] = {
     "rollout_history": None,
     "observations": "rollout_id, key",
     "router_reports": "rollout_id, router",
+    "fallbacks": "rollout_id, stage",
     "derived_logs": "fingerprint",
     "alert_position": "id",
     "rechecks": None,

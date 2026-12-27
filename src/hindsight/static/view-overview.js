@@ -1,7 +1,7 @@
 import { el, empty, pageHead, section, status, swap, when } from "./dom.js";
 import { count, percent } from "./format.js";
 import { recheckNeed } from "./rechecks.js";
-import { advice, approvalCount, demoButtons, evaluationList, reportHref, rolloutHref, rolloutList, modelHref, silent, unconfirmed } from "./shared.js";
+import { advice, approvalCount, demoButtons, evaluationList, fallbacks, reportHref, rolloutHref, rolloutList, modelHref, silent, unconfirmed } from "./shared.js";
 
 /** Rollouts that wait for a person, most urgent first. */
 function urgent(rollouts, waiting, series) {
@@ -19,6 +19,8 @@ function urgent(rollouts, waiting, series) {
       found.push([0, r, open[0], "Stop not confirmed", open[1], "Open"]);
     } else if (r.state === "running" && r.decision?.split_mismatch) {
       found.push([1, r, "bad", "Traffic split is wrong", "The comparison cannot be trusted until this is fixed.", "Look into it"]);
+    } else if (r.fallbacks?.too_high) {
+      found.push([1, r, ...advice(r), fallbacks(r)[1], "Look into it"]);
     } else if (silent(r)) {
       found.push([2, r, "warn", "No new results", "Check the job that reports live results.", "Open"]);
     } else if (r.state === "running" && r.decision?.action === "advance") {

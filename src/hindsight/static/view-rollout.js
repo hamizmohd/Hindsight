@@ -3,7 +3,7 @@ import { bandChart, miniScales } from "./charts.js";
 import { action, bigState, busy, confirmDialog, crumbs, el, errorBox, facts, outcome, outcomeWord, roleText, section,
   stateTone, stateWord, status, swap, table, toast, when } from "./dom.js";
 import { ago, count, counted, dateTime, isNum, percent, plural, reader, unitName, dated, listed } from "./format.js";
-import { EFFECT, advice, effect, failedNames, modelHref, plain, results, reportHref, rolloutReason, silent, unconfirmed, unproven, weakSpots } from "./shared.js";
+import { EFFECT, advice, effect, failedNames, fallbacks, modelHref, plain, results, reportHref, rolloutReason, silent, unconfirmed, unproven, weakSpots } from "./shared.js";
 
 const POLL_MS = 5000;
 
@@ -88,8 +88,11 @@ const reads = (r, m, values) => reader({ ...m, scale: r.scales?.[m.name] }, valu
 /** The change of some metrics in one phrase, such as "converted −1.0 and complained +2.9 per 100 users". */
 const figures = (r, names) => listed(names.map((n) => {
   const m = r.metrics.find((x) => x.name === n), at = metricOf(r.decision, n);
-  return `${n} ${reads(r, m, [at.estimate, at.low, at.high]).effect(at.estimate)}`;
+  return `${n} ${reads(r, m, [at.estimate, at.low, at.high]).effect(at.estimate)}${at.since ? ` among ${newest(r, at)}` : ""}`;
 }));
+
+/** Harm that began late is judged from the newest users alone, so its figures are about them. */
+const newest = (r, at) => `the newest ${count(at.since)} ${plural(people(r))}`;
 
 const metricOf = (decision, name) => decision?.metrics?.find((m) => m.name === name);
 
@@ -145,10 +148,16 @@ function story(r) {
     return [plain(r.decision?.reason ?? "Every requirement held on live traffic."),
       el("p", {}, "Your router can send everyone to the new model.")];
   }
+  if (r.fallbacks.too_high && !r.decision?.split_mismatch) {
+    return [`${fallbacks(r)[1]} Live results cannot show how good the new model is, so the rollout does not go on.`,
+      el("p", {}, el("strong", {}, "Next: "), `check that the new model runs and that your router can reach it. The rollout can go on once at most ${percent(r.fallbacks.limit)} ` +
+        "of its requests in this step, and of the latest ones, fall back. After a long outage it can be faster to start again with a new evaluation.")];
+  }
   if (!r.decision) return [`Waiting for the first live results. Your router should send ${percent(at)} of ${plural(one)} to the new model.`];
   if (r.decision.split_mismatch) {
     return ["The traffic split is wrong: users are being lost or sent to the wrong model. The comparison cannot be trusted.", el("p", {}, "Stop this rollout, fix the router or the logging, and start again.")];
   }
+  if (r.decision.waiting) return [plain(r.decision.reason)];
   if (silent(r)) {
     return [`The last results came ${ago(r.updated_at)}. Check the job that reports live results before you go any further. ` +
       "Harm that nobody reports cannot be seen here."];
@@ -195,13 +204,16 @@ const DOING = { following: ["good", "Following"], changing: ["info", "Changing"]
   silent: ["bad", "Silent"], ignoring: ["bad", "Ignores the stop"] };
 
 function routers(r) {
-  if (!r.routers.length) return null;
+  const known = r.fallbacks.answered != null, line = r.state === "running" || known ? el("p", {}, status(...fallbacks(r))) : null;
+  if (!r.routers.length) return line && section("Routers", null, line);
   const all = r.routers.reduce((n, x) => n + x.candidate + x.control, 0), nameless = r.routers.reduce((n, x) => n + x.without_id, 0);
   return section("Routers", "What each router says it did since its last change of share. These are requests, not people.",
     nameless ? el("p", {}, status(nameless === all ? "bad" : "warn", `${count(nameless)} of ${counted(all, "request")} had no usable user id. They get the current model and do not count.`)) : null,
+    line,
     table("Routers", [{ label: "Router", row: true }, { label: "Status" }, { label: "Share", num: true }, { label: "To the new model", num: true },
+      { label: "Of these, not reached", num: true },
       { label: "To the current model", num: true }, { label: "Last report" }], r.routers.map((x) => [x.name, status(...DOING[x.status]), percent(x.share),
-      count(x.candidate), count(x.control), when(x.at)]), { stack: true }));
+      count(x.candidate), x.fallbacks != null ? count(x.fallbacks) + (x.pending ? ` (${count(x.pending)} not known yet)` : "") : x.candidate ? "Not measured" : "–", count(x.control), when(x.at)]), { stack: true }));
 }
 
 function settings(r) {
@@ -209,6 +221,7 @@ function settings(r) {
   return el("div", { class: "stack" },
     facts([[`Fewest ${plural(one)} per group and step`, count(r.plan.min_units_per_stage)],
       ["Risk of stopping a good model", percent(r.plan.alpha)],
+      ["Requests that may fail to reach the new model", `At most ${percent(r.fallbacks.limit)}`],
       ["Kept on the old model afterwards", r.plan.holdback ? percent(r.plan.holdback) : "Nobody"], ["Project", r.project]]),
     times !== 1 ? el("p", { class: "sub" }, `The policy sets limits per decision. One ${one} makes ${times} decisions during this ` +
       `rollout, so the limits here are ${times} times those in the evaluation report.`) : null);
@@ -318,7 +331,8 @@ function metrics(r) {
     "raising the chance of a false alarm." + (times > 1 && r.metrics.some((m) => m.min_improvement) ? ` One ${people(r)} makes ${times} ` +
       `decisions here, so limits are ${times} times those in the report.` : ""),
   results("Live results", [{ label: "Metric", row: true }, ...EFFECT], r.metrics.map((m) => {
-    const latest = metricOf(r.decision, m.name), name = el("div", {}, m.name, el("div", { class: "sub" }, roleText(m)));
+    const latest = metricOf(r.decision, m.name), name = el("div", {}, m.name, el("div", { class: "sub" }, roleText(m)),
+      latest?.since ? el("div", { class: "sub" }, `Only ${newest(r, latest)}`) : null);
     if (!latest) return [name, "–", el("span", { class: "muted" }, "No results yet"), el("span", { class: "asked" }, reads(r, m, []).asks()), "–"];
     const p = { name: m.name, ...latest, min_improvement: m.min_improvement };
     return [name, ...effect(reads(r, m, [latest.estimate, latest.low, latest.high]), p, miniScales([{ primary: p }])({ primary: p })), liveOutcome(r, m, latest)];
@@ -332,7 +346,7 @@ function metrics(r) {
       label: `${m.name}, ${outcomeWord(latest.outcome, m.min_improvement)}, over time`, key: `live-${i}`, read,
       limit: m.min_improvement, centre: true,
       points: points.map((q) => ({ x: q.n + 1, estimate: q.value.estimate, low: q.value.low, high: q.value.high,
-        tip: `${dateTime(q.h.at)}, ${percent(q.h.share)} of traffic: ${read.effect(q.value.estimate)}, likely ${read.range(q.value.low, q.value.high)}` })),
+        tip: `${dateTime(q.h.at)}, ${percent(q.h.share)} of traffic: ${read.effect(q.value.estimate)}, likely ${read.range(q.value.low, q.value.high)}${q.value.since ? `, only ${newest(r, q.value)}` : ""}` })),
       xTick: () => [[points[0].n + 1, clock(points[0].h.at)], ...(points.length > 1 ? [[points.at(-1).n + 1, clock(points.at(-1).h.at)]] : [])],
       columns: [{ label: "Time", row: true }, { label: "Traffic", num: true }, { label: "Change", num: true }, { label: "Likely range", num: true }],
       tableRows: points.map((q) => [dateTime(q.h.at), percent(q.h.share), read.effect(q.value.estimate), read.range(q.value.low, q.value.high)]),
