@@ -24,6 +24,10 @@ log = logging.getLogger("hindsight")
 ARM_HEADER = "x-hindsight-arm"
 COUNTS_HEADER = "x-hindsight-counts"
 HEALTH = "/_hindsight/healthz"
+# The settings for nginx use these two, which older settings and other proxies do not. So Hindsight
+# knows whether it would hear of a fallback, and never takes silence for "none".
+WATCHED = "/_hindsight/arm-and-fallbacks"
+FALLBACK = "/_hindsight/fallback"
 # These describe one connection, not the request, so they end here.
 HOP = {
     b"connection",
@@ -88,7 +92,11 @@ class Decider:
             await self._handle(scope, receive, send)
 
     async def _handle(self, scope: Scope, receive: Receive, send: Send) -> None:
-        route = self.router.route(self.unit(scope["headers"]))
+        if scope["path"] == FALLBACK:
+            self.router.fell_back()
+            await _answer(send, 200, {"noted": True})
+            return
+        route = self.router.route(self.unit(scope["headers"]), watched=scope["path"] == WATCHED)
         counts = b"yes" if route.counts else b"no"
         said = [(ARM_HEADER.encode(), route.arm.encode()), (COUNTS_HEADER.encode(), counts)]
         await _answer(send, 200, {"arm": route.arm, "counts": route.counts}, said)

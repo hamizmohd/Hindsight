@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 from test_proxy import Fixed, Model, free, running
-from test_rollout_api import PLAN, approved
+from test_rollout_api import PLAN, approved, arm
 from test_route_command import USERS, until
 
 from hindsight import service
@@ -22,6 +22,7 @@ from hindsight.auth import create_key
 from hindsight.cli import main
 from hindsight.proxy import Decider
 from hindsight.router import Router
+from hindsight.sdk import assign
 from hindsight.store import Store
 
 NGINX = os.environ.get("HINDSIGHT_NGINX") or shutil.which("nginx")
@@ -33,8 +34,9 @@ TEMPORARY = ("client_body", "proxy", "fastcgi", "uwsgi", "scgi")
 @contextmanager
 def nginx(folder, old, new, decides):
     """The settings as we ship them. Only the addresses change."""
-    port, text = free(), SETTINGS.read_text(encoding="utf-8")
+    port, second, text = free(), free(), SETTINGS.read_text(encoding="utf-8")
     for given, here in {
+        "127.0.0.1:8323": f"127.0.0.1:{second}",
         "10.0.0.5:9000": f"127.0.0.1:{old}",
         "10.0.0.6:9000": f"127.0.0.1:{new}",
         "127.0.0.1:8322": f"127.0.0.1:{decides}",
@@ -96,6 +98,7 @@ def test_each_user_reaches_their_model_with_the_request_unchanged(world):
     assert (b"x-hindsight-arm", b"candidate") in new.headers
     assert (b"x-hindsight-arm", b"control") in old.headers
     assert router.asked == ["new-1", "ana", "new-2"]  # once each
+    assert (router.watched, router.fallbacks) == (3, 0)
 
 
 @needs_nginx
@@ -149,20 +152,99 @@ def test_without_a_decision_everyone_gets_the_current_model(tmp_path):
 
 @needs_nginx
 def test_when_the_new_model_is_down_the_current_one_answers(tmp_path):
-    old = Model(b"old")
+    old, router = Model(b"old"), Fixed()
     with (
         running(old) as a,
-        running(Decider(Fixed(), header="X-User-Id")) as c,
+        running(Decider(router, header="X-User-Id")) as c,
         nginx(tmp_path, a, free(), c) as visitor,
     ):
-        for _ in range(3):
-            answer = visitor.post("/", content=b"order", headers=user("new-1"))
-            assert (answer.status_code, answer.content) == (200, b"order")
-    assert len(old.seen) == 3  # each arrived once
+        for n in range(3):
+            path, body = f"/a%2Fb/%20c?q=%C3%A9&n={n}", os.urandom(300_000)
+            answer = visitor.post(path, content=body, headers=user("new-1"))
+            assert (answer.status_code, answer.content) == (200, body)
+            assert old.seen[-1] == ("POST", b"/a%2Fb/%20c", f"q=%C3%A9&n={n}".encode(), body)
+        came = [(k, v) for k, v in old.headers if k in (b"host", b"x-forwarded-for")]
+        assert sorted(came) == [(b"host", b"127.0.0.1"), (b"x-forwarded-for", b"127.0.0.1")]
+        assert (b"x-hindsight-arm", b"candidate") in old.headers
+        assert visitor.get("/bad", headers=user("new-1")).status_code == 500
+        assert visitor.get("/go", headers=user("new-1")).headers["location"] == "http://elsewhere/"
+        assert len(old.seen) == 5  # each arrived once
+        assert router.fallbacks == router.watched == 5
+        assert visitor.get("/", headers=user("ana")).content == b"old"
+        assert router.fallbacks == 5  # it was meant for the current model
 
 
 @needs_nginx
-def test_websockets_reach_their_model(tmp_path):
+def test_visitors_are_served_when_nobody_hears_of_the_fallback(tmp_path):
+    router = Fixed()
+    router.fell_back = lambda: 1 / 0  # the server then answers 500
+    with (
+        running(Model(b"old")) as a,
+        running(Decider(router, header="X-User-Id")) as c,
+        nginx(tmp_path, a, free(), c) as visitor,
+    ):
+        assert visitor.get("/", headers=user("new-1")).content == b"old"
+
+
+@needs_nginx
+def test_visitors_cannot_invent_a_fallback(world):
+    visitor, _, _, router = world
+    for path in ("/_hindsight/fallback", "/_hindsight/arm-and-fallbacks"):
+        assert visitor.get(path, headers=user("new-1")).content == b"new"
+    assert router.fallbacks == 0
+
+
+@needs_nginx
+def test_a_dead_new_model_behind_nginx_stops_the_rollout_from_going_on(tmp_path):
+    store = Store(tmp_path / "a.db")
+    rollout = service.start_rollout(store, approved(store), {**PLAN, "stages": [0.5]}, "ana")["id"]
+    key = create_key(store, "nginx", "router", "cli")["secret"]
+    with (
+        running(Model(b"old")) as a,
+        running(create_app(tmp_path / "a.db", token="t" * 32)) as hindsight,
+        Router(f"http://127.0.0.1:{hindsight}", rollout, key=key, refresh=0.2) as router,
+        running(Decider(router, header="X-User-Id")) as c,
+        nginx(tmp_path, a, free(), c) as visitor,
+    ):
+        assert {visitor.get("/", headers=user(u)).content for u in USERS} == {b"old"}
+        sent = sum(assign(u, rollout, 0.5) == "candidate" for u in USERS)
+
+        def seen():
+            found = service.rollout_view(store, rollout)["fallbacks"]
+            return found["requests"], found["answered"]
+
+        assert until(lambda: seen() == (sent, sent), 10), seen()
+        good = arm(1000, converted=0.4, complained=0.01), arm(1000)
+        after = service.observe(store, rollout, "k", *good, "ana")
+        assert (after["state"], after["decision"]["action"]) == ("running", "hold")
+
+
+@needs_nginx
+def test_a_streamed_answer_is_not_held_back_by_the_fallback(tmp_path):
+    done = threading.Event()
+
+    async def streams(scope, receive, send):
+        if scope["type"] == "http":
+            headers = [(b"x-accel-buffering", b"no")]
+            await send({"type": "http.response.start", "status": 200, "headers": headers})
+            await send({"type": "http.response.body", "body": b"first", "more_body": True})
+            while (await receive())["type"] != "http.disconnect":
+                pass
+            done.set()
+
+    with (
+        running(streams) as a,
+        running(Decider(Fixed(), header="X-User-Id")) as c,
+        nginx(tmp_path, a, free(), c) as visitor,
+    ):
+        with visitor.stream("GET", "/", headers=user("new-1")) as answer:
+            assert next(answer.iter_raw()) == b"first"  # before the model has finished
+        assert done.wait(10)  # a visitor who leaves stops the model
+
+
+@needs_nginx
+@pytest.mark.parametrize("down", [False, True])
+def test_websockets_reach_their_model(tmp_path, down):
     met = []
     with socket.create_server(("127.0.0.1", 0)) as new:
 
@@ -176,11 +258,12 @@ def test_websockets_reach_their_model(tmp_path):
                 )
                 met.append(conn.recv(100))
 
+        ports = [free(), new.getsockname()[1]]
         thread = threading.Thread(target=talk, daemon=True)
         thread.start()
         with (
             running(Decider(Fixed(), header="X-User-Id")) as c,
-            nginx(tmp_path, free(), new.getsockname()[1], c) as visitor,
+            nginx(tmp_path, *(ports[::-1] if down else ports), c) as visitor,
             socket.create_connection(("127.0.0.1", visitor.base_url.port), 10) as s,
         ):
             s.sendall(
@@ -221,20 +304,23 @@ def test_nginx_follows_a_real_rollout(tmp_path):
 
 
 def test_the_decider_answers_any_path_and_names_the_model():
+    router = Fixed()
     with (
-        running(Decider(Fixed(), cookie="uid")) as port,
+        running(Decider(router, cookie="uid")) as port,
         httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as proxy,
     ):
-        for path, cookie, arm, counts in (
+        for path, cookie, model, counts in (
             ("/", "uid=new-1", "candidate", "yes"),
             ("/any/path?x=1", "uid=ana", "control", "yes"),
             ("/", "uid=new-1; uid=ana", "control", "no"),
+            ("/_hindsight/arm", "uid=new-1", "candidate", "yes"),  # settings from before 2.9
         ):
             said = proxy.get(path, headers={"Cookie": cookie})
             assert said.status_code == 200 and said.headers["cache-control"] == "no-store"
-            assert said.headers["x-hindsight-arm"] == arm
+            assert said.headers["x-hindsight-arm"] == model
             assert said.headers["x-hindsight-counts"] == counts
         assert proxy.get("/_hindsight/healthz").json() == {"status": "ok", "following": True}
+        assert router.watched == 0  # nobody promised to tell of fallbacks
 
 
 def test_the_command_wants_addresses_or_decide_only(capsys):
