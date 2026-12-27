@@ -11,6 +11,10 @@ follows from the log alone:
 
 The first part comes from sums per bucket, so decisions of one person may be related. Models that
 choose more cleverly, or features that explain the outcome, need less data than this.
+
+The verdict allows for luck in its own standard error (skew.py), so the forecast has to as well. The
+slope of that bound needs sums of powers of the candidate's weights. For the reference they too
+follow from the log: a weight is u with chance s / K, 0 with chance s (1 - 1 / K), and otherwise 1.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from .engine import _calibration, _leave_one_out
 from .errors import ContractError
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
+from .skew import ORDER, Skew, clumping, excess, margin, outcome_skew, powers, weight_skew
 from .weighted import UniqueIds, first_true, numeric, require_text, unit_hashes
 
 ROWS = 65_536
@@ -44,6 +49,71 @@ class Finding:
     level: str  # good | weak | bad
     title: str
     detail: str
+
+
+@dataclass(frozen=True)
+class _Reference:
+    """What the log says about models that change a share of all decisions at random."""
+
+    actions: int
+    count: Float  # buckets
+    plain: Float  # buckets x (metrics, then a 1), sums of the distance r from the mean
+    scaled: Float  # the same for u r
+    table: Float  # sums of u^i y^j, see skew.powers
+
+    def spread(self, share: float) -> tuple[Float, Float]:
+        """The variance V(s) of the summed improvement, and what single rows would give alone."""
+        k, buckets = self.actions, len(self.count)
+        inside = self.scaled / k - self.plain
+        shared = buckets / (buckets - 1) * ((inside - inside.mean(axis=0)) ** 2).sum(axis=0)
+        ones, y, squares = self.table[:3, 0], self.table[:3, 1], self.table[:3, 2]
+        mean = y[0] / ones[0]
+        r2 = np.column_stack([squares - 2 * mean * y + mean**2 * ones, ones[:, 0]])
+        changed = r2[2] / k - 2 * r2[1] / k + r2[0]
+        average = r2[2] / k**2 - 2 * r2[1] / k + r2[0]
+        single = share * changed
+        return np.maximum(share**2 * shared + single - share**2 * average, 0.0), single
+
+    def bound(self, share: float) -> tuple[Float, Skew, float]:
+        """The standard error, and what the verdict would find for the slope of its bound."""
+        n = float(self.count.sum())
+        variance, single = self.spread(share)
+        together = np.divide(variance, single, out=np.ones_like(single), where=single > 0)
+        together = np.maximum(together, 1.0)
+        expected = (1 - share) * self.table[0] + share / self.actions * self.table
+        expected[0] = self.table[0]
+        shifted = excess(expected)
+        skew = Skew(
+            *outcome_skew(self.table[0], shifted[2]),
+            together=together[:-1],
+            outcomes=clumping(self.plain[:, :-1], self.count, self.table[0, 2]),
+            weights=np.repeat(together[-1:], len(together) - 1),
+        )
+        return np.sqrt(variance[:-1]) / n, skew, weight_skew(shifted[:, 0, 0])
+
+
+def _provable(critical: float, se: float, slope: float) -> float:
+    """The smallest effect whose lower bound is above the limit with the chance POWER.
+
+    In the least lucky log that still has to pass, the estimate is `unlucky` too low. There the
+    standard error is also larger: its square rises by the slope for each unit, see skew.py.
+    """
+    unlucky = float(norm_ppf(POWER)) * se
+    return unlucky + margin(critical, math.sqrt(se**2 + slope * unlucky), slope)
+
+
+def _times_larger(critical: float, se: float, slope: float, limit: float) -> float:
+    """How many times as many decisions prove an effect of `limit`, if this log cannot."""
+    # The squared error and the slope both fall with the size, so the effect falls at least with
+    # its root. That gives a size which is always enough.
+    low, high = 1.0, (_provable(critical, se, slope) / limit) ** 2
+    while high - low > 1e-6 * high:
+        middle = (low + high) / 2
+        if _provable(critical, se / math.sqrt(middle), slope / middle) > limit:
+            low = middle
+        else:
+            high = middle
+    return high
 
 
 def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
@@ -64,13 +134,15 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
 
     g, m, n = cfg.buckets, len(names), 0
     codes: dict[str, int] = {}
-    count, plain, scaled = np.zeros(g), np.zeros((g, m)), np.zeros((g, m))  # 1, y and u y
-    unit_sum = np.zeros(g)  # u
+    # Sums of y and u y. The last column has a 1 for y, which leaves the weights themselves.
+    count, plain, scaled = np.zeros(g), np.zeros((g, m + 1)), np.zeros((g, m + 1))
+    center: Float | None = None  # powers of large numbers would lose their digits
     inverse, taken = np.zeros((g, 0)), np.zeros(0)
-    powers = np.zeros((3, 3, m))  # sum of u^i y^j
+    table = np.zeros((ORDER, ORDER, m))
     majority, unique = Majority(m), UniqueIds(c.id)
     low, high = np.full(m, np.inf), np.full(m, -np.inf)
     at_low, at_high = np.zeros(m), np.zeros(m)
+    rate = np.ones(m, dtype=bool)  # every value is 0 or 1
     certain, smallest = 0, 1.0
     units: list[Any] = []
 
@@ -98,13 +170,14 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         inverse += np.bincount(bucket * k + action, u, g * k).reshape(g, k)
         taken += np.bincount(action, minlength=k)
         count += np.bincount(bucket, minlength=g)
-        unit_sum += np.bincount(bucket, u, g)
-        for j in range(m):
-            plain[:, j] += np.bincount(bucket, y[:, j], g)
-            scaled[:, j] += np.bincount(bucket, u * y[:, j], g)
-            for a in range(3):
-                for b in range(3):
-                    powers[a, b, j] += float((u**a * y[:, j] ** b).sum())
+        if center is None:
+            center = y.mean(axis=0)
+        near = np.column_stack([y - center, np.ones(len(y))])
+        for j in range(m + 1):
+            plain[:, j] += np.bincount(bucket, near[:, j], g)
+            scaled[:, j] += np.bincount(bucket, u * near[:, j], g)
+        table += powers(u, near[:, :m])
+        rate &= ((y == 0) | (y == 1)).all(axis=0)
         majority.add(y)
         lo, hi = np.minimum(low, y.min(axis=0)), np.maximum(high, y.max(axis=0))
         at_low = np.where(lo < low, 0, at_low) + (y == lo).sum(axis=0)
@@ -113,7 +186,7 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         certain += int((p >= CERTAIN).sum())
         smallest = min(smallest, float(p.min()))
         n += len(p)
-    if n == 0:
+    if center is None:
         raise ContractError("Decision log is empty")
     unique.check()
 
@@ -176,22 +249,23 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
 
     metrics = []
     if k > 1 and int(used.sum()) > 1:
-        buckets = int(used.sum())
-        z = float(t_ppf(1 - cfg.effective_alpha, buckets - 1) + norm_ppf(POWER))
+        off = table[0, 1] / n  # how far the first rows were from the mean
+        away = np.append(off, 0.0)
+        reference = _Reference(
+            k,
+            count[used],
+            plain[used] - away * plain[used][:, -1:],
+            scaled[used] - away * scaled[used][:, -1:],
+            table,
+        )
+        critical = float(t_ppf(1 - cfg.effective_alpha, int(used.sum()) - 1))
+        bounds = {s: reference.bound(s) for s in SHARES}
         for j, metric in enumerate(policy.metrics):
-            mean = powers[0, 1, j] / n
-            inside = (scaled[used, j] - mean * unit_sum[used]) / k
-            inside -= plain[used, j] - mean * count[used]
-            shared = buckets / (buckets - 1) * float(((inside - inside.mean()) ** 2).sum())
-            # sum of u^i r^2, with r = y - mean
-            r2 = powers[:, 2, j] - 2 * mean * powers[:, 1, j] + mean**2 * powers[:, 0, j]
-
-            def smallest_effect(s: float, shared: float = shared, r2: Float = r2) -> float:
-                changed = r2[2] / k - 2 * r2[1] / k + r2[0]
-                average = r2[2] / k**2 - 2 * r2[1] / k + r2[0]
-                return z * math.sqrt(max(s**2 * shared + s * changed - s**2 * average, 0.0)) / n
-
-            reach = smallest_effect(REFERENCE)
+            proof = {
+                s: (critical, float(se[j]), skew.slopes(weights, float(n), metric.sign, j)[0])
+                for s, (se, skew, weights) in bounds.items()
+            }
+            reach = _provable(*proof[REFERENCE])
             limit = metric.min_improvement
             # A tolerated loss is proven to hold when the effect is really zero.
             enough = limit >= 0 or reach <= -limit
@@ -201,10 +275,12 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
                     "role": metric.role,
                     "direction": metric.direction,
                     "min_improvement": limit,
-                    "mean": mean,
-                    "scale": "rate" if _is_rate(powers[0, :, j], low[j], high[j]) else None,
-                    "detectable": [{"share": s, "effect": smallest_effect(s)} for s in SHARES],
-                    "decisions_needed": None if enough else math.ceil(n * (reach / limit) ** 2),
+                    "mean": float(center[j] + off[j]),
+                    "scale": "rate" if rate[j] else None,
+                    "detectable": [{"share": s, "effect": _provable(*proof[s])} for s in SHARES],
+                    "decisions_needed": None
+                    if enough
+                    else math.ceil(n * _times_larger(*proof[REFERENCE], -limit)),
                 }
             )
             if not enough:
@@ -234,11 +310,6 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
 
 def _finding(passed: bool, title: str, detail: str) -> Finding:
     return Finding("good" if passed else "bad", title, detail)
-
-
-def _is_rate(sums: Float, low: float, high: float) -> bool:
-    """Every value is 0 or 1 exactly when it equals its own square."""
-    return bool(low >= 0 and high <= 1 and math.isclose(sums[1], sums[2], rel_tol=1e-12))
 
 
 def _explored(actions: int, certain: float, smallest: float) -> Finding:
