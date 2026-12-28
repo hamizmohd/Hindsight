@@ -86,7 +86,9 @@ def test_a_newer_log_does_not_let_the_submitter_approve(store):
             approvals.approve(store, run, name)
     assert "other people" in approvals.waiting(store, "ana")[0]["refusal"]
     with store.write() as db:  # given before this was refused
-        db.execute("INSERT INTO approvals VALUES (?, 'ana', 'now', NULL)", (run,))
+        db.execute(
+            "INSERT INTO approvals (evaluation_id, actor, at) VALUES (?, 'ana', 'now')", (run,)
+        )
     with pytest.raises(Conflict, match="0 of the 1"):
         start(store, run)
     assert approvals.approve(store, run, "ben")["ready"]
@@ -214,7 +216,10 @@ def test_what_waits_is_listed_until_it_is_ready(store):
 @pytest.mark.parametrize(
     ("statement", "problem"),
     [
-        ("INSERT INTO approvals VALUES ('{run}', 'ben', 'now', NULL)", "added or removed"),
+        (
+            "INSERT INTO approvals (evaluation_id, actor, at) VALUES ('{run}', 'ben', 'now')",
+            "added or removed",
+        ),
         ("UPDATE projects SET approvals_needed = 0", "different number of approvals"),
     ],
 )
