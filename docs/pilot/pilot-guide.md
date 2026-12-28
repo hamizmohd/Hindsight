@@ -18,6 +18,9 @@ All of these must be true. If one is not, please do not start. The result would 
 
 - **Your system chooses from a short list of actions,** such as offers or models. Prices and ranked lists need
   [an extra assumption](../DESIGN.md#ranked-lists-and-numbers), so leave them out of a first trial.
+- **Your main metric is a yes/no result,** such as a purchase or a complaint. For costs or revenue Hindsight can be
+  [wrong far more often than 5%](https://github.com/hamizmohd/Hindsight/pull/16), if the amounts are larger or vary more
+  under an action that your log rarely shows.
 - **It sometimes tries other actions by chance.** If it always takes the best one, no method can help.
 - **It logged the propensity at the moment of the decision:** the probability with which it picked the action it took.
   Not the score of the model, and not a number computed later. If you do not log it yet,
@@ -43,8 +46,8 @@ where you work.
 
 ## Week 1: check the log
 
-**Install.** Do not use release 2.8.0 for this trial. It [approves too often](../DESIGN.md#uncertainty) in some hard
-cases, and that is fixed only in the newer code. You need Python 3.11 or newer. In a new, empty folder:
+**Install.** Do not use release 2.8.0 for this trial. It [approves too often](../DESIGN.md#uncertainty) in many hard
+cases. The newer code repairs most of them. You need Python 3.11 or newer. In a new, empty folder:
 
 ```
 python -m venv hindsight-env

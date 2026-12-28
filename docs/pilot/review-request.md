@@ -1,7 +1,7 @@
 # Request for a statistical review
 
 For a statistician who knows causal inference or A/B testing. No statistician has reviewed Hindsight yet, and no company
-uses it. Please try to break it. One clear objection helps us more than general approval.
+uses it. Please try to break it.
 
 ## The method
 
@@ -29,18 +29,24 @@ once. The details are in [DESIGN.md](../DESIGN.md#uncertainty).
 | A group is wrongly called harmed | The same, shared over all judged groups and metrics (Bonferroni) | The same |
 | A gradual rollout is wrongly rolled back, or wrongly completed | About 5% each, however often one looks | An asymptotic confidence sequence, and [simulations](../DESIGN.md#during-the-rollout) |
 
+**We know where the first two rows fail.** If costs or revenue are larger, or vary more, under an action that the log
+rarely shows, about 10% to 20% of the verdicts were wrong instead of 5%: approved for costs, blocked for revenue. That
+is eight of 98 simulated cases ([pull request 16](https://github.com/hamizmohd/Hindsight/pull/16)). Yes/no results
+showed no such problem.
+
 The conditions: the logged probabilities are the ones really used. Every action the new model may take had a chance in
 the log. Users do not influence each other. Nobody gets around the budget. The future resembles the log. An approval
-means "safe enough to start a small rollout", nothing more. The list of [known limits](../DESIGN.md#known-limits) is longer.
+only means "safe enough to start a small rollout". There are more [known limits](../DESIGN.md#known-limits).
 
 ## The five weakest assumptions
 
-**1. The bound in `skew.py`.** This is the newest and least proven part: an approximation backed by simulations, not a
-proof. Across logs, the squared error should fall by *third cumulant / second cumulant* for each unit that the estimate
-is too good. We do not measure that ratio directly. We multiply three factors: skew of the weights, skew of the
-outcomes, and clumping within users. They are measured on the same log whose luck is the problem. The outcome factor
-uses raw outcomes, although the estimate uses residuals. *Code:* [`skew.py`](../../src/hindsight/skew.py), `margin`,
-`outcome_skew`, `clumping` and `Skew.slopes`; for comparing two models, `between`.
+**1. The bound in `skew.py`.** This is the newest and least proven part: an approximation, not a proof. Across logs, the
+squared error should fall by *third cumulant / second cumulant* for each unit that the estimate is too good. We do not
+measure that ratio directly. We multiply three factors: skew of the weights, skew of the outcomes, and clumping within
+users. They come from the same log whose luck is the problem, so amounts that it never showed are missing: that is the
+failure above. The outcome factor uses raw outcomes, the estimate residuals. *Code:*
+[`skew.py`](../../src/hindsight/skew.py), `margin`, `outcome_skew`, `clumping` and `Skew.slopes`; for comparing two
+models, `between`.
 
 **2. The logged probabilities are true.** Checks compare them with how often actions were taken, and test whether the
 weights average 1. They ignore small gaps on purpose, and cannot see a cause that nobody logged. *Code:*
@@ -62,22 +68,18 @@ assumption in the policy. *Code:* [`slates.py`](../../src/hindsight/slates.py), 
 rollback needs no minimum number of events. *Code:* [`rollout.py`](../../src/hindsight/rollout.py), `_sequence`,
 `judge_metrics` and `_late_harm`.
 
-## What we most want to know
+## What we most want to know, the first above all
 
-1. Is the slope in `skew.py` a sound approximation? Is multiplying three separate factors defensible, or can you name a
-   log where the result is far too small? Our hard cases are `CASES` in [`stress.py`](../../benchmarks/stress.py). Which
-   one is missing?
-2. For costs with a few huge values the bound is stricter than it needs to be, so good models are refused
-   ([tables](../DESIGN.md#uncertainty)). Is there a known method that keeps the error rate and loses less?
+1. Is the slope in `skew.py` a sound approximation, and is multiplying three separate factors defensible? Can the known
+   failure be repaired, or at least noticed from the log? Which other case is missing from `CASES` in
+   [`stress.py`](../../benchmarks/stress.py)?
+2. For other costs with a few huge values the bound is stricter than it needs to be, so good models are refused
+   ([tables](../DESIGN.md#uncertainty)). A milder bound that we tried broke the 5%. Is there a known method that does not?
 3. Is it right to treat the cross-fitted regression as fixed, also when an action was rarely taken?
 4. Do the later starting points of a rollout (`_late_harm`) really keep the total error below α?
 5. Is the promise itself put well? What would you need to see before you trusted "at most about 5%"?
 
-If you have time for one question only, take the first.
-
-## Run the simulations again
-
-With Python 3.11 or newer:
+## Run the simulations again (Python 3.11 or newer)
 
 ```
 git clone https://github.com/hamizmohd/Hindsight
@@ -87,14 +89,11 @@ python benchmarks/stress.py --trials 300 --workers 4
 python benchmarks/calibration.py --trials 400 --workers 4
 ```
 
-The first script takes about 15 minutes and the second about 3. Both times are scaled up from small runs on one busy
-laptop, so they are rough. For a reliable answer to one case, use `--trials 5000` and pick it by name, as in
-`--only "yes/no, rare"`. Other scripts: `rare_harm.py`, `approval_cost.py` (what the bound costs),
-`textbook_comparison.py`, `choices_calibration.py` (lists and prices) and `rollout_calibration.py`. Saved results, with
-seed and version, are in [`benchmarks/results/`](../../benchmarks/results).
+The first takes about 15 to 25 minutes and the second about 3, scaled up from small runs on one laptop. For a reliable
+answer to one case, use `--trials 5000` and its name, as in `--only "yes/no, rare"`. Saved results with seeds are in
+[`benchmarks/results/`](../../benchmarks/results).
 
 ## How to answer
 
 [Open an issue](https://github.com/hamizmohd/Hindsight/issues/new/choose), as short as you like. "Assumption 1 fails
-when …" is enough. A confirmed fault gets a test that failed before the fix, and an entry in the
-[changelog](../../CHANGELOG.md), which names you only if you want that.
+when …" is enough. We name you only if you want that.
