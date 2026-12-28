@@ -146,6 +146,34 @@ def test_a_newer_block_holds_the_rollout(store, files, series):
     assert rechecks.about(store, series["evaluation_id"])["blocked_by"] is None
 
 
+def verdict_of(store, run, verdict):
+    """Another answer than the log gave, to test only what follows from it."""
+    with store.write() as db:
+        db.execute("UPDATE evaluations SET verdict = ? WHERE id = ?", (verdict, run))
+
+
+def test_a_check_that_cannot_tell_does_not_lift_a_block(store, files, series):
+    again(store, files, series, "aged")
+    unsure, _ = again(store, files, series, "good")
+    verdict_of(store, unsure, "insufficient_evidence")
+    with pytest.raises(Conflict, match="re-check 'aged' blocked"):
+        service.start_rollout(store, series["evaluation_id"], {"decisions_per_unit": 3}, "ana")
+    assert rechecks.about(store, series["evaluation_id"])["blocked_by"]["batch"] == "aged"
+
+
+def test_judging_the_old_log_again_does_not_lift_a_block(store, files, series):
+    good, _ = again(store, files, series, "good")
+    again(store, files, series, "aged")
+    for which in ("first", "good"):  # the same model on a log that it already passed
+        copy, report = judge(store, files, which)
+        assert report["verdict"] == "approve"
+        with pytest.raises(Conflict, match="re-check 'aged' blocked"):
+            service.start_rollout(store, copy, {"decisions_per_unit": 3}, "ana")
+    newest, _ = again(store, files, series, "good2")
+    assert service.start_rollout(store, copy, {"decisions_per_unit": 3}, "ana")
+    assert good != newest
+
+
 def test_a_confirmed_model_asks_for_no_new_approval(store, files, series):
     with store.write() as db:
         db.execute("UPDATE projects SET approvals_needed = 1")

@@ -284,15 +284,46 @@ def refuse(store: Store, batch: Batch, error: str) -> None:
 
 
 def newer_block(db: Database, evaluation: Row) -> dict[str, Any] | None:
-    """The newest re-check of this model, if it was judged later than `evaluation` and blocked."""
-    row = db.execute(
-        "SELECT id, batch, verdict, created_at FROM evaluations WHERE verdict IS NOT NULL "
-        "AND seq > ? AND recheck_id IN "
-        "(SELECT id FROM rechecks WHERE evaluation_id = COALESCE("
-        "(SELECT evaluation_id FROM rechecks WHERE id = ?), ?)) ORDER BY seq DESC LIMIT 1",
-        (evaluation["seq"], evaluation["recheck_id"], evaluation["id"]),
-    ).fetchone()
-    return dict(row) if row and row["verdict"] == "block" else None
+    """The re-check that blocked this model on a newer log, unless a later one approved it again.
+
+    A re-check that could not tell does not lift a block. Nor does judging a log once more that the
+    model had already passed: such a copy is as old as the first evaluation of that log.
+    """
+    same = [
+        (r["id"], r["seq"], r["recheck_id"])
+        for r in db.execute(
+            "SELECT id, seq, recheck_id FROM evaluations WHERE verdict IS NOT NULL AND (id = ? "
+            "OR (logs_fingerprint = ? AND candidate_sha256 = ? AND origin != 'demo' "
+            "AND ? != 'demo')) ORDER BY seq",  # every demo of a kind has the same log
+            (
+                evaluation["id"],
+                evaluation["logs_fingerprint"],
+                evaluation["candidate_sha256"],
+                evaluation["origin"],
+            ),
+        )
+    ]
+    models = {
+        r["evaluation_id"]
+        for run, _, series in same
+        for r in db.execute(
+            "SELECT evaluation_id FROM rechecks WHERE evaluation_id = ? OR id = ?", (run, series)
+        )
+    }
+    found = [
+        row
+        for model in models
+        for row in db.execute(
+            "SELECT id, batch, verdict, created_at, seq FROM evaluations "
+            "WHERE verdict IN ('approve', 'block') AND seq > ? AND recheck_id IN "
+            "(SELECT id FROM rechecks WHERE evaluation_id = ?) ORDER BY seq DESC LIMIT 1",
+            (min(seq for _, seq, _ in same), model),
+        )
+    ]
+    newest = max(found, key=lambda row: row["seq"], default=None)
+    if newest is None or newest["verdict"] != "block":
+        return None
+    return {k: newest[k] for k in ("id", "batch", "verdict", "created_at")}
 
 
 def about(store: Store, run: str) -> dict[str, Any] | None:

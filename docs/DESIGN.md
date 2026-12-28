@@ -385,8 +385,9 @@ Measured with 24 re-checks of 10,000 decisions each, α = 5%, 1,000 models
 With rare failures, many decisions per user or rare conversions, at most 1.6% were ever wrongly approved and 1.4% ever
 wrongly blocked (500 models each). As before, a slight decline can stay unseen. Larger logs help most.
 
-A newer block stops an older approval from starting a rollout. It does not stop a rollout that already runs, because
-there live users are compared directly.
+A newer block stops an older approval from starting a rollout, until a still newer log approves the model. One that cannot
+tell lifts nothing, and judging an old log again is as old as that log's first verdict. A rollout that already runs goes
+on, because there live users are compared directly.
 
 ## Two databases, one set of rules
 

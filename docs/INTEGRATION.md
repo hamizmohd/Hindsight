@@ -438,8 +438,9 @@ it with `--folder offers`. Each log is then a folder of its own:
 
 What follows from a re-check:
 
-- **If the newest one blocks the model, no earlier approval can start a rollout.** Rollouts that already run are not
-  touched, because live results tell more than a log.
+- **If one blocks the model, it cannot start a rollout until a newer one approves it.** A re-check that cannot tell does
+  not lift the block, and neither does judging an old log again. Rollouts that already run are not touched, because live
+  results tell more than a log.
 - An alert goes out for every result, for a log that cannot be used, and when no new log came in time plus one day.
 - Judging often does not lead to a wrong answer by luck: each re-check may spend a smaller part of the allowed error.
   Later ones therefore need somewhat clearer evidence. A log counts once, also under another name.
