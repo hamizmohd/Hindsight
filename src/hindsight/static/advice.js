@@ -28,6 +28,8 @@ const FAILED = {
 };
 /** Shown with every approval, in the same words as in export.py. */
 export const UNSEEN = "This approval counts only if the new model did not learn from this log. The files cannot show that, so ask whoever trained it.";
+/** Goes with every advice to judge a changed model: on the log that it was changed to suit, any model looks good. */
+export const FRESH = "Use decisions that it did not learn from. If it learned from this log, or was changed to do better on it, collect a new one.";
 /** What the log cannot rule out, whatever the verdict. Older reports and those of lists have none. */
 export const warnings = (item) => (item.report.warnings ?? []).map((w) => w.finding);
 export const checkTitle = (c) => (c.passed ? c.name : FAILED[c.name]?.[0] ?? c.name);
@@ -47,7 +49,7 @@ export function nextSteps(item) {
       steps.push(`Do not ship this version as it is. Retrain it for ${names.slice(0, 3).join(", ")}` +
         `${names.length > 3 ? " and others" : ""}, or keep today's model for them.`);
     }
-    return [...steps, "Then evaluate the changed model. Changing the limits will not help: this log keeps its first rules."];
+    return [...steps, `Then evaluate the changed model. ${FRESH} Changing the limits will not help: this log keeps its first rules.`];
   }
   if (r.drift?.over_time?.metrics?.some((m) => m.outcome === "gone")) {
     return ["Collect a recent log and evaluate again."];
@@ -61,7 +63,7 @@ export function nextSteps(item) {
   const doubtful = doubtfulGroups(r);
   if (doubtful.length && r.metrics.every((m) => m.outcome === "pass")) {
     return [`These groups look clearly worse than their limit allows: ${doubtful.join(", ")}. Log more decisions of them until ` +
-      "that is clear, or keep today's model for them and judge the changed model."];
+      `that is clear, or keep today's model for them and judge the changed model. ${FRESH}`];
   }
   if (r.metrics.every((m) => m.outcome === "pass")) { // a re-check whose limit protects nothing, see service.judge_job
     return ["Start a new evaluation with a limit that can be missed. A re-check keeps the rules it began with."];

@@ -17,12 +17,12 @@ export const WORDS = {
   "rollout.watch_ended": "The new model given to everyone",
   "recheck.started": "Re-checks started", "recheck.late": "No new log for a re-check",
   "recheck.refused": "New log not usable", "recheck.stopped": "Re-checks stopped",
-  "key.created": "Access key created", "key.revoked": "Access key revoked", "project.created": "Project created",
-  "project.approvals_changed": "Approvals needed changed", "policy.saved": "Policy saved", "release.approved": "Approved for rollout",
+  "key.created": "Access key created", "key.revoked": "Access key revoked", "key.kind_set": "Said whose an access key is", "project.created": "Project created",
+  "project.approvals_changed": "Approvals needed changed", "project.bounds_changed": "Limits for rollouts changed", "policy.saved": "Policy saved", "release.approved": "Approved for rollout",
   "release.withdrawn": "Approval withdrawn",
   "person.added": "First sign-in with a company account", "person.blocked": "Person blocked", "person.allowed": "Person allowed again",
   "session.started": "Signed in", "session.ended": "Signed out",
-  "log.derived": "Log derived from another", "database.migrated": "Database upgraded",
+  "log.derived": "Log derived from another", "database.migrated": "Database upgraded", "database.sealed": "Older data sealed during an upgrade",
 };
 export const VERDICTS = { approve: ": approved", block: ": blocked", insufficient_evidence: ": not enough evidence" };
 

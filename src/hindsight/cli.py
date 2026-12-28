@@ -659,10 +659,10 @@ def _admin(args: argparse.Namespace) -> int:
         return _people(args, store)
     if args.action == "create":
         made = create_key(store, args.name, args.role, "cli", args.kind)
-        print(f"Key {made['id']} ({made['role']}) for {made['name']}. It is shown only once:")
-        print(made["secret"])
         if made["kind"] == "service":
             print("It is for a program, so it cannot approve models. For a person: --kind person")
+        print(f"Key {made['id']} ({made['role']}) for {made['name']}. It is shown only once:")
+        print(made["secret"])
     elif args.action == "kind":
         store.set_kind(args.id, args.kind, "cli")
         print(f"Key {args.id} belongs to a {'person' if args.kind == 'person' else 'program'}")

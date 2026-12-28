@@ -4,6 +4,7 @@
 - [Company sign-in](#company-sign-in)
 - [PostgreSQL](#postgresql)
 - [Several servers](#several-servers)
+- [Backup and restore](#backup-and-restore)
 - [Alerts](#alerts)
 
 ## Docker and access keys
@@ -16,9 +17,34 @@ docker run -p 8321:8321 -v hindsight:/data -e HINDSIGHT_TOKEN=<long random value
 ```
 
 Hindsight will not listen on a network without a token or company sign-in. Put HTTPS in front of it, and set
-`HINDSIGHT_ALLOWED_HOSTS` to the host name people will use. Then give each person or service its own
-key with `hindsight keys create --name ci --role submitter`. Viewers read, submitters evaluate and
-run rollouts, admins manage projects and keys.
+`HINDSIGHT_ALLOWED_HOSTS` to the host name people will use. Then give each person and each program its own key:
+
+```
+hindsight keys create --name ana --role submitter --kind person
+hindsight keys create --name ci --role submitter
+```
+
+Viewers read, submitters evaluate and run rollouts, admins manage projects and keys. **Only the key of a person can
+approve a model.** Several people can use the key of a program, so nobody knows who submitted what it sends. Such a
+model needs one more approval.
+
+Nobody knows whose a key from before version 2.10 is, so it cannot approve either, and its earlier approvals do not
+count. An admin says it once for each key, under Settings or with `hindsight keys kind <id> person`. This cannot be
+changed later. `hindsight keys list` shows the ids.
+
+## How bold a rollout may be
+
+An approval would say little if the submitter could then send nearly everyone to the new model at once. So a project
+that asks for approvals also has limits for the plan of a rollout. Without other settings they are: a first step of at
+most 5% of users, at least 500 users in each group per step, an alpha of at most 0.05, and at most 5% of calls to the
+new model that fail. Whoever approves sees them. An admin can change them for each project, under Settings or here:
+
+```
+hindsight project bounds web --first-step 0.02 --users 1000
+```
+
+Limits that were widened after an approval count only once that approval is given again. A project without approvals has
+no such limits until an admin sets them.
 
 ## Company sign-in
 
@@ -80,6 +106,40 @@ alert is sent by one server. It can arrive twice only if that server dies betwee
 - To upgrade, stop all servers if the changelog says that the database changes. Otherwise replace them one by one.
 
 A file still has one server.
+
+## Backup and restore
+
+**An old backup knows nothing of what happened after it.** A rollout that was rolled back since then is running again in
+it, and routers would send users to the harmful model. Revoked keys, blocked people and withdrawn approvals are valid
+again too. So restore in this order:
+
+1. Make every router send everyone to the current model, or stop it.
+2. Stop every Hindsight server. Keep the present database if there still is one: it is the only record of what
+   happened since the backup. If it can be read, note which rollouts it shows as stopped, and run
+   `hindsight audit verify` on it.
+3. Put the backup in place under a new name, or in an empty PostgreSQL database, and run `hindsight audit verify`.
+4. Start one server that no router can reach yet. Stop every rollout that is not certainly still wanted, with
+   `hindsight rollout abort <id> --reason "restored from a backup"`. If you cannot tell what happened since
+   the backup, stop all of them. A stopped rollout never starts again.
+5. Revoke the keys and block the people again that were removed since the backup, and look at the approvals.
+6. Only then let the routers ask Hindsight again.
+
+Results that were sent after the backup are missing, and so are the evaluations. Submit those again. Hindsight has also
+forgotten how many models were tried on each log since then, so count them yourself before you trust a close result.
+
+To make a backup of a file while the server runs, use SQLite itself. It includes what is not yet in the main file:
+
+```
+python -c "import sqlite3; sqlite3.connect('hindsight.db').backup(sqlite3.connect('backup.db'))"
+```
+
+Do not just copy `hindsight.db` while the server runs: the newest changes are in the file `hindsight.db-wal` next to it.
+For PostgreSQL use `pg_dump` or the backups that you already have. Keep the signing key and the settings apart from the
+database, because a backup does not contain them.
+
+`hindsight audit verify` prints the newest hash of the history. Write it down with the date after each backup, in a
+place that the owner of the database cannot change. If the restored database prints another hash, it is not the one you
+saved. Check with the same version of Hindsight that made the backup: an upgrade adds an entry, and so another hash.
 
 ## Alerts
 

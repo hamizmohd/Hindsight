@@ -6,6 +6,9 @@ import { busy, el, rowVerdict, state, status, table, when } from "./dom.js";
 import { count, counted, isNum, percent, reader } from "./format.js";
 
 export const approvalCount = (r) => `${r.given.length} of ${r.needed} approvals`;
+/** How bold a rollout may be, in the order of bounds.py. */
+export const boundsText = (b) => `a first step of at most ${percent(b.max_first_share)}, at least ${count(b.min_units_per_stage)} users in each group per step, ` +
+  `an alpha of at most ${percent(b.max_alpha)}, and fallbacks of at most ${percent(b.max_fallback_share)}`;
 export const policyHref = (p) => `#/policies/${id(p.project)}/${id(p.name)}`;
 export const modelHref = (m) => `#/models/${id(m.project ?? "default")}/${id(m.name)}`;
 export const reportHref = (run) => `#/evaluations/${id(run)}`;

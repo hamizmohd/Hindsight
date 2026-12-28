@@ -79,6 +79,6 @@ def test_the_command(tmp_path, capsys):
     assert main(command) == 3
     assert "at least 2 access keys" in capsys.readouterr().err
     for name in ("ana", "ben"):
-        create_key(store, name, "submitter", "cli")
+        create_key(store, name, "submitter", "cli", "person")
     assert main(command) == 0
     assert store.projects()[0]["approvals_needed"] == 1

@@ -10,6 +10,7 @@ from tamper import edit
 from test_proxy import Model, free, running
 from test_rollout_api import PLAN, approved, arm
 from test_route_command import USERS, until
+from test_store import BEFORE_KINDS
 
 from hindsight import following, models, service
 from hindsight.alerts import Alerts
@@ -263,6 +264,7 @@ def test_the_api_takes_reports_with_and_without_the_number(tmp_path, store):
 def test_a_database_from_2_8_is_upgraded(tmp_path, store):
     rollout = begin(store)
     say(store, rollout, 40, None)
+    edit(store, *BEFORE_KINDS)
     edit(store, "DROP TABLE fallbacks", "ALTER TABLE router_reports DROP COLUMN fallbacks")
     edit(store, "ALTER TABLE rollouts DROP COLUMN starts")
     edit(store, *(f"ALTER TABLE router_reports DROP COLUMN {c}" for c in ("pending", "due")))

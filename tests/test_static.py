@@ -103,3 +103,16 @@ def test_a_program_holding_the_ipv6_address_is_reported():
         pytest.skip("no IPv6 here")
     with other, pytest.raises(ContractError, match="in use by another program"):
         _loopback_sockets(other.getsockname()[1])
+
+
+def test_advice_to_judge_a_changed_model_says_on_which_decisions():
+    """Judged on the log that it was changed to suit, even a harmful model looks good."""
+    advice = MODULES["advice.js"]
+    assert "did not learn from" in advice.split("export const FRESH")[1].split("\n")[0]
+    for asks in ("Then evaluate the changed model", "judge the changed model"):
+        assert "${FRESH}" in advice.split(asks)[1].split(";")[0], asks
+    for name in ("service.py", "static/view-rollout.js"):
+        text = (STATIC.parent / name).read_text("utf-8")
+        for asks in ("valuate a better model", "valuate a newer model"):
+            for after in text.split(asks)[1:]:
+                assert "did not learn from" in " ".join(after[:90].replace('"', " ").split()), (name, asks)

@@ -1,6 +1,7 @@
 """One test per finding of the expert review. Each failed before its fix."""
 
 import sqlite3
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pyarrow as pa
@@ -343,11 +344,14 @@ def test_an_abandoned_run_gives_its_budget_slot_back(tmp_path):
     store = Store(tmp_path / "a.db")
     given = {"origin": "cli", "name": "n", "logs_sha": "s", "fingerprint": "f"}
     given |= {"policy_toml": "", "rules": "r"}
-    run = store.begin(candidate_sha="killed", **given)[0]
+    earlier = (datetime.now(UTC) - timedelta(hours=20)).isoformat(timespec="seconds")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("hindsight.store.now", lambda: earlier)
+        run = store.begin(candidate_sha="killed", **given)[0]
     assert store.begin(candidate_sha="b", **given)[1] == 1
-    with store.write() as db:
-        db.execute("UPDATE evaluations SET created_at = '2020' WHERE id = ?", (run,))
-    assert store.begin(candidate_sha="c", **given)[1] == 1  # only "b" still counts
+    with pytest.MonkeyPatch.context() as patch:  # as if some hours had passed
+        patch.setattr("hindsight.store.ABANDONED", timedelta(hours=10))
+        assert store.begin(candidate_sha="c", **given)[1] == 1  # only "b" still counts
     assert store.get(run)["status"] == "failed"
     assert store.verify_events()["ok"]
 

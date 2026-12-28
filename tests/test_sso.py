@@ -10,6 +10,7 @@ import pytest
 from company import CLIENT, SECRET, company
 from fastapi.testclient import TestClient
 from tamper import edit
+from test_store import BEFORE_KINDS, KINDS_AS_RECORDED
 
 from hindsight import people, sso
 from hindsight.api import create_app
@@ -431,6 +432,7 @@ def test_an_older_database_is_upgraded(tmp_path):
     db = tmp_path / "a.db"
     store = Store(db)
     create_key(store, "ana", "admin", "cli")
+    edit(store, *BEFORE_KINDS)
     edit(store, "DROP TABLE sessions", "DROP TABLE people", "DROP TABLE fallbacks")
     edit(store, "ALTER TABLE router_reports DROP COLUMN fallbacks")
     edit(store, "ALTER TABLE rollouts DROP COLUMN starts")
@@ -442,7 +444,7 @@ def test_an_older_database_is_upgraded(tmp_path):
             else "PRAGMA user_version = 11"
         )
     head = store.verify_events
-    again = Store(db)
+    edit(again := Store(db), KINDS_AS_RECORDED)
     people.sign_in(again, Identity("i", "s", "bob", "viewer"), 1)
     assert [k["name"] for k in again.list_keys()] == ["ana"]
     assert head()["ok"] and again.verify_events()["ok"]

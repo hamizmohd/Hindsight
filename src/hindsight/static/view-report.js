@@ -5,7 +5,7 @@ import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, lo
   status, table, tabs, toast, verdictTone, verdictWord, when } from "./dom.js";
 import { count, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
 import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection, smallGroups, unprovenGroups } from "./report-parts.js";
-import { approvalCount, EFFECT, effect, modelHref, policyHref, results, rolloutHref } from "./shared.js";
+import { approvalCount, boundsText, EFFECT, effect, modelHref, policyHref, results, rolloutHref } from "./shared.js";
 import { recheckNotes, strictness } from "./rechecks.js";
 import { saveForm } from "./view-policy.js";
 
@@ -311,6 +311,7 @@ function approval(ctx, item) {
   return el("div", { class: "stack tight" },
     status(state.ready ? "good" : "warn", `${state.ready ? "Approved for rollout" : "Waiting for approval"}: ${approvalCount(state)}`),
     state.given.length ? el("p", { class: "sub" }, "Approved by ", state.given.map((g, i) => [i ? ", " : "", g.by, " ", when(g.at)]).flat(), ".") : null,
+    state.bounds ? el("p", { class: "sub" }, `Whoever approves agrees to a rollout with ${boundsText(state.bounds)}.`) : null,
     state.submitter_unknown ? el("p", { class: "sub" }, "One more than usual is needed, because it is not known who submitted this model.") : null,
     state.mine ? el("div", {}, act("Withdraw my approval", "DELETE", "Approval withdrawn."))
       : state.ready ? null

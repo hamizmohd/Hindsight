@@ -39,7 +39,16 @@ REPORT = {
     ],
 }
 
-BEFORE_RECHECKS = """
+# What 2.10.0 added, besides a column of the table fallbacks.
+BEFORE_KINDS = (
+    "ALTER TABLE keys DROP COLUMN kind",
+    "ALTER TABLE projects DROP COLUMN rollout_bounds",
+    "ALTER TABLE approvals DROP COLUMN bounds",
+)
+# The trail of these imitated databases was written by today's code, so it knows the kind.
+KINDS_AS_RECORDED = "UPDATE keys SET kind = 'service'"
+BEFORE_RECHECKS = f"""
+{";".join(BEFORE_KINDS)};
 DROP TABLE fallbacks;
 ALTER TABLE rollouts DROP COLUMN starts;
 DROP TABLE sessions;
@@ -118,7 +127,8 @@ def test_processes_opening_one_v1_database_migrate_it_once(tmp_path):
     v1_database(path)
     with ThreadPoolExecutor(8) as pool:
         stores = list(pool.map(lambda _: Store(path), range(8)))
-    assert [e["action"] for e in stores[0].events()] == ["database.migrated"]
+    done = ["database.sealed", "database.migrated"]  # newest first
+    assert [e["action"] for e in stores[0].events()] == done
 
 
 @pytest.mark.sqlite
@@ -226,13 +236,13 @@ def test_lists_learn_which_metrics_are_rates_when_an_older_database_is_opened(tm
     db.execute("DROP TABLE alert_position")
     db.execute("ALTER TABLE evaluations DROP COLUMN signature")
     db.execute("ALTER TABLE projects DROP COLUMN approvals_needed")
-    db.execute("DROP TABLE approvals")
     db.execute("DROP TABLE policies")
     db.execute("DROP TABLE router_reports")
     db.execute("ALTER TABLE rollouts DROP COLUMN watching")
     db.execute("ALTER TABLE rollouts DROP COLUMN periods")
     db.execute("ALTER TABLE rollouts DROP COLUMN health")
     db.executescript(BEFORE_RECHECKS)
+    db.execute("DROP TABLE approvals")
     db.execute("PRAGMA user_version = 4")
     db.commit()
     db.close()

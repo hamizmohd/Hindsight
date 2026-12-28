@@ -142,7 +142,7 @@ function story(r) {
   if (r.watching) {
     const held = percent(r.plan.holdback), word = r.health?.word;
     if (!word) return [`The gain is proven. ${held} of ${plural(one)} keep the old model, so that Hindsight can tell when the new one ages.`, el("p", {}, "No results since the rollout yet.")];
-    return [r.health.reason, word === "aged" ? el("p", {}, el("strong", {}, "Next: "), "evaluate a newer model on a fresh log. If the old model is safer until then, stop this one.") : null];
+    return [r.health.reason, word === "aged" ? el("p", {}, el("strong", {}, "Next: "), "evaluate a newer model on decisions that it did not learn from. If the old model is safer until then, stop this one.") : null];
   }
   if (r.state === "completed") {
     return [plain(r.decision?.reason ?? "Every requirement held on live traffic."),

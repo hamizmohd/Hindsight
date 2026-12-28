@@ -79,23 +79,26 @@ def rechecked(store, first, sender):
 
 def test_a_newer_log_does_not_let_the_submitter_approve(store):
     """The job that sends the logs has its own key, but the model is still Ana's."""
-    create_key(store, "exporter", "submitter", "cy")
+    create_key(store, "exporter", "submitter", "cy", "person")
     run = rechecked(store, "ana", "exporter")
     for name in ("ana", "exporter"):
         with pytest.raises(Conflict, match="You submitted this model"):
             approvals.approve(store, run, name)
     assert "other people" in approvals.waiting(store, "ana")[0]["refusal"]
     with store.write() as db:  # given before this was refused
-        db.execute("INSERT INTO approvals VALUES (?, 'ana', 'now')", (run,))
+        db.execute("INSERT INTO approvals VALUES (?, 'ana', 'now', NULL)", (run,))
     with pytest.raises(Conflict, match="0 of the 1"):
         start(store, run)
     assert approvals.approve(store, run, "ben")["ready"]
     start(store, run)
 
 
-@pytest.mark.parametrize(("first", "sender"), [("ana", "system"), ("cli", "ben")])
+@pytest.mark.parametrize(
+    ("first", "sender"), [("ana", "system"), ("cli", "ben"), ("ana", "nightly")]
+)
 def test_a_series_with_an_unknown_submitter_needs_one_more(store, first, sender):
     """Two people are enough: whichever of them submitted it, the other one agreed."""
+    create_key(store, "nightly", "submitter", "cy")  # a program
     run = rechecked(store, first, sender)
     assert not approvals.approve(store, run, "ana")["ready"]
     with pytest.raises(Conflict, match=r"1 of the 2 approvals.*not known who submitted"):
@@ -211,7 +214,7 @@ def test_what_waits_is_listed_until_it_is_ready(store):
 @pytest.mark.parametrize(
     ("statement", "problem"),
     [
-        ("INSERT INTO approvals VALUES ('{run}', 'ben', 'now')", "added or removed"),
+        ("INSERT INTO approvals VALUES ('{run}', 'ben', 'now', NULL)", "added or removed"),
         ("UPDATE projects SET approvals_needed = 0", "different number of approvals"),
     ],
 )
