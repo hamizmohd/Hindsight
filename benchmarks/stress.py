@@ -41,13 +41,15 @@ class Outcome:
     """One result per decision. `rate` is how often it is not zero, `size` how large it is then."""
 
     rate: float
-    kind: str = "yes/no"  # yes/no | count | money
+    kind: str = "yes/no"  # yes/no | count | money | few amounts
     spread: float = 1.0  # of the logarithm of an amount of money
 
     @property
     def mean(self) -> float:
         if self.kind == "count":
             return self.rate * 1.5
+        if self.kind == "few amounts":
+            return self.rate * 13.5
         return self.rate * (math.exp(self.spread**2 / 2) if self.kind == "money" else 1.0)
 
     def draw(self, rng: np.random.Generator, luck: Float) -> Float:
@@ -56,6 +58,8 @@ class Outcome:
             return happened.astype(float)
         if self.kind == "count":
             return happened * rng.integers(1, 3, len(luck)).astype(float)
+        if self.kind == "few amounts":
+            return happened * rng.choice([5.0, 20.0, 100.0], len(luck), p=[0.7, 0.25, 0.05])
         return happened * np.exp(self.spread * rng.normal(size=len(luck)))
 
 
@@ -268,12 +272,100 @@ class Numbers:
         return _read(report)
 
 
+@dataclass(frozen=True)
+class Shop:
+    """Five actions and policies that differ from row to row, so every weight is another one.
+
+    The candidate turns some customers towards an action that is rarely logged, and `hot` is how
+    often something happens there for them.
+    """
+
+    n: int
+    rate: float
+    hot: float
+    everyone: float = 0.0  # how far all customers are turned, on the scale of the logits
+    some: float = 0.0  # how far the sixth of them with a high second feature is turned
+    spread: float = 0.0  # of the logarithm of an amount of money; 0 is a yes/no result
+    direction: str = "decrease"
+    active: bool = False  # 3,000 users, a few of them with very many decisions and shared luck
+    groups: int = 0
+    larger: float = 1.0  # how many times as large an amount is under the rarely logged action
+    rare: float = -1.2  # the logit of that action in the old system
+
+    def policies(self, x: Float) -> tuple[Float, Float]:
+        old = np.tile([1.2, 0.8, 0.5, -0.4, self.rare], (len(x), 1))
+        old[:, 1] += 0.6 * x[:, 0]
+        old[:, 3] -= 0.4 * x[:, 1]
+        new = old.copy()
+        new[:, 4] += self.everyone + self.some * (x[:, 1] > 1)
+        logged, candidate = (np.exp(z) / np.exp(z).sum(axis=1, keepdims=True) for z in (old, new))
+        return 0.97 * logged + 0.03 / 5, 0.97 * candidate + 0.03 / 5
+
+    def chance(self, x: Float) -> Float:
+        out = np.full((len(x), 5), self.rate)
+        out[x[:, 1] > 1, 4] = self.hot
+        return np.clip(out * np.exp(0.3 * x[:, [0]]), 0, 0.999)
+
+    @property
+    def truth(self) -> float:
+        """By numerical integration over both features, split where the policies jump."""
+        node, share = np.polynomial.hermite_e.hermegauss(60)
+        step, width = np.polynomial.legendre.leggauss(80)
+        second = np.concatenate([(step + 1) * 4.5 - 8, (step + 1) * 3.5 + 1])
+        density = np.concatenate([width * 4.5, width * 3.5]) * np.exp(-(second**2) / 2)
+        x = np.column_stack([np.repeat(node, 160), np.tile(second, 60)])
+        logged, candidate = self.policies(x)
+        amount = np.array([1, 1, 1, 1, self.larger])
+        change = ((candidate - logged) * self.chance(x) * amount).sum(axis=1)
+        size = math.exp(self.spread**2 / 2) if self.spread else 1.0
+        sign = 1.0 if self.direction == "increase" else -1.0
+        return sign * size * float(np.average(change, weights=np.outer(share, density).ravel()))
+
+    def data(self, seed: int) -> tuple[Batch, ReleasePolicy]:
+        rng = np.random.default_rng(seed)
+        n, users = self.n, 3000
+        x = rng.normal(size=(n, 2))
+        logged, candidate = self.policies(x)
+        action = np.minimum((rng.random((n, 1)) > logged.cumsum(axis=1)).sum(axis=1), 4)
+        user, luck = np.arange(n), rng.random(n)
+        if self.active:
+            often = 1 / np.arange(1, users + 1) ** 0.7
+            user = rng.choice(users, n, p=often / often.sum())
+            luck = np.where(rng.random(n) < 0.8, rng.random(users)[user], luck)
+        y = (luck < self.chance(x)[np.arange(n), action]).astype(float)
+        if self.spread:
+            y *= np.exp(self.spread * rng.normal(size=n)) * np.where(action == 4, self.larger, 1)
+        overall, group = (-1e6, {"segment_min_improvement": self.truth}) if self.groups else (
+            self.truth, {})  # fmt: skip
+        policy = policy_for(
+            metric(self.direction, overall, **group),
+            segments=Segments(columns=("group",) if self.groups else ()),
+        )
+        batch = Batch(
+            x,
+            action,
+            logged[np.arange(n), action],
+            y[:, None],
+            candidate,
+            hash_ints(user),
+            rng.integers(self.groups, size=(n, 1)) if self.groups else None,
+            (tuple(f"g{i}" for i in range(self.groups)),) if self.groups else (),
+        )
+        return batch, policy
+
+    def run(self, seed: int) -> tuple[bool, bool, bool]:
+        batch, policy = self.data(seed)
+        report = evaluate(ArraySource(batch, clustered=self.active), policy)
+        sound = all(c.passed for c in report.checks)
+        return report.verdict == "approve" and not self.groups, report.verdict == "block", sound
+
+
 def _read(report: dict[str, Any]) -> tuple[bool, bool, bool]:
     sound = all(c["passed"] for c in report["checks"])
     return report["verdict"] == "approve", report["verdict"] == "block", sound
 
 
-World = Single | Pair | Lists | Numbers
+World = Single | Pair | Lists | Numbers | Shop
 
 
 def money(rate: float, spread: float) -> Outcome:
@@ -286,6 +378,10 @@ def yes(rate: float) -> Outcome:
 
 def count(rate: float) -> Outcome:
     return Outcome(rate, "count")
+
+
+def few(rate: float) -> Outcome:
+    return Outcome(rate, "few amounts")
 
 
 UP = "increase"
@@ -341,6 +437,61 @@ CASES: dict[str, World] = {
     "money, cost, part moves": Single(40_000, 0.05, money(0.05, 1.0), money(0.08, 1.0), moved=0.1),
     "money, revenue, mild": Single(10_000, 0.1, money(0.3, 1.0), money(0.27, 1.0), UP),
     "money, revenue, huge values": Single(20_000, 0.1, money(0.05, 2.0), money(0.05, 2.0), UP),
+    "money, revenue, part moves": Single(
+        40_000, 0.05, money(0.05, 1.5), money(0.05, 1.5), UP, moved=0.1
+    ),
+    "money, cost, weak overlap": Single(40_000, 0.02, money(0.05, 1.0), money(0.06, 1.0)),
+    "money, cost of every decision, wide": Single(10_000, 0.1, money(1, 1.0), money(1, 1.0)),
+    "money, cost of every decision, huge": Single(10_000, 0.1, money(1, 2.0), money(1, 2.0)),
+    "money, few amounts": Single(20_000, 0.1, few(0.02), few(0.03)),
+    "money, few amounts, part moves": Single(40_000, 0.05, few(0.02), few(0.04), moved=0.1),
+    "users, 100 decisions, wide cost": Single(
+        40_000, 0.1, money(0.02, 1.5), money(0.03, 1.5), per_user=100, alike=0.9
+    ),
+    "users, same action, cost": Single(
+        40_000, 0.1, money(0.05, 1.0), money(0.06, 1.0), per_user=20, alike=0.9, sticky=True
+    ),
+    # Amounts are larger or differ more under the new action than anywhere else. These break the
+    # promise, see "Known limits" in docs/DESIGN.md.
+    "unseen, larger costs with the new action": Single(
+        20_000, 0.1, money(0.05, 0.5), money(0.05, 1.5)
+    ),
+    "unseen, larger costs, part moves": Single(
+        40_000, 0.05, money(0.05, 0.5), money(0.05, 1.5), moved=0.1
+    ),
+    "unseen, wider costs, 360 seen": Single(40_000, 0.3, money(0.03, 1.4), money(0.03, 1.8)),
+    "unseen, wider costs, 60 seen": Single(20_000, 0.1, money(0.03, 1.0), money(0.03, 1.6)),
+    "unseen, wider revenue": Single(20_000, 0.1, money(0.01, 1.4), money(0.01, 2.0), UP),
+    "unseen, more and wider revenue, part moves": Single(
+        10_000, 0.05, money(0.1, 0.7), money(0.15, 1.3), UP, moved=0.1
+    ),
+    "unseen, shop, costs 4 times larger, short log": Shop(
+        10_000, 0.01, 0.005, everyone=2, spread=0.3, larger=4, rare=-2.2
+    ),
+    "unseen, shop, huge costs 6 times larger": Shop(
+        40_000, 0.03, 0.015, everyone=2, spread=1.8, larger=6, rare=0.3
+    ),
+    # Weights that vary from row to row.
+    "shop, rare failure, some customers": Shop(30_000, 0.004, 0.02, some=3.5),
+    "shop, rare failure, everyone": Shop(20_000, 0.004, 0.008, everyone=1),
+    "shop, very rare failure": Shop(60_000, 0.001, 0.004, 0.5, 3),
+    "shop, failures, very active users": Shop(30_000, 0.01, 0.03, 0.3, 3, active=True),
+    "shop, huge costs, some customers": Shop(30_000, 0.05, 0.08, some=3.5, spread=1.8),
+    "shop, costs, very active users": Shop(30_000, 0.05, 0.07, 0.3, 3, spread=1, active=True),
+    "shop, revenue, huge orders": Shop(30_000, 0.05, 0.05, 0.5, 3, spread=1.8, direction=UP),
+    "shop, costs 4 times larger, some customers": Shop(
+        30_000, 0.05, 0.05, some=3.5, spread=1, larger=4
+    ),
+    "shop, costs 4 times larger, everyone": Shop(30_000, 0.05, 0.05, 0.5, 2, spread=1, larger=4),
+    "shop, costs 8 times larger, some customers": Shop(
+        30_000, 0.05, 0.05, some=3.5, spread=1, larger=8
+    ),
+    "shop, costs 3 times larger, longer log": Shop(
+        60_000, 0.05, 0.05, some=3.5, spread=1, larger=3
+    ),
+    "shop, rare conversions": Shop(20_000, 0.01, 0.015, 0.3, 3, direction=UP),
+    "shop, common conversions": Shop(10_000, 0.2, 0.25, 0.3, 2, direction=UP),
+    "shop, 10 groups, rare conversions": Shop(40_000, 0.02, 0.02, 0.3, 2, direction=UP, groups=10),
     # Several metrics, several candidates.
     "metrics, 5 rare guardrails": Single(10_000, 0.06, yes(0.003), yes(0.013), metrics=5),
     "budget of 3, rare": Single(10_000, 0.06, yes(0.003), yes(0.013), budget=3),

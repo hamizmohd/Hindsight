@@ -1,6 +1,7 @@
 """The log check must forecast what the real engine later finds, and record nothing."""
 
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +10,10 @@ import pyarrow.csv as pacsv
 import pytest
 from fastapi.testclient import TestClient
 from scipy import stats
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
+
+from check_forecast import LOGS, REFERENCE
 
 from hindsight.api import create_app
 from hindsight.cli import main
@@ -55,9 +60,22 @@ def test_forecast_matches_the_engine(files, tmp_path):
     z = stats.t.ppf(1 - policy.statistics.effective_alpha, 199) + stats.norm.ppf(0.8)
     for metric, engine in zip(check_log(logs, policy)["metrics"], found.metrics, strict=True):
         assert metric["detectable"][-1]["share"] == 1.0
-        assert metric["detectable"][-1]["effect"] == pytest.approx(z * engine.dr.se, rel=0.2)
+        effect, dr = metric["detectable"][-1]["effect"], engine.dr
+        assert effect == pytest.approx(z * dr.se, rel=0.2)
+        # The verdict decides with this end of the interval, which is further off than z * se.
+        assert effect == pytest.approx(dr.estimate - dr.low + stats.norm.ppf(0.8) * dr.se, rel=0.2)
         effects = [d["effect"] for d in metric["detectable"]]
         assert effects == sorted(effects)
+
+
+@pytest.mark.parametrize(
+    "name", ["failures, 2%, action logged at 5%", "failures, 0.5%, action logged at 10%"]
+)
+def test_with_rare_failures_the_promised_effect_passes_in_80_percent(name):
+    # The forecast once knew less than the verdict, and 53% and 46% of such logs passed. Chance
+    # alone moves the share in 150 logs by up to 9 points.
+    judged = [LOGS[name].judged(seed, (REFERENCE,))[0] for seed in range(150)]
+    assert 0.71 <= np.mean([least < promised for promised, least in judged]) <= 0.89
 
 
 def test_a_good_log_is_ready_and_spends_nothing(files, tmp_path, capsys, monkeypatch):
@@ -94,6 +112,19 @@ def test_a_small_log_says_how_much_is_needed(files, tmp_path):
     guard = next(m for m in result["metrics"] if m["name"] == "complained")
     assert guard["decisions_needed"] > 1500
     assert result["level"] == "weak"
+
+
+def test_a_log_of_the_size_it_asks_for_is_enough(tmp_path):
+    def check(n):
+        logs, _, path = write_demo("better", tmp_path, n)
+        metrics = check_log(logs, load_policy(path))["metrics"]
+        return next(m for m in metrics if m["name"] == "complained")
+
+    small = check(1500)
+    assert small["decisions_needed"] > 1500
+    large = check(small["decisions_needed"])
+    reach = next(d["effect"] for d in large["detectable"] if d["share"] == 0.5)
+    assert reach == pytest.approx(-large["min_improvement"], rel=0.2)
 
 
 def test_missing_columns_and_bad_rows_are_refused(files, tmp_path):
