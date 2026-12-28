@@ -54,8 +54,8 @@ What was wrong, and who is affected:
   approval with such a limit can no longer start a rollout, and a re-check with one can still block but not approve.
 - **Nothing said that a model must be judged on decisions it did not learn from.** A model that learned from the same log
   looks good by luck, so a harmful one can be approved, and no check can see it. The program does not decide differently
-  now, but `hindsight check`, the New evaluation page and the guides say it. If an approved model had learned from its
-  log, judge it again on other decisions.
+  now, but `hindsight check`, the New evaluation page, every approval and the guides say it. If an approved model had
+  learned from its log, judge it again on other decisions.
 - **The order of live numbers was not explained.** If you send totals to a rollout without one of our reporters, they must
   follow the order of the rollout's metrics. In another order a harmful model can complete, and no check can see it. The
   guide, the API description and `hindsight rollout observe --help` now say it. The reporters go by name and were right.

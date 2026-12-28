@@ -26,6 +26,8 @@ const FAILED = {
   "Candidate budget": ["Too many models were tried on this log",
     "Trying again and again passes a bad model by luck. Collect a new log."],
 };
+/** Shown with every approval, in the same words as in export.py. */
+export const UNSEEN = "This approval counts only if the new model did not learn from this log. The files cannot show that, so ask whoever trained it.";
 export const checkTitle = (c) => (c.passed ? c.name : FAILED[c.name]?.[0] ?? c.name);
 
 export function nextSteps(item) {

@@ -22,7 +22,7 @@ from .data import file_sha256
 from .database import DatabaseInUse, DatabaseUnavailable, engine_of, is_address
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
-from .export import report_html, report_markdown
+from .export import UNSEEN, report_html, report_markdown
 from .limits import better
 from .opinions import METHODS
 from .preflight import check_log
@@ -60,6 +60,8 @@ class _Parser(argparse.ArgumentParser):
 def _print(report: dict[str, Any]) -> None:
     print(f"\n{report['verdict'].replace('_', ' ').upper()}  {report['name']}")
     print(f"{report['summary']}\n")
+    if report["verdict"] == "approve":
+        print(f"{UNSEEN}\n")
     print(f"Improvement per decision (positive is better), {report['confidence']:.1%} interval")
     for m in report["metrics"]:
         e = m["dr"]

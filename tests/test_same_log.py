@@ -11,6 +11,7 @@ import pytest
 from hindsight import service
 from hindsight.cli import main
 from hindsight.demo import write_demo
+from hindsight.export import UNSEEN
 from hindsight.store import Store
 
 ROOT = Path(__file__).parents[1]
@@ -75,6 +76,21 @@ def test_the_check_says_it_before_there_is_a_verdict(tmp_path, capsys):
     logs, _, policy = write_demo("better", tmp_path)
     assert main(["check", "--logs", str(logs), "--policy", str(policy)]) == 0
     assert "did not learn from" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("kind", "said"), [("better", True), ("worse", False)])
+def test_every_approval_says_it(tmp_path, capsys, kind, said):
+    """Whoever only reads the result, such as a colleague who must agree, sees it too."""
+    logs, candidate, policy = write_demo(kind, tmp_path)
+    given = ["--logs", str(logs), "--candidate", str(candidate), "--policy", str(policy)]
+    given += ["--db", str(tmp_path / "a.db"), "--report"]
+    for name in ("report.md", "report.html"):
+        assert main(["evaluate", *given, str(tmp_path / name)]) == (0 if said else 1)
+        assert (UNSEEN in capsys.readouterr().out) is said
+        text = (tmp_path / name).read_text(encoding="utf-8").replace("\\", "")  # Markdown escapes
+        assert (UNSEEN in text) is said
+    page = (ROOT / "src/hindsight/static/advice.js").read_text(encoding="utf-8")
+    assert UNSEEN in page  # the report page says it in the same words
 
 
 @pytest.mark.parametrize(
