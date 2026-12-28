@@ -1,0 +1,122 @@
+{
+ "script": "open_bandit.py",
+ "version": "2.9.0",
+ "code": "fcaf4971f476",
+ "candidate_budget": 1,
+ "results": [
+  {
+   "campaign": "men",
+   "log": "random",
+   "candidate": "bts",
+   "decisions": 450061,
+   "logged_rate": 0.005137081417852247,
+   "predicted": 0.006364151350839406,
+   "actual": 0.006756173170061205,
+   "predicted_lift": 0.0012270699329871597,
+   "low": 0.0007469753154612725,
+   "high": 0.0017539151666402777,
+   "actual_lift": 0.001619091752208958,
+   "actual_lift_se": 0.00015001180915741712,
+   "gap_z": -1.3307566427903474,
+   "effective_sample": 83528.57421529228,
+   "verdict": "approve",
+   "failed_checks": []
+  },
+  {
+   "campaign": "men",
+   "log": "bts",
+   "candidate": "random",
+   "decisions": 4077727,
+   "logged_rate": 0.006742727014339116,
+   "predicted": 0.004977303649907527,
+   "actual": 0.005124197205424894,
+   "predicted_lift": -0.0017654233644315894,
+   "low": -0.002339592315112776,
+   "high": 0.1244977821676948,
+   "actual_lift": -0.0016185298089142226,
+   "actual_lift_se": 0.00014934037278826155,
+   "gap_z": -0.3930552409056819,
+   "effective_sample": 1513.0915423716276,
+   "verdict": "insufficient_evidence",
+   "failed_checks": [
+    "Propensities match reality: Actions taken more or less often than logged: 19 (0.88x). If rules sometimes make an action impossible, set evidence.restricted_actions."
+   ]
+  },
+  {
+   "campaign": "women",
+   "log": "random",
+   "candidate": "bts",
+   "decisions": 859259,
+   "logged_rate": 0.004798320413286331,
+   "predicted": 0.006651848658859082,
+   "actual": 0.006387197201927665,
+   "predicted_lift": 0.0018535282455727506,
+   "low": 0.001480621638997718,
+   "high": 0.002263648955494371,
+   "actual_lift": 0.001588876788641334,
+   "actual_lift_se": 9.935264617602497e-05,
+   "gap_z": 1.1600719899258949,
+   "effective_sample": 147536.15855822517,
+   "verdict": "approve",
+   "failed_checks": []
+  },
+  {
+   "campaign": "women",
+   "log": "bts",
+   "candidate": "random",
+   "decisions": 7765497,
+   "logged_rate": 0.006379372756180319,
+   "predicted": 0.004519237266890064,
+   "actual": 0.004815026862598819,
+   "predicted_lift": -0.0018601354892902556,
+   "low": -0.002127254344182951,
+   "high": 0.02324476333697336,
+   "actual_lift": -0.0015643458935815004,
+   "actual_lift_se": 9.929864327858955e-05,
+   "gap_z": -1.5910880179065425,
+   "effective_sample": 6008.643825125903,
+   "verdict": "insufficient_evidence",
+   "failed_checks": [
+    "Propensities match reality: Actions taken more or less often than logged: 2 (0.95x). If rules sometimes make an action impossible, set evidence.restricted_actions."
+   ]
+  },
+  {
+   "campaign": "all",
+   "log": "random",
+   "candidate": "bts",
+   "decisions": 1365855,
+   "logged_rate": 0.0034586394602648157,
+   "predicted": 0.0049608925387939805,
+   "actual": 0.0049523303898701115,
+   "predicted_lift": 0.0015022530785291648,
+   "low": 0.0011808817243995709,
+   "high": 0.0018652291786967557,
+   "actual_lift": 0.0014936909296052957,
+   "actual_lift_se": 6.641922725564773e-05,
+   "gap_z": 0.04372931403130906,
+   "effective_sample": 166742.47998339092,
+   "verdict": "approve",
+   "failed_checks": []
+  },
+  {
+   "campaign": "all",
+   "log": "bts",
+   "candidate": "random",
+   "decisions": 12357200,
+   "logged_rate": 0.004953225649823585,
+   "predicted": 0.003337623965951545,
+   "actual": 0.0034693344451502445,
+   "predicted_lift": -0.00161560168387204,
+   "low": -0.0018474935380566877,
+   "high": 0.005812439420746989,
+   "actual_lift": -0.0014838912046733405,
+   "actual_lift_se": 6.631417993191862e-05,
+   "gap_z": -0.861331869687353,
+   "effective_sample": 19909.59557403554,
+   "verdict": "insufficient_evidence",
+   "failed_checks": [
+    "Propensities match reality: Actions taken more or less often than logged: 56 (0.64x). If rules sometimes make an action impossible, set evidence.restricted_actions."
+   ]
+  }
+ ]
+}

@@ -38,8 +38,8 @@ log, Hindsight predicted the click rate of the other:
 | Women | 0.48% | 0.67% | 0.64% | Approve |
 | All | 0.35% | 0.50% | 0.50% | Approve |
 
-The real improvement always fell inside the predicted interval. This was measured before version 2.9.0, with one
-candidate per log. The stricter new version may judge differently. [More tests](docs/EVIDENCE.md)
+The real improvement always fell inside the predicted interval. Measured with version 2.9.0 and one candidate per log.
+[More tests](docs/EVIDENCE.md)
 
 ## See it in your browser
 

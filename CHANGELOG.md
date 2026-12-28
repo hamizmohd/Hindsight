@@ -44,8 +44,8 @@ What was wrong, and who is affected:
 New or clearer:
 
 - The README gives the measured error rates, and a test fails if they differ from the saved results in
-  `benchmarks/results/`. Several claims were too strong and are corrected: the limit on candidates is a guard, not a
-  lock.
+  `benchmarks/results/`. The fashion site and the email experiment were measured again, and no verdict changed.
+- Several claims were too strong and are corrected: the limit on candidates is a guard, not a lock.
 - The GitHub Action warns when it starts with a new database, because the limit on candidates then counts from zero.
 - [SCOPE.md](docs/SCOPE.md) says what is core and what is extra. There is a guide for contributors, a security policy,
   and [a guide for a four-week trial](docs/pilot/pilot-guide.md).
