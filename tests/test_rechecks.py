@@ -174,6 +174,42 @@ def test_judging_the_old_log_again_does_not_lift_a_block(store, files, series):
     assert good != newest
 
 
+def restart(store, series, evaluation=None):
+    rechecks.stop(store, series["id"], "ana")
+    return rechecks.start(store, evaluation or series["evaluation_id"], "ana")
+
+
+def test_an_old_log_in_a_new_series_does_not_lift_a_block(store, files, series):
+    good, _ = again(store, files, series, "good")
+    again(store, files, series, "aged")
+    second = restart(store, series)
+    copy, report = again(store, files, second, "good")  # the folder still holds the old logs
+    assert report["verdict"] == "approve"
+    for run in (series["evaluation_id"], good, copy):
+        with pytest.raises(Conflict, match="re-check 'aged' blocked"):
+            service.start_rollout(store, run, {"decisions_per_unit": 3}, "ana")
+    again(store, files, second, "good2")
+    assert service.start_rollout(store, copy, {"decisions_per_unit": 3}, "ana")
+
+
+def test_an_old_log_in_a_new_series_does_not_block_again(store, files, series):
+    again(store, files, series, "aged")
+    again(store, files, series, "good2")
+    _, report = again(store, files, restart(store, series), "aged")
+    assert report["verdict"] == "block"
+    first = series["evaluation_id"]
+    assert service.start_rollout(store, first, {"decisions_per_unit": 3}, "ana")
+
+
+def test_a_block_counts_in_every_series_of_the_model(store, files, series):
+    again(store, files, series, "good")
+    by_hand, _ = judge(store, files, "good")
+    again(store, files, restart(store, series, by_hand), "aged")
+    for run in (series["evaluation_id"], by_hand):
+        with pytest.raises(Conflict, match="re-check 'aged' blocked"):
+            service.start_rollout(store, run, {"decisions_per_unit": 3}, "ana")
+
+
 PLAN = {"decisions_per_unit": 3, "stages": [0.5]}
 AFTER_HARM = "rolled back on live traffic"
 
