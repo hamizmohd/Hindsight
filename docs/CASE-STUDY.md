@@ -14,6 +14,8 @@ overlap, returning users, wrong probabilities, outdated logs, and trying many mo
 Hindsight is built around the second half of that sentence. The estimator is textbook material. The
 work went into knowing when not to answer.
 
+Tests 1 and 2 were measured again with version 2.9.0, with one candidate per log. No verdict changed.
+
 ## Test 1: a fashion site's own logs
 
 ZOZOTOWN ran two recommendation policies side by side for a week and published the logs: one random, one

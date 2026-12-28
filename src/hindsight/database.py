@@ -124,7 +124,7 @@ def engine_of(target: Path | str) -> Engine:
         from .postgres import Postgres
     except ImportError as exc:
         raise ContractError(
-            "PostgreSQL needs its driver: pip install 'hindsight[postgres]'"
+            "PostgreSQL needs its driver: pip install 'hindsight-gate[postgres]'"
         ) from exc
     return Postgres(str(target))
 

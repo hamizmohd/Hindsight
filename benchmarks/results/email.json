@@ -1,0 +1,72 @@
+{
+ "script": "email_experiment.py",
+ "version": "2.9.0",
+ "code": "fcaf4971f476",
+ "splits": 25,
+ "candidate_budget": 1,
+ "results": [
+  {
+   "rule": "Nobody gets an email",
+   "today": 0.14662264993459653,
+   "predicted": 0.10582821639654481,
+   "actual": 0.10639235334700016,
+   "within_90": 0.8,
+   "verdicts": {
+    "block": 25
+   }
+  },
+  {
+   "rule": "Men's email to everyone",
+   "today": 0.14662264993459653,
+   "predicted": 0.18259946719162243,
+   "actual": 0.18285701746846209,
+   "within_90": 0.92,
+   "verdicts": {
+    "approve": 25
+   }
+  },
+  {
+   "rule": "Women's email to everyone",
+   "today": 0.14662264993459653,
+   "predicted": 0.15125785350163323,
+   "actual": 0.15157799728985757,
+   "within_90": 0.8,
+   "verdicts": {
+    "insufficient_evidence": 12,
+    "approve": 13
+   }
+  },
+  {
+   "rule": "Match past purchases",
+   "today": 0.14662264993459653,
+   "predicted": 0.18395494587661193,
+   "actual": 0.18450310888154933,
+   "within_90": 1.0,
+   "verdicts": {
+    "approve": 25
+   }
+  },
+  {
+   "rule": "Only recent customers",
+   "today": 0.14662264993459653,
+   "predicted": 0.1528183593374514,
+   "actual": 0.15232000810117005,
+   "within_90": 0.92,
+   "verdicts": {
+    "approve": 20,
+    "insufficient_evidence": 5
+   }
+  },
+  {
+   "rule": "Deliberately mismatched",
+   "today": 0.14662264993459653,
+   "predicted": 0.14990237481664376,
+   "actual": 0.14988237229680754,
+   "within_90": 0.84,
+   "verdicts": {
+    "insufficient_evidence": 18,
+    "approve": 7
+   }
+  }
+ ]
+}

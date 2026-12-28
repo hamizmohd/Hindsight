@@ -146,6 +146,113 @@ def test_a_newer_block_holds_the_rollout(store, files, series):
     assert rechecks.about(store, series["evaluation_id"])["blocked_by"] is None
 
 
+def verdict_of(store, run, verdict):
+    """Another answer than the log gave, to test only what follows from it."""
+    with store.write() as db:
+        db.execute("UPDATE evaluations SET verdict = ? WHERE id = ?", (verdict, run))
+
+
+def test_a_check_that_cannot_tell_does_not_lift_a_block(store, files, series):
+    again(store, files, series, "aged")
+    unsure, _ = again(store, files, series, "good")
+    verdict_of(store, unsure, "insufficient_evidence")
+    with pytest.raises(Conflict, match="re-check 'aged' blocked"):
+        service.start_rollout(store, series["evaluation_id"], {"decisions_per_unit": 3}, "ana")
+    assert rechecks.about(store, series["evaluation_id"])["blocked_by"]["batch"] == "aged"
+
+
+def test_judging_the_old_log_again_does_not_lift_a_block(store, files, series):
+    good, _ = again(store, files, series, "good")
+    again(store, files, series, "aged")
+    for which in ("first", "good"):  # the same model on a log that it already passed
+        copy, report = judge(store, files, which)
+        assert report["verdict"] == "approve"
+        with pytest.raises(Conflict, match="re-check 'aged' blocked"):
+            service.start_rollout(store, copy, {"decisions_per_unit": 3}, "ana")
+    newest, _ = again(store, files, series, "good2")
+    assert service.start_rollout(store, copy, {"decisions_per_unit": 3}, "ana")
+    assert good != newest
+
+
+PLAN = {"decisions_per_unit": 3, "stages": [0.5]}
+AFTER_HARM = "rolled back on live traffic"
+
+
+def roll_out(store, run):
+    return service.start_rollout(store, run, PLAN, "ana")["id"]
+
+
+def harm(store, rollout):
+    def arm(complained):
+        return {"count": 5000, "total": [1000.0, complained], "total_squares": [1000.0, complained]}
+
+    seen = service.observe(store, rollout, "harm", arm(2000.0), arm(100.0), "ana")
+    assert seen["state"] == "rolled_back"
+
+
+def refused_after_harm(store, run):
+    with pytest.raises(Conflict, match=AFTER_HARM):
+        roll_out(store, run)
+    return rechecks.about(store, run)["rolled_back"]
+
+
+def test_a_model_that_did_harm_needs_a_newer_log(store, files):
+    first, _ = judge(store, files, "first")
+    before, _ = judge(store, files, "first")  # the same log and model, judged before the harm
+    assert rechecks.about(store, before)["rolled_back"] is None
+    rollout = roll_out(store, first)
+    harm(store, rollout)
+    after, report = judge(store, files, "first")
+    assert report["verdict"] == "approve"
+    for run in (before, after):
+        assert refused_after_harm(store, run)["id"] == rollout
+    newer, _ = judge(store, files, "good")
+    assert rechecks.about(store, newer)["rolled_back"] is None
+    assert roll_out(store, newer)
+    assert store.verify()["ok"], store.verify()["message"]
+
+
+def test_harm_counts_for_every_log_of_the_series(store, files, series):
+    good, _ = again(store, files, series, "good")
+    harm(store, roll_out(store, good))
+    for run in (series["evaluation_id"], judge(store, files, "good")[0]):
+        refused_after_harm(store, run)
+    newest, _ = again(store, files, series, "good2")
+    assert roll_out(store, newest)
+
+
+def test_a_log_from_before_the_harm_is_not_newer(store, files, series):
+    rollout = roll_out(store, series["evaluation_id"])
+    good, _ = again(store, files, series, "good")  # approved while the model still seemed fine
+    harm(store, rollout)
+    refused_after_harm(store, good)
+    refused_after_harm(store, judge(store, files, "good")[0])
+
+
+def test_harm_after_the_newest_approval_counts_again(store, files, series):
+    harm(store, roll_out(store, series["evaluation_id"]))
+    good, _ = again(store, files, series, "good")
+    harm(store, roll_out(store, good))
+    refused_after_harm(store, judge(store, files, "good")[0])
+
+
+def test_only_harm_asks_for_a_newer_log(store, files, tmp_path):
+    first, _ = judge(store, files, "first")
+    service.abort(store, roll_out(store, first), "the router was wrong", "ana")
+    second, _ = judge(store, files, "first")  # a person stopped it, not the results
+    harm(store, roll_out(store, second))
+    # Another model on the same log is not the one that did harm.
+    logs, candidate = files["first"]
+    rows = candidate.read_text("utf-8").splitlines()
+    cells = rows[1].split(",")
+    cells[-1], cells[-2] = cells[-2], cells[-1]
+    other = tmp_path / "other.csv"
+    other.write_text("\n".join([rows[0], ",".join(cells), *rows[2:]]) + "\n", "utf-8")
+    job = service.prepare(store, logs, other, files["policy"], "api", actor="ana")
+    assert service.execute(store, job)["verdict"] == "approve"
+    assert roll_out(store, job.run)
+
+
 def test_a_confirmed_model_asks_for_no_new_approval(store, files, series):
     with store.write() as db:
         db.execute("UPDATE projects SET approvals_needed = 1")

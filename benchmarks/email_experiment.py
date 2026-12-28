@@ -5,16 +5,18 @@ can therefore be replayed. We predict each rule from half the customers, then co
 other half really did when chance gave them the action the rule would have picked.
 Data: Kevin Hillstrom's MineThatData challenge (2008), 4 MB, http://www.minethatdata.com
 
-    python benchmarks/email_experiment.py hillstrom.csv
+    python benchmarks/email_experiment.py hillstrom.csv --json benchmarks/results/email.json
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import math
-import sys
+from pathlib import Path
 
 import numpy as np
+from saving import save
 
 from hindsight.config import Metric, ReleasePolicy, Statistics
 from hindsight.data import ArraySource, Batch, hash_ints
@@ -25,7 +27,11 @@ SPLITS = 25
 
 
 def main() -> None:
-    with open(sys.argv[1], encoding="utf-8") as f:
+    p = argparse.ArgumentParser()
+    p.add_argument("data", type=Path)
+    p.add_argument("--json", type=Path, help="save the results here")
+    a = p.parse_args()
+    with open(a.data, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
 
     def col(name: str) -> np.ndarray:
@@ -56,7 +62,7 @@ def main() -> None:
         f"{'rule':<28}{'today':>8}{'predicted':>11}{'actual':>8}{'gap in SE':>11}"
         f"{'within 90%':>12}  verdicts"
     )
-    everything = []
+    everything, results = [], []
     for name, choice in rules.items():
         out = []
         for seed in range(SPLITS):
@@ -81,15 +87,28 @@ def main() -> None:
         everything.extend(z)
         verdicts = [o[4] for o in out]
         counts = ", ".join(f"{v} {verdicts.count(v)}" for v in dict.fromkeys(verdicts))
-        today, predicted, actual = (np.mean([o[k] for o in out]) for k in range(3))
+        today, predicted, actual = (float(np.mean([o[k] for o in out])) for k in range(3))
+        within = float(np.mean(np.abs(z) < 1.645))
+        results.append(
+            {
+                "rule": name,
+                "today": today,
+                "predicted": predicted,
+                "actual": actual,
+                "within_90": within,
+                "verdicts": {v: verdicts.count(v) for v in dict.fromkeys(verdicts)},
+            }
+        )
         print(
             f"{name:<28}{today:>8.4f}{predicted:>11.4f}{actual:>8.4f}{z.mean():>+11.2f}"
-            f"{np.mean(np.abs(z) < 1.645):>12.0%}  {counts}"
+            f"{within:>12.0%}  {counts}"
         )
     print(
         f"\nAll: gap spread {np.std(everything):.2f} standard errors; "
         f"{np.mean(np.abs(everything) < 1.645):.0%} within the 90% range"
     )
+    budget = policy.statistics.candidate_budget
+    save(a.json, "email_experiment.py", results, splits=SPLITS, candidate_budget=budget)
 
 
 if __name__ == "__main__":

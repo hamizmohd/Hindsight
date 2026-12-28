@@ -1,7 +1,58 @@
 # Changelog
 
-## Unreleased
+## 2.9.0 (28 December 2026)
 
+**Before you upgrade, stop every server and back up your database.** It moves to version 13 when 2.9.0 first opens it,
+and 2.8.0 cannot open it afterwards. Update the server first, then the routers.
+
+**Judge your logs again** if you approved a model with rare failures, costs, revenue, ranked lists or many decisions
+per user, or if you chose a winner with `hindsight compare`. Your saved verdicts stay as they are, and
+`hindsight replay` finds other numbers for them, because the calculation changed.
+
+What was wrong, and who is affected:
+
+- **Models were approved too easily when failures are rare, costs vary a lot or users return often.** Exactly at the
+  limit, up to 33% of such logs led to an approval, where 5% is promised. Every interval now allows for how small its
+  error looks in a lucky log. Some sound models need more data for an approval, above all when a few costs are huge.
+- **This is not solved for every log with costs or revenue.** In 8 of 98 hard cases, 11% to 20% of the verdicts are
+  still wrong, because amounts are larger, or vary more, under an action that the log rarely shows. Log such an action
+  more often before you judge it, or set a stricter limit. No such case was found with yes/no results.
+- **`hindsight compare` could name a lucky model the winner.** With rare failures this happened in about 7% of logs
+  between two equal models. It is now 2%.
+- **Sound models were blocked because of rare successes.** With 20 groups and rare conversions, this happened in half
+  of the logs.
+- **`hindsight check` promised too much.** It says which effect would pass in 80% of the logs, but with 0.5% failures
+  as few as 26% passed. Now about 80% do. It names larger effects than before, and asks for more decisions.
+- **A rollout went on although the new model could not be reached.** The current model answered instead, so a dead
+  model looked fine. This affects everyone who uses `hindsight route` or the nginx settings. A rollout now neither
+  advances nor completes while more than 5% of the requests to the new model fail (`max_fallback_share`). An alert
+  goes out. Before each step it waits until its routers know what became of their requests, and then goes on by
+  itself. Other routers and proxies cannot tell; the page then says "Not measured". **With nginx, copy the settings
+  again.**
+- **Harm that begins late in a rollout showed slowly.** In one simulated case it is now found after 9,000 users
+  instead of 40,000. Harm from the start is found slightly later.
+- **A scheduled re-check could lift a block by mistake.** If a re-check blocked a model, and the next one had too
+  little evidence, the older approval counted again and a new rollout could start. Judging the old log again had the
+  same effect. The block now stays until a newer log approves the model. If you use the folder for re-checks, look at
+  models that were blocked there and have a rollout.
+- **A model that did harm on live traffic could go live again without new evidence.** After a rollback, judging it on
+  the same log once more gave a new approval, and a new rollout could start. It now needs an approval on a log that was
+  first judged after the rollback. This also holds for rollbacks from before the upgrade. A rollout that a person
+  stopped can start again as before. If you start rollouts by script, expect this refusal.
+- **Approvals by people who signed in with a company account were never counted.** With required approvals, only
+  access keys counted, so the rollout could not start.
+- The Java, JavaScript and Go routers could report once more after they were closed. The server then took them for
+  alive, and later called them silent.
+- The line that installs the PostgreSQL driver named the wrong package. It is `hindsight-gate[postgres]`.
+
+New or clearer:
+
+- The README gives the measured error rates, and a test fails if they differ from the saved results in
+  `benchmarks/results/`. The fashion site and the email experiment were measured again, and no verdict changed.
+- Several claims were too strong and are corrected: the limit on candidates is a guard, not a lock.
+- The GitHub Action warns when it starts with a new database, because the limit on candidates then counts from zero.
+- [SCOPE.md](docs/SCOPE.md) says what is core and what is extra. There is a guide for contributors, a security policy,
+  and [a guide for a four-week trial](docs/pilot/pilot-guide.md).
 - **An example anyone can open**, without installing anything: the real dashboard, recorded with simulated customers.
   `python examples/online/build.py` records it, and GitHub Pages publishes it with every change of `main`.
 - Installing takes two commands and no longer needs Git.

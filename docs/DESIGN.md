@@ -327,8 +327,13 @@ by that report. Users behind the results were routed before, so their requests a
 again without new results. The wait begins only once in a step, so frequent results cannot prolong it. It ends without
 a router that falls silent, and after two minutes in any case. Routers that cannot tell are not waited for.
 
-Harm beyond the limit rolls back at once, and that is final. Moving up a stage always needs a person
-or your own automation to ask for it.
+Harm beyond the limit rolls back at once, and that is final. The same model can start another rollout only after an
+approval on a log that Hindsight first judged after the rollback: live traffic showed what the older logs did not. This
+also holds for copies of an evaluation and for the logs of its re-checks. A rollout that a person stopped does not count
+as harm. Moving up a stage always needs a person or your own automation to ask for it.
+
+This is a guard, not a lock. Hindsight knows when it first judged a log, not when the log was collected. A log with
+some rows removed, or an old one that it has never seen, counts as newer.
 
 ## After the rollout
 
@@ -385,8 +390,9 @@ Measured with 24 re-checks of 10,000 decisions each, α = 5%, 1,000 models
 With rare failures, many decisions per user or rare conversions, at most 1.6% were ever wrongly approved and 1.4% ever
 wrongly blocked (500 models each). As before, a slight decline can stay unseen. Larger logs help most.
 
-A newer block stops an older approval from starting a rollout. It does not stop a rollout that already runs, because
-there live users are compared directly.
+A newer block stops an older approval from starting a rollout, until a still newer log approves the model. One that cannot
+tell lifts nothing, and judging an old log again is as old as that log's first verdict. A rollout that already runs goes
+on, because there live users are compared directly.
 
 ## Two databases, one set of rules
 
@@ -462,12 +468,14 @@ A verdict says that the numbers are good enough. Whether to act on them can need
 
 - The number is a setting of the project, which only admins change. It applies to every model that has not started
   its rollout yet.
-- Only a personal access key counts. `local`, `cli` and the shared token are open to several people.
+- Only a personal access key or a company account counts. `local`, `cli` and the shared token are open to several
+  people.
 - If a model was submitted under one of those names, one more approval is needed, since an approver may have been the
   submitter.
-- Approvals of a revoked key do not count. The check, the start of the rollout and its audit event are one
-  transaction, and the event names the approvers.
-- The setting is refused if too few people have keys to ever meet it. Demos are exempt, as they move no traffic.
+- Approvals of a revoked key or a blocked person do not count. The check, the start of the rollout and its audit event
+  are one transaction, and the event names the approvers.
+- The setting is refused if too few people have a key or have signed in to ever meet it. Demos are exempt, as they move
+  no traffic.
 
 What it cannot stop: one person who holds two keys, an admin who turns the setting off (the audit trail shows it), a
 model submitted to a project that asks for less, or someone who can write to the database file. On a computer

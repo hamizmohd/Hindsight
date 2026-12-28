@@ -5,7 +5,7 @@ ZOZOTOWN ran two policies side by side for a week, uniform random and Bernoulli 
 look up what really happened. Data: https://research.zozo.com/data.html
 
     python benchmarks/open_bandit.py cache --zip open_bandit_dataset.zip --cache data/obd
-    python benchmarks/open_bandit.py run --cache data/obd
+    python benchmarks/open_bandit.py run --cache data/obd --json benchmarks/results/open-bandit.json
 """
 
 from __future__ import annotations
@@ -23,12 +23,14 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
+from saving import save
 
 from hindsight.config import Evidence, Metric, ReleasePolicy, Statistics
 from hindsight.data import Batch, hash_ints
 from hindsight.gate import evaluate
 
 CAMPAIGNS = ("men", "women", "all")
+BUDGET = 1  # candidates that one log may judge
 MINUTE = 60_000_000  # microseconds
 
 
@@ -128,7 +130,7 @@ def run_one(job: tuple[str, str, str]) -> dict:
     policy = ReleasePolicy(
         name=f"{campaign}: {target} judged from {logged}",
         metrics=(Metric(name="click", role="primary", min_improvement=0.0),),
-        statistics=Statistics(candidate_budget=1),
+        statistics=Statistics(candidate_budget=BUDGET),
         evidence=Evidence(),
     )
     report = evaluate(BanditSource(log, table, first), policy)
@@ -161,6 +163,7 @@ def main() -> None:
     p.add_argument("--zip")
     p.add_argument("--cache", default="data/obd")
     p.add_argument("--workers", type=int, default=3)
+    p.add_argument("--json", type=Path, help="save the results here")
     a = p.parse_args()
     if a.command == "cache":
         Path(a.cache).mkdir(parents=True, exist_ok=True)
@@ -170,9 +173,12 @@ def main() -> None:
                 print(line, flush=True)
         return
     jobs = [(a.cache, pol, c) for c in CAMPAIGNS for pol in ("random", "bts")]
+    results = []
     with ProcessPoolExecutor(a.workers) as pool:
         for r in pool.map(run_one, jobs):
             print(json.dumps(r, indent=1), flush=True)
+            results.append(r)
+    save(a.json, "open_bandit.py", results, candidate_budget=BUDGET)
 
 
 if __name__ == "__main__":

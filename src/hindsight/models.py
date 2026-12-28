@@ -24,6 +24,7 @@ EVENTS = (
     "rollout.started",
     "rollout.advanced",
     "rollout.split_mismatch",
+    "rollout.unreachable",
     "rollout.rolled_back",
     "rollout.completed",
     "rollout.aborted",

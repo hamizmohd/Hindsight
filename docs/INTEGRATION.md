@@ -185,7 +185,7 @@ looking. A log allows three candidates by default, so do not spend them on exper
     path: hindsight.db
     key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
     restore-keys: hindsight-
-- uses: hamizmohd/Hindsight@v2.8.0   # or a path to a checkout of this repository
+- uses: hamizmohd/Hindsight@v2.9.0   # or a path to a checkout of this repository
   with:
     logs: log.parquet
     candidate: candidate.parquet
@@ -270,7 +270,7 @@ model. Report exactly the requests that have this header. `--user-cookie` reads 
 
 | What happens | What the router does |
 |---|---|
-| Rollout rolled back or aborted | Everyone gets the current model, for good |
+| Rollout rolled back or aborted | Everyone gets the current model, for good. After a rollback, the same model needs an approval on a newer log before another rollout |
 | Rollout completed | Everyone gets the new model, also without Hindsight |
 | No usable answer from Hindsight for 60 seconds (`--max-age`) | Everyone gets the current model until it answers again |
 | Started while Hindsight is down | The same |
@@ -438,8 +438,9 @@ it with `--folder offers`. Each log is then a folder of its own:
 
 What follows from a re-check:
 
-- **If the newest one blocks the model, no earlier approval can start a rollout.** Rollouts that already run are not
-  touched, because live results tell more than a log.
+- **If one blocks the model, it cannot start a rollout until a newer one approves it.** A re-check that cannot tell does
+  not lift the block, and neither does judging an old log again. Rollouts that already run are not touched, because live
+  results tell more than a log.
 - An alert goes out for every result, for a log that cannot be used, and when no new log came in time plus one day.
 - Judging often does not lead to a wrong answer by luck: each re-check may spend a smaller part of the allowed error.
   Later ones therefore need somewhat clearer evidence. A log counts once, also under another name.

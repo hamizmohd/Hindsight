@@ -11,6 +11,10 @@ ZOZOTOWN, a fashion site, ran two recommendation policies side by side and publi
 In the opposite direction, with up to 12.4 million decisions, the estimates were also within 1.6 standard errors of the
 truth, but the gate gave no verdict: some items were shown 5% to 36% less often than the logged probabilities said.
 
+This test and the email experiment below were measured with version 2.9.0 and one candidate per log. No verdict differs
+from 2.8.0, but the intervals are wider. In the opposite direction they now reach far above zero, because the log rarely
+shows some items. Even with correct probabilities, 2.9.0 would not call the random policy worse there; 2.8.0 would have.
+
 ## On a real email experiment
 
 64,000 customers were randomly sent one of two emails or none. For six different targeting rules, Hindsight saw half of
