@@ -3,8 +3,8 @@ import { checkTitle, nextSteps, UNSEEN, warnings } from "./advice.js";
 import { miniInterval, miniScales, weightChart } from "./charts.js";
 import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, loading, outcome, pageHead, roleText, section,
   status, table, tabs, toast, verdictTone, verdictWord, when } from "./dom.js";
-import { count, counted, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
-import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection, unprovenGroups } from "./report-parts.js";
+import { count, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
+import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection, smallGroups, unprovenGroups } from "./report-parts.js";
 import { approvalCount, EFFECT, effect, modelHref, policyHref, results, rolloutHref } from "./shared.js";
 import { recheckNotes, strictness } from "./rechecks.js";
 import { saveForm } from "./view-policy.js";
@@ -176,7 +176,7 @@ function worst(r, read, hurt, open) {
   if (r.checks.some((c) => !c.passed)) return null;
   const all = (r.segments ?? []).flatMap((g) => g.metrics
     .filter((m) => m.outcome !== "not_judged" && isNum(m.limit)).map((m) => ({ g, m })));
-  const small = (r.segments ?? []).filter((g) => g.metrics.some((m) => m.outcome === "not_judged" && isNum(m.limit))).length;
+  const small = smallGroups(r);
   if (!all.length) return null;
   const room = ({ m }) => (m.low - m.limit) / (m.high - m.low || 1);
   const rest = all.filter((x) => !hurt.some((h) => h.m === x.m)).sort((a, b) => room(a) - room(b));
@@ -185,7 +185,7 @@ function worst(r, read, hurt, open) {
   return section(hurt.length ? "Groups beyond their limit" : unsure ? "Groups not proven safe" : "Groups closest to their limit",
     (hurt.length ? "Worst first." : unsure ? "No harm is proven, but it cannot be ruled out for all of them." : "Every group that could be judged stays within its limit.") +
     (unsure ? ` Not proven safe: ${unproven.join(", ")}.` : "") +
-    (small ? ` ${counted(small, "group")} could not be judged in full, so harm there would go unseen.` : ""),
+    (small.length ? ` Too little evidence to judge in full, so harm there can go unseen: ${small.join(", ")}.` : ""),
     results("Groups", [{ label: "Group", row: true }, { label: "Metric" }, { label: "Decisions", num: true }, ...EFFECT],
       [...hurt, ...rest].slice(0, 5).map(({ g, m }) => {
       const say = read({ ...r.metrics.find((x) => x.name === m.name), min_improvement: m.limit }, [m.estimate, m.low, m.high]);

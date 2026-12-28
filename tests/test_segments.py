@@ -226,7 +226,7 @@ def test_uncertain_groups_never_block_but_are_counted():
     assert "2 of 2 judged groups are unproven" in report.summary
 
 
-def one_harmed(seed, then=0.6235):
+def one_harmed(seed, then=0.6235, minimum=500):
     """The average gains, and one group in ten loses 15 points where 6 are allowed."""
     rng = np.random.default_rng(seed)
     n = 6_000
@@ -249,7 +249,7 @@ def one_harmed(seed, then=0.6235):
                 name="solved", role="primary", min_improvement=-0.03, segment_min_improvement=-0.06
             ),
         ),
-        segments=Segments(columns=("g",)),
+        segments=Segments(columns=("g",), min_decisions=minimum),
     )
     return evaluate(ArraySource(data), policy)
 
@@ -294,6 +294,7 @@ def test_the_page_names_every_unproven_group_and_says_what_to_do(tmp_path):
         return {"column": "tier", "value": value, "metrics": [metric]}
 
     many = [group(f"t{i}", "uncertain", 0.0) for i in range(12)]
+    many += [group("tiny", "not_judged", 0.0), group("bad", "not_judged", -0.4, True)]
     report = {
         "verdict": "insufficient_evidence",
         "checks": [{"passed": True}],
@@ -307,26 +308,58 @@ def test_the_page_names_every_unproven_group_and_says_what_to_do(tmp_path):
     program = tmp_path / "say.mjs"
     program.write_text(
         f"import {{ nextSteps }} from {json.dumps((STATIC / 'advice.js').as_uri())};\n"
-        f"import {{ unprovenGroups }} from {json.dumps((STATIC / 'report-parts.js').as_uri())};\n"
+        "import { smallGroups, unprovenGroups } from "
+        f"{json.dumps((STATIC / 'report-parts.js').as_uri())};\n"
         f"const report = {json.dumps(report)};\n"
-        "console.log(JSON.stringify([unprovenGroups(report), nextSteps({ report })]));\n",
+        "console.log(JSON.stringify([unprovenGroups(report), smallGroups(report), "
+        "nextSteps({ report })]));\n",
         encoding="utf-8",
     )
-    named, steps = json.loads(node(program))
+    named, small, steps = json.loads(node(program))
+    assert small == ["tier: tiny", "tier: bad"]
     assert named == [*(f"tier: t{i}" for i in range(12)), "tier: near", "tier: big"]
     assert len(steps) == 1
+    assert "tier: bad" in steps[0] and "tiny" not in steps[0]
     assert "tier: big" in steps[0] and "near" not in steps[0] and "limit that can" not in steps[0]
-    assert "unprovenGroups(r)" in (STATIC / "view-report.js").read_text(encoding="utf-8")
+    page = (STATIC / "view-report.js").read_text(encoding="utf-8")
+    assert "unprovenGroups(r)" in page and "smallGroups(r)" in page
 
 
-def test_small_groups_are_reported_but_never_judged():
+def test_small_groups_never_block_but_clear_harm_there_withholds_an_approval():
+    # Versions up to 2.9.0 approved this and only said that the group lacks the evidence.
     sim = harmed_world(share=0.02)  # about 600 of 30,000
     report = evaluate(ArraySource(sim.data), policy_with(minimum=2000))
     small = report.estimates.segments[1]
     assert small.metrics[0].outcome == "not_judged"
     assert small.metrics[0].high < -0.02  # visibly bad, but below the size the policy asks for
-    assert report.verdict is Verdict.APPROVE
+    assert small.metrics[0].suspect
+    assert report.verdict is Verdict.INSUFFICIENT
+    assert "look clearly worse than their limit allows: g=b (converted)" in report.summary
     assert "1 of 2 groups lack the evidence" in report.summary
+
+
+def test_a_small_group_may_look_a_little_worse_than_its_limit():
+    slightly = 0
+    for seed in range(40):  # loses just what is allowed
+        report = one_harmed(seed, 0.73, minimum=2000)
+        small = report.estimates.segments[1].metrics[0]
+        assert small.outcome == "not_judged"
+        beyond = (small.limit - small.estimate) / small.se
+        assert small.suspect == (beyond > segments.SUSPECT_SMALL)
+        if report.metric_outcomes == ("pass",) and all(c.passed for c in report.checks):
+            slightly += 0.5 < beyond < 1.64
+            assert (report.verdict is Verdict.INSUFFICIENT) == small.suspect
+    assert slightly >= 3
+
+
+def test_harm_in_a_group_of_a_few_decisions_is_named_but_withholds_nothing():
+    # A shop can have a hundred of these. Some look terrible by luck, and that would refuse it.
+    sim = harmed_world(share=0.005)  # about 150 of 30,000
+    report = evaluate(ArraySource(sim.data), policy_with())
+    tiny = report.estimates.segments[1]
+    assert tiny.decisions < segments.MIN_SUSPECT and not tiny.metrics[0].suspect
+    assert report.verdict is Verdict.APPROVE
+    assert "lack the evidence to be judged in full: g=b (converted)" in report.summary
 
 
 def test_a_group_in_too_few_buckets_is_not_judged():

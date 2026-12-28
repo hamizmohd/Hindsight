@@ -6,6 +6,10 @@ Harm to a small group is often not proven, so it does not block. An approval is 
 group looks worse than its limit by more than `SUSPECT` standard errors, see segments.py. Among
 many sound groups some look worse by luck, so a stricter rule costs sound approvals. All rules here
 judge the same logs. "never" is what versions up to 2.9.0 did.
+
+The numbered columns look only at judged groups. "now" is the rule in use: it adds groups with too
+little evidence to be judged, if they look worse by more than `SUSPECT_SMALL` standard errors and
+have at least `MIN_SUSPECT` decisions. "all" would add those with fewer decisions, too.
 """
 
 from __future__ import annotations
@@ -22,10 +26,12 @@ for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import numpy as np
 from saving import save
+from stress import Corner
 
 from hindsight.config import Metric, ReleasePolicy, Segments, Statistics
 from hindsight.data import ArraySource, Batch, hash_ints
 from hindsight.gate import evaluate
+from hindsight.segments import MIN_SUSPECT, SUSPECT, SUSPECT_SMALL
 
 RULES = (0.0, 0.25, 0.5, 0.75, 1.0)
 
@@ -43,8 +49,7 @@ class Groups:
     lost: float = 0.0  # by the smallest group, instead
     moved: float = 1.0  # share of decisions that change
 
-    def report(self, seed: int) -> tuple[bool, float]:
-        """Whether nothing else stands in the way, and how far beyond its limit a group looks."""
+    def data(self, seed: int) -> tuple[Batch, ReleasePolicy]:
         rng = np.random.default_rng(seed)
         size = 1 / np.arange(1, self.groups + 1)
         group = rng.choice(self.groups, self.n, p=size / size.sum())
@@ -72,22 +77,31 @@ class Groups:
             statistics=Statistics(candidate_budget=3),
             segments=Segments(columns=("country",)),
         )
-        report = evaluate(ArraySource(batch), policy)
-        judged = [m for g in report.estimates.segments for m in g.metrics]
-        free = (
-            all(c.passed for c in report.checks)
-            and all(o == "pass" for o in report.metric_outcomes)
-            and all(m.outcome != "fail" for m in judged)
-        )
-        beyond = [
-            (m.limit - m.estimate) / m.se
-            for m in judged
-            if m.outcome == "uncertain" and m.limit is not None and m.se
-        ]
-        return free, max(beyond, default=-np.inf)
+        return batch, policy
 
 
-SOUND = {
+def look(batch: Batch, policy: ReleasePolicy) -> tuple[bool, float, float, float]:
+    """Whether nothing else stands in the way, and how far beyond its limit a group looks.
+
+    The last three are for judged groups, for those that are not judged, and for the tiny ones.
+    """
+    report = evaluate(ArraySource(batch), policy)
+    found = [(g.decisions, m) for g in report.estimates.segments for m in g.metrics]
+    free = (
+        all(c.passed for c in report.checks)
+        and all(o == "pass" for o in report.metric_outcomes)
+        and all(m.outcome != "fail" for _, m in found)
+    )
+    beyond = {"judged": -np.inf, "small": -np.inf, "tiny": -np.inf}
+    for n, m in found:
+        if m.outcome in ("uncertain", "not_judged") and m.limit is not None and m.se:
+            small = "small" if n >= MIN_SUSPECT else "tiny"
+            kind = "judged" if m.outcome == "uncertain" else small
+            beyond[kind] = max(beyond[kind], (m.limit - m.estimate) / m.se)
+    return free, beyond["judged"], beyond["small"], beyond["tiny"]
+
+
+SOUND: dict[str, Groups | Corner] = {
     "5 countries, 5 points allowed": Groups(5, 20_000, 0.05),
     "5 countries, 3 points allowed": Groups(5, 20_000, 0.03),
     "20 countries, 5 points allowed": Groups(20, 50_000, 0.05),
@@ -95,17 +109,29 @@ SOUND = {
     "50 countries, 3 points allowed": Groups(50, 200_000, 0.03),
     "20 countries, 3 points, a fifth changes": Groups(20, 50_000, 0.03, moved=0.2),
     "20 countries, 3 points, 1 point better": Groups(20, 50_000, 0.03, gain=0.01),
+    "20 small countries, 5 points allowed": Groups(20, 20_000, 0.05),
+    "20 small countries, 3 points allowed": Groups(20, 20_000, 0.03),
+    "50 small countries, 5 points allowed": Groups(50, 50_000, 0.05),
+    "50 tiny countries, 5 points allowed": Groups(50, 10_000, 0.05),
+    "200 tiny countries, 5 points allowed": Groups(200, 20_000, 0.05),
 }
-HARMED = {
+HARMED: dict[str, Groups | Corner] = {
     "smallest of 5 loses 5 points, all that is allowed": Groups(5, 20_000, 0.05, 0.15, lost=0.05),
     "smallest of 5 loses 7 points, 5 allowed": Groups(5, 20_000, 0.05, 0.15, lost=0.07),
     "smallest of 5 loses 9 points, 5 allowed": Groups(5, 20_000, 0.05, 0.15, lost=0.09),
     "smallest of 5 loses 13 points, 5 allowed": Groups(5, 8_000, 0.05, 0.3, lost=0.13),
+    "one of 20 small loses 5 points, all that is allowed": Groups(20, 20_000, 0.05, 0.2, lost=0.05),
+    "one of 20 small loses 10 points, 5 allowed": Groups(20, 20_000, 0.05, 0.2, lost=0.10),
+    "one of 20 small loses 15 points, 5 allowed": Groups(20, 20_000, 0.05, 0.2, lost=0.15),
+    "one of 50 tiny loses 25 points, 5 allowed": Groups(50, 20_000, 0.05, 0.3, lost=0.25),
+    "a group that almost never got the new action, at its limit": Corner(
+        0.02, share=0.05, named=True
+    ),
 }
 
 
-def one(job: tuple[str, int]) -> tuple[bool, float]:
-    return {**SOUND, **HARMED}[job[0]].report(job[1])
+def one(job: tuple[str, int]) -> tuple[bool, float, float, float]:
+    return look(*{**SOUND, **HARMED}[job[0]].data(job[1]))
 
 
 def main() -> None:
@@ -117,21 +143,26 @@ def main() -> None:
     args = parser.parse_args()
     began, rows = time.perf_counter(), []
     print(f"Approved, of {args.trials} logs per row. Withheld beyond this many standard errors:")
-    print(f"{'':<52}{'never':>8}" + "".join(f"{r:>8.2f}" for r in RULES))
+    print(f"{'':<52}{'never':>8}" + "".join(f"{r:>8.2f}" for r in RULES) + "     now     all")
     with ProcessPoolExecutor(args.workers) as pool:
         for name in (*SOUND, *HARMED):
             jobs = [(name, args.seed + t) for t in range(args.trials)]
-            free, beyond = map(np.array, zip(*pool.map(one, jobs, chunksize=5), strict=True))
+            answers = zip(*pool.map(one, jobs, chunksize=5), strict=True)
+            free, beyond, small, tiny = map(np.array, answers)
             approved = [float((free & (beyond <= r)).mean()) for r in (np.inf, *RULES)]
+            now = free & (beyond <= SUSPECT) & (small <= SUSPECT_SMALL)
+            both = [float(now.mean()), float((now & (tiny <= SUSPECT_SMALL)).mean())]
             rows.append(
                 {
                     "case": name,
                     "sound": name in SOUND,
                     "never": approved[0],
                     "approved": dict(zip(map(str, RULES), approved[1:], strict=True)),
+                    "now": both[0],
+                    "all": both[1],
                 }
             )
-            print(f"{name:<52}" + "".join(f"{a:>8.1%}" for a in approved), flush=True)
+            print(f"{name:<52}" + "".join(f"{a:>8.1%}" for a in approved + both), flush=True)
     save(args.json, "group_rule.py", rows, trials=args.trials, seed=args.seed)
     print(f"{time.perf_counter() - began:.0f} s, {args.workers} processes")
 

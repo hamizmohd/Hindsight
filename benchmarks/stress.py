@@ -596,7 +596,6 @@ CASES: dict[str, World] = {
     "corner, harm in every second decision": Corner(0.02, then=0.5),
     "corner, no feature shows it": Corner(0.02, known=False),
     "corner, sales rise there": Corner(0.02, direction=UP),
-    "corner, a named group": Corner(0.02, share=0.05, named=True),
     # A few customers make most of the decisions.
     "large customers, one makes a quarter": Customers(1.2, effect=0.05),
     "large customers, each likes other models": Customers(1.2, effect=0.15),

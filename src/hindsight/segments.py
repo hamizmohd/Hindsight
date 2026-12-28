@@ -31,6 +31,11 @@ BALANCE_Z = 4.0
 # approval. Among many sound groups some are a little beyond by luck: with 0, a sound model lost up
 # to 25 points of its approvals in benchmarks/group_rule.py, and with 0.5 up to 7.
 SUSPECT = 0.5
+# The same for a group with too little evidence to be judged, if it has so many decisions. There are
+# often many such groups, so 0.5 would cost a sound model far more. Groups of a few decisions look
+# terrible too often by luck: with 50 of them, sound models lost a quarter of their approvals.
+SUSPECT_SMALL = 1.64
+MIN_SUSPECT = 200
 MAX_CELLS = 8_000_000  # buckets x groups x (metrics + 2) float64 values (64 MB)
 
 
@@ -43,7 +48,7 @@ class GroupMetric:
     limit: float | None
     outcome: str  # pass | fail | uncertain | not_judged
     se: float | None = None
-    suspect: bool = False  # uncertain, and it looks clearly worse than its limit
+    suspect: bool = False  # neither harm nor safety is proven, but it looks clearly worse
 
 
 @dataclass(frozen=True)
@@ -214,7 +219,12 @@ class SegmentStats:
                         outcome = "fail"
                     elif events[g, m] >= policy.evidence.min_events:
                         outcome = "pass" if low > limit else "uncertain"
-                suspect = outcome == "uncertain" and point < (limit or 0.0) - SUSPECT * (error or 0)
+                suspect = False
+                if limit is not None and error:
+                    if outcome == "uncertain":
+                        suspect = point < limit - SUSPECT * error
+                    elif outcome == "not_judged" and n >= MIN_SUSPECT:
+                        suspect = point < limit - SUSPECT_SMALL * error
                 results.append(
                     GroupMetric(metric.name, point, low, high, limit, outcome, error, suspect)
                 )

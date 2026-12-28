@@ -228,7 +228,7 @@ def _group_note(policy: ReleasePolicy, est: Estimates) -> str:
 
 
 def _look_harmed(est: Estimates) -> list[str]:
-    """Judged groups that look clearly worse than their limit, although that is not proven."""
+    """Groups that look clearly worse than their limit, although that is not proven."""
     return [
         f"{g.column}={g.value} ({m.name})" for g in est.segments for m in g.metrics if m.suspect
     ]
