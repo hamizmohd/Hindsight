@@ -21,6 +21,14 @@ one action is always taken this is the score interval. The slope has three facto
 
 The factors are measured apart, because a lucky log lacks just the decisions where they meet: a bad
 outcome with a large weight. It still shows the weights of the one and the outcomes of the others.
+
+Their product is right only if outcomes do not depend on the weight. If the candidate does harm just
+where the log rarely shows its action, a few large weights carry all of the harm, while the first
+factor is an average over all of them. So the slope is also measured directly, as the third over
+the second sum of `(w - 1) (y - mean)`, as if the log had missed some results at its largest
+weight: as many as can be missing with the error rate of the test, which is `-log(alpha)`. That
+many matter only if they could change the slope. If enough results with large weights were seen,
+they hardly do. The larger of both slopes is used.
 """
 
 from __future__ import annotations
@@ -63,19 +71,67 @@ def excess(table: Float) -> Float:
     return out
 
 
+@dataclass(frozen=True)
+class Weights:
+    """What the weights of a log say, with x for a weight minus 1 and u for a distance from the
+    mean outcome."""
+
+    skew: float  # the first factor
+    square: Float  # sums of (x u)^2, one per metric
+    cube: Float  # sums of (x u)^3
+    largest: float  # the largest x
+    # The same for the other side, when two candidates are compared. For a single one it is 0: what
+    # it avoids has an x of at least -1 and was logged often, so nothing of it is easily missed.
+    other: float = 0.0
+
+    @staticmethod
+    def of(shifted: Float, mean: Float, largest: float) -> Weights:
+        """`shifted` as from `excess`, the mean of its y, and the largest weight."""
+        skew = weight_skew(shifted[:, 0, 0])
+        two, three = shifted[2], shifted[3]
+        square = two[2] - 2 * mean * two[1] + mean**2 * two[0]
+        cube = three[3] - 3 * mean * three[2] + 3 * mean**2 * three[1] - mean**3 * three[0]
+        if not shifted[2, 0, 0] > 0:  # a candidate that repeats the log
+            largest = 1.0
+        return Weights(skew, np.maximum(square, 0.0), cube, max(largest - 1, 0.0))
+
+    def missing(self, metric: int, sign: int, high: float, low: float, events: float) -> float:
+        """The slope if results that push the estimate up (or down, for -1) were missed.
+
+        `high` and `low` are the size of large and of small outcomes, see `outcome_skew`.
+        """
+        if sign < 0:
+            high, low = low, high
+        size = max(self.largest * high, self.other * low)
+        square = float(self.square[metric]) + events * size**2
+        cube = sign * float(self.cube[metric]) + events * size**3
+        return cube / square if square > 0 else 0.0
+
+
+def missed(alpha: float) -> float:
+    """How many expected results a log can lack completely with the chance `alpha`."""
+    return -math.log(alpha)
+
+
 def weight_skew(sums: Float) -> float:
     """The first factor, from sums of (w - 1)^i. Their mean is zero if the logging is right."""
     return float(sums[3] / sums[2]) if sums[2] > 0 else 0.0
 
 
-def between(first: Float, second: Float) -> float:
-    """The first factor for two candidates, whose weights are only known as sums over cells.
+def between(first: Float, second: Float, largest: tuple[float, float], square: Float) -> Weights:
+    """For two candidates, whose weights are only known as sums over cells.
 
-    Cumulants of independent rows add up, so those of the sums are the sums of theirs.
+    Cumulants of independent rows add up, so those of the sums are the sums of theirs. `largest`
+    is the largest weight of each, and `square` is the sum of the squares that single rows add to
+    the difference, one per metric.
     """
     gap = first - second
+    # Where both choose alike, large weights cancel out. The cells show how far.
+    above = min(largest[0], max(float(gap.max()), 0.0))
+    below = min(largest[1], max(float(-gap.min()), 0.0))
     gap = gap - gap.mean()
-    return weight_skew(np.array([0.0, 0.0, (gap**2).sum(), (gap**3).sum()]))
+    skew = weight_skew(np.array([0.0, 0.0, (gap**2).sum(), (gap**3).sum()]))
+    return Weights(skew, square, np.zeros_like(square), above, below)
 
 
 def _ratio(sums: Float) -> Float:
@@ -132,9 +188,14 @@ class Skew:
             np.maximum(self.weights, other.weights),
         )
 
-    def slopes(self, weights: float, n: float, sign: float, metric: int) -> tuple[float, float]:
-        """For the lower and the upper end of the improvement. `weights` is the first factor."""
+    def slopes(
+        self, weights: Weights, n: float, sign: float, metric: int, alpha: float
+    ) -> tuple[float, float]:
+        """For the lower and the upper end of the improvement. `alpha` is the error of each."""
         up, down = float(self.up[metric]), float(self.down[metric])
+        # The estimate looks too good if results are missing that push the outcome the bad way.
+        bad = -1 if sign > 0 else 1
+        lower, upper = (weights.missing(metric, s, up, down, missed(alpha)) for s in (bad, -bad))
         if sign > 0:  # the bad results are the small ones
             up, down = down, up
         # A user whose results all turn bad adds (w - 1) for each decision. With choices made anew
@@ -143,5 +204,9 @@ class Skew:
         others = float(self.outcomes[metric]) - 1
         same = 1 + min(others, float(self.weights[metric]) - 1)
         size = max(same, float(self.together[metric]))
-        more, less = max(weights, 0.0) * size + others, max(-weights, 0.0) * size + others
-        return max(up * more, down * less) / n, max(down * more, up * less) / n
+        skew = weights.skew
+        more, less = max(skew, 0.0) * size + others, max(-skew, 0.0) * size + others
+        return (
+            max(up * more, down * less, lower * size + up * others) / n,
+            max(down * more, up * less, upper * size + down * others) / n,
+        )

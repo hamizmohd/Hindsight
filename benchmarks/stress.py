@@ -152,6 +152,59 @@ class Single:
 
 
 @dataclass(frozen=True)
+class Corner:
+    """The new action does harm only in a small group, and there the old system rarely took it.
+
+    So a few decisions with a large weight carry all of the harm, and a lucky log shows none of it.
+    """
+
+    rare: float  # how often the new action was taken in the group
+    usual: float = 0.2  # and elsewhere
+    today: float = 0.002
+    then: float = 0.2  # of the new action in the group
+    direction: str = "decrease"
+    share: float = 0.01  # of the group
+    n: int = 50_000
+    known: bool = True  # whether the features show the group
+    named: bool = False  # the group is a named one, and only it has a limit
+
+    @property
+    def truth(self) -> float:
+        sign = 1.0 if self.direction == "increase" else -1.0
+        return sign * (1 - self.rare) * (self.then - self.today) * (1 if self.named else self.share)
+
+    def data(self, seed: int) -> tuple[Batch, ReleasePolicy]:
+        rng = np.random.default_rng(seed)
+        n = self.n
+        inside = rng.random(n) < self.share
+        chance = np.where(inside, self.rare, self.usual)
+        action = (rng.random(n) < chance).astype(np.int64)
+        y = rng.random(n) < np.where(inside & (action == 1), self.then, self.today)
+        limit, own = (-1e6, {"segment_min_improvement": self.truth}) if self.named else (
+            self.truth, {})  # fmt: skip
+        policy = policy_for(
+            metric(self.direction, limit, **own),
+            segments=Segments(columns=("group",) if self.named else (), min_decisions=100),
+        )
+        return Batch(
+            np.column_stack([inside * self.known, rng.normal(size=n)]).astype(float),
+            action,
+            np.where(action == 1, chance, 1 - chance),
+            y.astype(float)[:, None],
+            np.tile([0.0, 1.0], (n, 1)),
+            hash_ints(np.arange(n)),
+            inside.astype(np.int64)[:, None] if self.named else None,
+            (("others", "few"),) if self.named else (),
+        ), policy
+
+    def run(self, seed: int) -> tuple[bool, bool, bool]:
+        batch, policy = self.data(seed)
+        report = evaluate(ArraySource(batch), policy)
+        sound = all(c.passed for c in report.checks)
+        return report.verdict == "approve", report.verdict == "block", sound
+
+
+@dataclass(frozen=True)
 class Pair:
     """Equally good candidates, each always taking its own action."""
 

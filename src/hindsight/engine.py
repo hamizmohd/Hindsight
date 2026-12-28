@@ -24,7 +24,7 @@ from .opinions import Opinions, OpinionSums
 from .quantiles import t_ppf
 from .segments import Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
-from .skew import ORDER, Skew, clumping, excess, margin, outcome_skew, powers, weight_skew
+from .skew import ORDER, Skew, Weights, clumping, excess, margin, outcome_skew, powers
 
 HIST_EDGES = np.array([0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100])
 CELLS = 1 << 14  # groups of whole units, fine enough to show how skewed the weights are
@@ -75,6 +75,7 @@ class BucketSums:
     doubly_robust: Float  # buckets x metrics, raw units
     cell_weight: Float  # sums of the weights over CELLS groups of units
     skew: Skew
+    largest: float  # weight
 
 
 @dataclass(frozen=True)
@@ -288,7 +289,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         return Interval(point, se, point - critical * se, point + critical * se)
 
     shifted = excess(table)
-    weights = weight_skew(shifted[:, 0, 0])
+    weights = Weights.of(shifted, table[0, 1] / n, max_weight)
     skew = Skew(
         *outcome_skew(table[0], shifted[2]),
         together=clumping(dr_sum - reward, count, gain_sq),
@@ -310,7 +311,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         ips_reps = (_leave_one_out(ips) - r_loo) / n_loo
         gap_se = _jackknife(dr_reps - snips_reps)
         gap = dr_point - snips_point
-        se, slopes = _jackknife(dr_reps), skew.slopes(weights, n, sign, j)
+        se, slopes = _jackknife(dr_reps), skew.slopes(weights, n, sign, j, cfg.effective_alpha)
         effect = around(sign * dr_point, critical, se, slopes)
         results.append(
             MetricEstimate(
@@ -339,7 +340,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
             (results[primary].dr.low, results[primary].dr.high),
         ),
         warnings=preferred.result(source.actions, [x.name for x in policy.metrics]),
-        sums=BucketSums(count, dr_sum, cell_weight, skew),
+        sums=BucketSums(count, dr_sum, cell_weight, skew, max_weight),
         segments=groups.results(skew),
         sensitivity=analyse(
             outcomes,

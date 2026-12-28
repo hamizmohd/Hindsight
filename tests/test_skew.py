@@ -9,7 +9,7 @@ from scipy import stats
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 
-from stress import UP, Lists, Numbers, Pair, Single, count, money, yes
+from stress import UP, Corner, Lists, Numbers, Pair, Single, count, money, yes
 
 from hindsight.config import Metric, ReleasePolicy, Statistics
 from hindsight.data import ArraySource
@@ -36,6 +36,10 @@ WORLDS = {
         0,
     ),
     "a cost for each price": (Numbers(8_000, 5.0, money(0.05, 1.0)), 0),
+    # Harm in 1% of the decisions, where the action was logged 1% of the time. (2.9.0: 28%)
+    "harm in a corner": (Corner(0.01, n=25_000, share=0.02), 0),
+    "harm in a corner that no feature shows": (Corner(0.02, known=False), 0),
+    "sales in a corner": (Corner(0.02, direction=UP), 1),
 }
 
 

@@ -19,7 +19,7 @@ from .config import ReleasePolicy
 from .data import Batch, Float, Int
 from .errors import ContractError
 from .quantiles import t_ppf
-from .skew import ORDER, Skew, clumping, excess, margin, outcome_skew, weight_skew
+from .skew import ORDER, Skew, Weights, clumping, excess, margin, outcome_skew
 
 MAX_VALUES = 50  # per column; the rest are pooled
 OTHER = "(other)"
@@ -103,6 +103,7 @@ class SegmentStats:
         self._weight_sq = np.zeros(size)
         self._gain_sq = np.zeros((size, metrics))
         self._table = np.zeros((ORDER, ORDER, size, metrics))  # sums of w^i y^j, y from its mean
+        self._largest = np.zeros(size)
         self._differ = np.zeros((3, size, metrics))  # rows away from the low, high, usual value
 
     def add(
@@ -130,16 +131,13 @@ class SegmentStats:
             self._count += np.bincount(cell, minlength=buckets * size).reshape(shape)
             self._weight += np.bincount(cell, w, buckets * size).reshape(shape)
             self._weight_sq += np.bincount(group, w * w, size)
+            np.maximum.at(self._largest, group, w)
             for m in range(metrics):
                 self._gain[:, :, m] += np.bincount(cell, gain[:, m], buckets * size).reshape(shape)
                 self._gain_sq[:, m] += np.bincount(group, gain[:, m] ** 2, size)
                 for i, power in enumerate(weights):
                     for k, result in enumerate(outcomes):
-                        # The skew needs no product of a third power of w with an outcome.
-                        if i < 3 or k == 0:
-                            self._table[i, k, :, m] += np.bincount(
-                                group, power * result[:, m], size
-                            )
+                        self._table[i, k, :, m] += np.bincount(group, power * result[:, m], size)
                 for u, values in enumerate(usual):
                     self._differ[u, :, m] += np.bincount(
                         group, batch.outcomes[:, m] != values[m], size
@@ -192,13 +190,14 @@ class SegmentStats:
                     outcomes=overall.outcomes,
                     weights=overall.weights,
                 ).joined(overall)
-                weights = weight_skew(shifted[:, 0, 0])
+                mean = self._table[0, 1, g] / n
+                weights = Weights.of(shifted, mean, float(self._largest[g]))
             results = []
             for m, metric in enumerate(policy.metrics):
                 point = float(metric.sign * total[m] / n)
                 low = high = None
                 if critical is not None:
-                    below, above = skew.slopes(weights, float(n), metric.sign, m)
+                    below, above = skew.slopes(weights, float(n), metric.sign, m, alpha)
                     low = point - margin(critical, float(se[m]), below)
                     high = point + margin(critical, float(se[m]), above)
                 limit = metric.segment_min_improvement

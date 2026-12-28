@@ -25,7 +25,7 @@ from .gate import Check, Report, Verdict, _decisions_needed, _evidence_checks, _
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
 from .sensitivity import Sensitivity
-from .skew import ORDER, Skew, clumping, excess, outcome_skew, powers, weight_skew
+from .skew import ORDER, Skew, Weights, clumping, excess, outcome_skew, powers
 
 Bool = npt.NDArray[np.bool_]
 BALANCE_TAIL = 0.00135  # one test at this level is the engine's three standard errors
@@ -196,7 +196,8 @@ class Accumulator:
             plain = interval(
                 s * float(value[j] - logged[j]), s * (value_loo[:, j] - logged_loo[:, j])
             )
-            main = around(plain.estimate, critical, plain.se, skew.slopes(weights, n, s, j))
+            slopes = skew.slopes(weights, n, s, j, cfg.effective_alpha)
+            main = around(plain.estimate, critical, plain.se, slopes)
             ips = interval(
                 s * float(unbiased[j] - logged[j]), s * (unbiased_loo[:, j] - logged_loo[:, j])
             )
@@ -247,12 +248,13 @@ class Accumulator:
             balance,
         )
 
-    def _skew(self, used: Bool) -> tuple[Skew, float]:
+    def _skew(self, used: Bool) -> tuple[Skew, Weights]:
         """How far luck shrinks the standard errors, see skew.py. The parts of a list add up."""
         count, reward = self.count[used], self.reward[used]
         metrics = reward.shape[1]
         shifted, squares = np.zeros((ORDER, ORDER, metrics)), np.zeros((2, metrics))
         gain, weights = -reward, np.zeros(len(count))
+        largest = 1.0
         for p in np.flatnonzero(self.table[0, 0].any(axis=1) & (self.table[1, 0, :, 0] > 0)):
             present, center = self.present[used, p], self.center
             size, total = self.table[0, 0, p], self.table[1, 0, p]
@@ -260,6 +262,7 @@ class Accumulator:
             t = self.table[:, :, p] * scale ** np.arange(ORDER)[:, None, None]
             shifted += excess(t)
             weights += scale * self.weight[used, p] - present
+            largest = max(largest, float(scale * self.largest_weight[p]))
             # What one row adds is w (y - candidate's mean) - (y - logged mean). Its square:
             new, old = t[1, 1] / size, t[0, 1] / size
             squares[0] += t[2, 2] - 2 * new * t[2, 1] + new**2 * t[2, 0]
@@ -276,7 +279,8 @@ class Accumulator:
             outcomes=clumping(reward - count[:, None] * mean, count, squares[1]),
             weights=clumping(np.repeat(weights[:, None], metrics, axis=1), count, shifted[2, 0]),
         )
-        return skew, weight_skew(shifted[:, 0, 0])
+        plain = self.table[0].sum(axis=1)
+        return skew, Weights.of(shifted, plain[1] / plain[0], largest)
 
     def _units(self) -> int:
         """Linear counting: distinct units, from how much of a sketch they filled."""

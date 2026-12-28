@@ -73,7 +73,8 @@ def compare(named: Sequence[tuple[str, Report]]) -> Comparison:
     j = next(i for i, m in enumerate(policy.metrics) if m.role == "primary")
     metric, buckets = policy.metrics[j], len(first.count)
     tests = len(named) * (len(named) - 1) // 2
-    critical = float(t_ppf(1 - policy.statistics.alpha / (2 * tests), buckets - 1))
+    error = policy.statistics.alpha / (2 * tests)
+    critical = float(t_ppf(1 - error, buckets - 1))
     left_out = _leave_one_out(first.count)
     pairs = []
     for a, b in combinations(range(len(named)), 2):
@@ -84,8 +85,11 @@ def compare(named: Sequence[tuple[str, Report]]) -> Comparison:
         point = float(gap.sum() / first.count.sum())
         se = _jackknife(_leave_one_out(gap) / left_out)
         # A rarely tried candidate that was lucky would otherwise look better, and with certainty.
-        weights, n = between(sums_a.cell_weight, sums_b.cell_weight), float(first.count.sum())
-        slopes = sums_a.skew.joined(sums_b.skew).slopes(weights, n, metric.sign, j)
+        n, skew = float(first.count.sum()), sums_a.skew.joined(sums_b.skew)
+        square = (n * se) ** 2 / skew.together
+        cells = sums_a.cell_weight, sums_b.cell_weight
+        weights = between(*cells, (sums_a.largest, sums_b.largest), square)
+        slopes = skew.slopes(weights, n, metric.sign, j, error)
         effect = around(point, critical, se, slopes)
         trusted = all(c.passed for r in (reports[a], reports[b]) for c in r.checks)
         better = None

@@ -35,7 +35,7 @@ from .errors import ContractError
 from .limits import HINT, in_words, never_missed
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
-from .skew import ORDER, Skew, clumping, excess, margin, outcome_skew, powers, weight_skew
+from .skew import ORDER, Skew, Weights, clumping, excess, margin, outcome_skew, powers
 from .weighted import UniqueIds, first_true, numeric, require_text, unit_hashes
 
 ROWS = 65_536
@@ -62,6 +62,7 @@ class _Reference:
     plain: Float  # buckets x (metrics, then a 1), sums of the distance r from the mean
     scaled: Float  # the same for u r
     table: Float  # sums of u^i y^j, see skew.powers
+    largest: float  # u
 
     def spread(self, share: float) -> tuple[Float, Float]:
         """The variance V(s) of the summed improvement, and what single rows would give alone."""
@@ -76,7 +77,7 @@ class _Reference:
         single = share * changed
         return np.maximum(share**2 * shared + single - share**2 * average, 0.0), single
 
-    def bound(self, share: float) -> tuple[Float, Skew, float]:
+    def bound(self, share: float) -> tuple[Float, Skew, Weights]:
         """The standard error, and what the verdict would find for the slope of its bound."""
         n = float(self.count.sum())
         variance, single = self.spread(share)
@@ -91,7 +92,8 @@ class _Reference:
             outcomes=clumping(self.plain[:, :-1], self.count, self.table[0, 2]),
             weights=np.repeat(together[-1:], len(together) - 1),
         )
-        return np.sqrt(variance[:-1]) / n, skew, weight_skew(shifted[:, 0, 0])
+        weights = Weights.of(shifted, self.table[0, 1] / n, self.largest / self.actions)
+        return np.sqrt(variance[:-1]) / n, skew, weights
 
 
 def _provable(critical: float, se: float, slope: float) -> float:
@@ -272,12 +274,17 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
             plain[used] - away * plain[used][:, -1:],
             scaled[used] - away * scaled[used][:, -1:],
             table,
+            1 / smallest,
         )
         critical = float(t_ppf(1 - cfg.effective_alpha, int(used.sum()) - 1))
         bounds = {s: reference.bound(s) for s in SHARES}
         for j, metric in enumerate(policy.metrics):
             proof = {
-                s: (critical, float(se[j]), skew.slopes(weights, float(n), metric.sign, j)[0])
+                s: (
+                    critical,
+                    float(se[j]),
+                    skew.slopes(weights, float(n), metric.sign, j, cfg.effective_alpha)[0],
+                )
                 for s, (se, skew, weights) in bounds.items()
             }
             reach = _provable(*proof[REFERENCE])
