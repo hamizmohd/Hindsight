@@ -31,7 +31,9 @@ once. The details are in [DESIGN.md](../DESIGN.md#uncertainty).
 
 **We know where the first two rows fail.** If costs or revenue are larger, or vary more, under an action that the log
 rarely shows, verdicts in our simulations were wrong far more often than 5%: approved for costs, blocked for revenue.
-The measured rates are under [Known limits](../DESIGN.md#known-limits).
+Yes/no results failed too, until 2.10.0: with harm only where the log rarely showed the new action, and with a few very
+large customers. Testers found that, not we. So there may be more. The measured rates are under
+[Known limits](../DESIGN.md#known-limits).
 
 The conditions: the logged probabilities are the ones really used. Every action the new model may take had a chance in
 the log. Users do not influence each other. Nobody gets around the budget. The future resembles the log. An approval
@@ -40,12 +42,13 @@ only means "safe enough to start a small rollout". The same list names more limi
 ## The five weakest assumptions
 
 **1. The bound in `skew.py`.** This is the newest and least proven part: an approximation, not a proof. Across logs, the
-squared error should fall by *third cumulant / second cumulant* for each unit that the estimate is too good. We do not
-measure that ratio directly. We multiply three factors: skew of the weights, skew of the outcomes, and clumping within
-users. They come from the same log whose luck is the problem, so amounts that it never showed are missing: that is the
-failure above. The outcome factor uses raw outcomes, the estimate residuals. *Code:*
-[`skew.py`](../../src/hindsight/skew.py), `margin`, `outcome_skew`, `clumping` and `Skew.slopes`; for comparing two
-models, `between`.
+squared error should fall by *third cumulant / second cumulant* for each unit that the estimate is too good. We take
+the larger of two guesses. One multiplies three factors: skew of the weights, skew of the outcomes, and clumping within
+users. The other measures the ratio directly, as if the log had missed −log(α) results at its largest weight. Both
+come from the same log whose luck is the problem, so amounts that it never showed are missing: that is the failure with
+costs and revenue above. The outcome factor uses raw outcomes, the estimate residuals. *Code:*
+[`skew.py`](../../src/hindsight/skew.py), `margin`, `outcome_skew`, `clumping`, `Skew.slopes` and, for very large
+customers, `freedom`; for comparing two models, `between`.
 
 **2. The logged probabilities are true.** Checks compare them with how often actions were taken, and test whether the
 weights average 1. They ignore small gaps on purpose, and cannot see a cause that nobody logged. *Code:*

@@ -52,12 +52,13 @@ where you work.
 
 ## Week 1: check the log
 
-**Install.** Use version 2.9.0. Version 2.8.0 and older [approve too often](../DESIGN.md#uncertainty) in many hard cases;
-2.9.0 repairs most of them. You need Python 3.11 or newer. In a new, empty folder:
+**Install.** Use version 2.10.0. Older versions [approve too often](../DESIGN.md#uncertainty) in hard cases, also with
+yes/no results. 2.10.0 repairs those that we know, except for some with costs or revenue. You need Python 3.11 or
+newer. In a new, empty folder:
 
 ```
 python -m venv hindsight-env
-hindsight-env\Scripts\python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/tags/v2.9.0.zip
+hindsight-env\Scripts\python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/tags/v2.10.0.zip
 hindsight-env\Scripts\hindsight --version
 ```
 

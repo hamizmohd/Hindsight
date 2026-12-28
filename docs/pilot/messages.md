@@ -13,10 +13,11 @@ and say why you write to this person or place. Read the rules of a community bef
 > whether a new one is safe enough for a small rollout: approve, block, or not enough evidence. The method is a doubly
 > robust estimate with a jackknife over users.
 >
-> Its newest part is a confidence bound for rare failures and very uneven costs. It is an approximation. My simulations
-> support it for yes/no results, but it fails in some cases with costs or revenue. I have no proof, and no statistician
-> has looked at it. I wrote the code with the help of an AI assistant, which is one more reason to ask a person who knows
-> the field.
+> Its newest part is a confidence bound for rare failures and very uneven costs. It is an approximation. In my
+> simulations it still fails in some cases with costs or revenue. Testers also found failures with yes/no results.
+> Version 2.10.0 repairs the ones they found, and there may be others. I have no proof, and no statistician has looked
+> at it. I wrote the code with the help of an AI assistant, which is one more reason to ask a person who knows the
+> field.
 >
 > Would you read two pages and tell me where it breaks? They name the five weakest assumptions and five questions:
 > https://github.com/hamizmohd/Hindsight/blob/main/docs/pilot/review-request.md
