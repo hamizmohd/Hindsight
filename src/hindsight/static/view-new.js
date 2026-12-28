@@ -11,7 +11,7 @@ import { ACCEPT, preparePanel } from "./view-prepare.js";
 const HEAD = 512 * 1024; // enough rows to recognise columns without reading a huge file
 const FILES = {
   logs: ["Past decisions", "One row per decision: its id, the action taken, the probability of that action, and what happened. CSV, JSON lines, Parquet, SQLite or Vowpal Wabbit; one file or several."],
-  candidate: ["What the new model would do", "The same ids in the same order, with one probability column per action, such as p_a and p_b."],
+  candidate: ["What the new model would do", "The same ids in the same order, with one probability column per action, such as p_a and p_b. Use decisions that this model did not learn from: otherwise a harmful model can be approved, and no check can see it."],
   recent: ["Recent traffic (optional)", "New decisions without outcomes, to check that the log is not out of date."],
 };
 

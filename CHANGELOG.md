@@ -52,6 +52,10 @@ What was wrong, and who is affected:
   the loss of everything, and a harmful model was approved without a warning. For yes/no results, such a limit is now
   refused, before the log is used up. `hindsight check` says it too, and says in words what each limit allows. An older
   approval with such a limit can no longer start a rollout, and a re-check with one can still block but not approve.
+- **Nothing said that a model must be judged on decisions it did not learn from.** A model that learned from the same log
+  looks good by luck, so a harmful one can be approved, and no check can see it. The program does not decide differently
+  now, but `hindsight check`, the New evaluation page and the guides say it. If an approved model had learned from its
+  log, judge it again on other decisions.
 - The Java, JavaScript and Go routers could report once more after they were closed. The server then took them for
   alive, and later called them silent.
 - In logs of Vowpal Wabbit, a value in the context called `reward`, `action` or `propensity` replaced the real one.

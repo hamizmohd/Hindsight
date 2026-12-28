@@ -52,6 +52,10 @@ live system must sometimes explore.** Without it, no method can answer the quest
 |---|---|---|---|
 | d1 | 0.10 | 0.65 | ... |
 
+**Use decisions that the new model did not learn from.** A model remembers the luck of the rows it was trained on, and
+the same rows then praise it. Hindsight [cannot see this](DESIGN.md#known-limits), and a harmful model can be approved.
+Train on older decisions and judge on newer ones, or keep a part of the users out of the training.
+
 **Policy:** what the model must prove. `hindsight demo better` writes a commented example.
 
 ```toml

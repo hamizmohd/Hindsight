@@ -147,6 +147,10 @@ hindsight check --logs log.parquet --policy policy.toml
 
 ## 4. Ask the new model about the same decisions
 
+**This log must hold only decisions that the new model did not learn from.** Otherwise the model looks good by luck, a
+harmful one can be approved, and no check can see it. Train on older decisions and judge on newer ones. The same holds
+for settings that you chose by looking at this log.
+
 ```python
 from hindsight.sdk import write_candidate
 

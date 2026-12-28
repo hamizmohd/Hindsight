@@ -566,6 +566,11 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   about 360 amounts were seen under the new action, and a model exactly at its limit was judged wrongly in 11% to 20% of
   5,000 logs instead of 5%: approved for costs, blocked for revenue. Yes/no results showed no such problem. Log such an
   action more often before you judge it, or set a stricter limit for the metric.
+- **A model that learned from the log that judges it.** It has fitted the luck of these rows, so they praise it. In 60
+  simulated logs, a model that sells to 2.2 fewer customers in 100 was approved 52 times when it had learned from the
+  whole log, and never when it learned from one half of the users and was judged on the other. The evidence checks pass,
+  because the log looks the same as for a model that really is good. Judge on decisions that the model did not learn from.
+  `improve` does this by itself.
 - **Unlogged causes.** If the old system used information that its propensities do not reflect, all
   estimators can be wrong together.
 - **Feedback effects.** A candidate that changes user behaviour over time (fatigue, learning,

@@ -419,7 +419,8 @@ def _check(args: argparse.Namespace) -> int:
         print(f"  {'':<20}" + "".join(f"{s:>11.0%}" for s in shares))
         for m in result["metrics"]:
             print(f"  {m['name']:<20}" + "".join(f"{d['effect']:>11.5f}" for d in m["detectable"]))
-    print("\nNothing was recorded, and no candidate of this log's budget was used.")
+    print("\nJudge only a model that did not learn from this log. No check can see it if it did.")
+    print("Nothing was recorded, and no candidate of this log's budget was used.")
     return READINESS[result["level"]][0]
 
 

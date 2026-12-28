@@ -56,8 +56,8 @@ python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/heads/
 python -m hindsight serve
 ```
 
-Open <http://localhost:8321> and take the guided tour: five short steps on simulated data. Ctrl+C stops it.
-Everything is saved in `hindsight.db`, in the folder you started it from. This is the newest code, perhaps ahead of the
+Open <http://localhost:8321> and take the tour: five short steps on simulated data. Ctrl+C stops it.
+Everything is saved in `hindsight.db`, in the folder you started it from. This code may be newer than the
 last [release](https://github.com/hamizmohd/Hindsight/releases). If your system says that its Python is "externally
 managed", use [an environment of its own](docs/GUIDE.md#install).
 
@@ -85,7 +85,7 @@ decision. The system must sometimes try other actions, or no method can answer r
 You also need the new model's probabilities for the same decisions, and a short policy file that says what it must
 prove. [The guide](docs/GUIDE.md) shows all three.
 
-To check your log before you have a new model:
+Check your log before you have a new model:
 
 ```
 python -m hindsight check --logs demo/logs.csv --policy demo/policy.toml
@@ -98,8 +98,9 @@ python -m hindsight check --logs demo/logs.csv --policy demo/policy.toml
   candidate each, and in 1.2% with the default of three. In 90 of 98 harder cases, nearly all with one candidate per
   log, wrong approvals stayed within 5%. The other 8, all with costs or revenue, gave 11% to 20% wrong verdicts: the
   amounts were larger, or varied more, under an action that the log rarely showed.
+- **Use decisions the model did not learn from.** Otherwise a harmful one can be approved.
 - **It judges only the groups you name.** Harm to a tiny group that the old system never explored can go unnoticed.
-- **It cannot see slow effects**, such as customers growing tired of offers.
+- **It cannot see slow effects**, such as customers tiring of offers.
 - **Prices and ranked lists rest on an assumption** that no log can test. You must accept it in writing.
 - **A log may judge three candidates by default.** This is a guard, not a lock: whoever drops rows, or starts a
   new database, can try again.

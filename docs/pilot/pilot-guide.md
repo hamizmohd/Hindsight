@@ -41,8 +41,10 @@ All of these must be true. If one is not, please do not start. The result would 
 `direction = "decrease"` for everything that should go down, such as complaints. Hindsight refuses a yes/no limit that no
 model could miss, but not one that is only too generous.
 
-[The guide](../GUIDE.md#use-your-own-data) shows all three. Take the log from before the A/B test, or from its old-system
-group only. Never include decisions made by the new model. Use an opaque user id, and leave out names and addresses.
+[The guide](../GUIDE.md#use-your-own-data) shows all three. Never include decisions made by the new model.
+**The log must hold only decisions that the new model did not learn from.** Otherwise even a harmful model can look good,
+and Hindsight cannot see it. The old-system group of the A/B test is usually safe. Decisions from before the test are
+safe only if they are newer than the model's training data. Use an opaque user id, and leave out names and addresses.
 
 **Your data stays on your computer.** Installing downloads Hindsight and the packages it needs. After that, the commands
 on this page need no network. Nothing is sent to us or to anyone else. Your history is in `hindsight.db`, in the folder
