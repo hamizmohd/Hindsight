@@ -75,13 +75,6 @@ one and the outcomes of the others. The slope is measured towards both ends, so 
 model either. The same bound decides for groups, ranked lists, numbers, and the differences in `compare`
 (`src/hindsight/skew.py`).
 
-**Amounts that differ.** For costs and revenue the outcome factor is ruled by the few largest amounts of the whole log,
-as if each could strike several times among the few decisions that change. That held back many sound models. So the
-verdict on the whole log also measures how even the amounts are. Large amounts from the rest of the log then count
-between a typical and the largest one, and a user with many bad results repeats a typical amount. Large amounts seen
-where the choice changes keep their full weight, because harm hides there. Yes/no results are not affected. Groups,
-ranked lists, numbers and `compare` keep the stricter form.
-
 Measured with the model exactly at its limit, where at most 5% may be wrong
 (`python benchmarks/stress.py`, 2,000 logs per row, the same logs for both versions):
 
@@ -91,23 +84,26 @@ Measured with the model exactly at its limit, where at most 5% may be wrong
 | the same, towards an action the log rarely shows | approved | 13.2% | 2.9% |
 | Very rare failure, and every weight is another one | approved | 18.8% | 0.0% |
 | Failures of one user come together, 100 decisions each | approved | 10.8% | 1.9% |
-| Rare events that are counted | approved | 10.1% | 2.8% |
-| Costs with a few huge values | approved | 19.4% | 0.8% |
+| Rare events that are counted | approved | 10.1% | 2.5% |
+| Costs with a few huge values | approved | 19.4% | 0.1% |
 | the same, only some customers get a rare action | approved | 32.6% | 0.0% |
 | Costs, a few very active users | approved | 17.0% | 0.0% |
-| Larger costs just where the choice changes | approved | 26.8% | 0.2% |
-| **Larger costs only with a new action that the log rarely shows** | approved | 17.4% | 10.8% |
-| **the same, only a tenth of the decisions change** | approved | 32.8% | 22.1% |
-| Revenue with a few huge values | blocked | 20.2% | 0.4% |
+| More frequent costs just where the choice changes | approved | 26.8% | 0.1% |
+| Costs four times larger under a new action, 60 seen with it | approved | 18.9% | 2.5% |
+| **Costs that differ more under a new action, 360 seen** | approved | 15.7% | 10.7% |
+| **Costs that are larger and differ more under a new action, 100 seen** | approved | 17.4% | 10.3% |
+| **the same, 10 seen, only a tenth of the decisions change** | approved | 32.8% | 21.8% |
+| **Revenue that differs more under a new action, 20 orders seen** | blocked | 39.8% | 16.4% |
+| Revenue with a few huge values | blocked | 20.2% | 0.1% |
 | 20 groups with rare conversions | blocked | 50.5% | 0.0% |
 | `compare`, rare failures | wrong winner | 6.7% | 1.9% |
 | Ranked lists, rare failure, few lists change | approved | 14.5% | 2.5% |
 
-The two rows in bold break the promise. They are explained under [Known limits](#known-limits). In every other of the
-88 cases, no wrong approval was more frequent than 5% beyond chance. Common yes/no results were right before and stay so:
-5.0% approved and 5.1% blocked in 5,000 logs, which is 5% within the ±0.6 points that chance allows. The bound is an
-approximation and not a proof, so its error rates rest on these simulations. Every case and its result, with seed,
-number of logs and version, is in `benchmarks/results/`.
+The rows in bold break the promise. They belong to eight of the 98 cases, all of one kind, which is explained under
+[Known limits](#known-limits). In the other 90, no wrong approval was more frequent than 5% beyond chance. Common yes/no
+results were right before and stay so: 5.0% approved and 5.1% blocked in 5,000 logs, which is 5% within the ±0.6
+points that chance allows. The bound is an approximation and not a proof, so its error rates rest on these simulations.
+Every case and its result, with seed, number of logs and version, is in `benchmarks/results/`.
 
 **What it costs.** A safer bound also withholds approval from some sound models. For each kind of log, models were placed
 so far above their limit that 2.8.0 approved them in exactly 50%, 80%, 95% and 99% of 1,000 logs. Approved now, on the
@@ -122,11 +118,11 @@ same logs (`python benchmarks/approval_cost.py`, budget of 1):
 | Failures, 1%, only a tenth of the decisions change | 17.2% | 50.8% | 83.9% | 95.8% | 40% |
 | Failures, 1%, 20 decisions per user | 30.4% | 64.7% | 89.8% | 97.8% | 19% |
 | Failures, a few very active users* | 11.7% | 37.4% | 67.4% | 85.3% | 88% |
-| Costs, mild | 39.2% | 72.8% | 90.7% | 97.3% | 14% |
-| Costs, a few huge | 21.8% | 61.7% | 85.9% | 97.6% | 52% |
-| Costs, a few very active users* | 4.1% | 33.2% | 72.4% | 90.9% | 112% |
-| Costs, a few huge, only some customers get a rare action* | 0.0% | 3.4% | 40.4% | 85.5% | 6 times as much |
-| Revenue, a few huge orders* | 49.4% | 79.9% | 94.9% | 99.0% | none |
+| Costs, mild | 36.4% | 68.6% | 89.2% | 96.8% | 19% |
+| Costs, a few huge | 10.1% | 41.5% | 76.9% | 94.7% | 97% |
+| Costs, a few very active users* | 0.0% | 3.2% | 27.8% | 65.8% | 4 times as much |
+| Costs, a few huge, only some customers get a rare action* | 0.0% | 0.1% | 10.5% | 67.9% | 11 times as much |
+| Revenue, a few huge orders* | 47.5% | 78.5% | 94.8% | 98.8% | 2% |
 | Conversions, common* | 50.0% | 79.9% | 95.0% | 98.9% | none |
 | Ranked lists, failures, 1% | 41.5% | 74.1% | 92.2% | 97.9% | 9% |
 | `compare`, conversions, 20% | 49.8% | 80.0% | 94.9% | 98.9% | none |
@@ -134,9 +130,11 @@ same logs (`python benchmarks/approval_cost.py`, budget of 1):
 
 Room is how far the true result is above the limit. In the rows with a star, five actions are logged and the
 probabilities differ from row to row, as in a real shop. Conversions and evenly spread failures pay nothing or almost
-nothing. The price is highest for costs when a few amounts are huge or a few users make most decisions: there 2.8.0
-approved up to a third of the logs wrongly. For such a metric, plan a much larger log, or limit the amount that a single
-decision can count before you log it, if that still answers your question.
+nothing. The price is highest for costs when a few amounts are huge or a few users make most decisions. There 2.8.0
+approved up to a third of the logs wrongly, and the bound is now stricter than it needs to be. A milder one was tried and
+taken out again: it broke the promise when costs are larger under a rarely logged action than elsewhere. For such a
+metric, plan a much larger log, or limit the amount that a single decision can count before you log it, if that still
+answers your question.
 
 The rare failures that 2.8.0 already handled stay handled (`python benchmarks/rare_harm.py --trials 2000`):
 
@@ -501,10 +499,11 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
 - **Hidden groups under 0.5% of decisions.** If the old system never explored for a tiny group and
   its logged propensities hide that, the harm to them can go unnoticed. Decisions logged with
   propensity 1 are always caught. Log honest propensities.
-- **Large costs that the log has hardly seen.** If amounts are much larger only under a new action, and that action was
-  rarely logged, a lucky log shows none of the largest ones and nothing hints at them. With 10 to 100 costs seen under
-  the new action, a model exactly at its limit was approved in 11% to 20% of 5,000 logs instead of 5%. Log such an action
-  more often before you judge it, or set a stricter limit for the metric.
+- **Costs or revenue that are larger, or differ more, under a new action than elsewhere.** If that action was rarely
+  logged, a lucky log shows none of its largest amounts, and little hints at them. In the eight cases measured, up to
+  about 360 amounts were seen under the new action, and a model exactly at its limit was judged wrongly in 11% to 20% of
+  5,000 logs instead of 5%: approved for costs, blocked for revenue. Yes/no results showed no such problem. Log such an
+  action more often before you judge it, or set a stricter limit for the metric.
 - **Unlogged causes.** If the old system used information that its propensities do not reflect, all
   estimators can be wrong together.
 - **Feedback effects.** A candidate that changes user behaviour over time (fatigue, learning,
