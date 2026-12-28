@@ -123,11 +123,12 @@ class Accumulator:
             self.weight[:, p] += total(w[:, p])
             for j in range(y.shape[2]):
                 self.weighted[:, p, j] += total(w[:, p] * y[:, p, j])
-        if self.center is None and here.any():
-            self.center = outcomes[here].mean(axis=0)
-        for part in np.flatnonzero(here.any(axis=0)):
-            rows_here = here[:, part]
-            self.table[:, :, part] += powers(w[rows_here, part], y[rows_here, part] - self.center)
+        if here.any():
+            center: Float = outcomes[here].mean(axis=0) if self.center is None else self.center
+            self.center = center
+            for part in np.flatnonzero(here.any(axis=0)):
+                rows_here = here[:, part]
+                self.table[:, :, part] += powers(w[rows_here, part], y[rows_here, part] - center)
         per_decision = y.sum(axis=1)
         for j in range(y.shape[2]):
             self.reward[:, j] += total(per_decision[:, j])
