@@ -57,9 +57,9 @@ python -m hindsight serve
 ```
 
 Open <http://localhost:8321> and take the guided tour: five short steps on simulated data. Ctrl+C stops it.
-Everything is saved in `hindsight.db`, in the folder you started it from. This is the newest code, perhaps ahead of the last
-[release](https://github.com/hamizmohd/Hindsight/releases). If your system says that its Python is "externally managed",
-use [an environment of its own](docs/GUIDE.md#install).
+Everything is saved in `hindsight.db`, in the folder you started it from. This is the newest code, perhaps ahead of the
+last [release](https://github.com/hamizmohd/Hindsight/releases). If your system says that its Python is "externally
+managed", use [an environment of its own](docs/GUIDE.md#install).
 
 Without a browser, as a pipeline would run it:
 
