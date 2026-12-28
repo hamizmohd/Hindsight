@@ -57,6 +57,9 @@ class Report:
             "confidence": self.estimates.confidence,
             "metrics": metrics,
             "checks": [asdict(c) for c in self.checks],
+            "warnings": None
+            if self.estimates.warnings is None
+            else [asdict(w) for w in self.estimates.warnings],
             "segments": [asdict(g) for g in self.estimates.segments],
             "sensitivity": asdict(self.estimates.sensitivity),
             "opinions": asdict(self.estimates.opinions) if self.estimates.opinions else None,

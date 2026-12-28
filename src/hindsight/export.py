@@ -61,6 +61,7 @@ def _sections(item: dict[str, Any]) -> list[tuple[str, str | Table]]:
     out: list[tuple[str, str | Table]] = [("Summary", str(report["summary"]))]
     if report["verdict"] == "approve":
         out.append(("Before you rely on it", UNSEEN))
+    out += [("Few amounts were logged", str(w["finding"])) for w in report.get("warnings") or []]
     if report.get("assumption"):
         out.append(("Assumption this verdict rests on", str(report["assumption"])))
     out.append(

@@ -62,6 +62,8 @@ def _print(report: dict[str, Any]) -> None:
     print(f"{report['summary']}\n")
     if report["verdict"] == "approve":
         print(f"{UNSEEN}\n")
+    for warning in report.get("warnings") or []:  # reports of older versions have none
+        print(f"Few amounts were logged. {warning['finding']}\n")
     print(f"Improvement per decision (positive is better), {report['confidence']:.1%} interval")
     for m in report["metrics"]:
         e = m["dr"]

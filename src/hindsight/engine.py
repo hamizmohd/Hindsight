@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .amounts import FewAmounts, Preferred
 from .config import Evidence, ReleasePolicy
 from .data import Batch, Float, Int, Source
 from .drift import TemporalDrift, TemporalReport
@@ -85,6 +86,7 @@ class Estimates:
     sensitivity: Sensitivity  # of the primary metric
     temporal: TemporalReport | None = None
     opinions: Opinions | None = None  # on the primary metric
+    warnings: tuple[FewAmounts, ...] | None = None  # None if it was not checked
     sums: BucketSums | None = None  # internal; never part of a report
 
 
@@ -200,6 +202,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     primary = next(j for j, x in enumerate(policy.metrics) if x.role == "primary")
     majority = Majority(m)
     low, high = np.full(m, np.inf), np.full(m, -np.inf)
+    yes_no = np.ones(m, dtype=bool)
     rows_read, total_outcome = 0, np.zeros(m)
     for batch in source.batches():
         if model is None:
@@ -212,6 +215,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         majority.add(batch.outcomes)
         low = np.minimum(low, batch.outcomes.min(axis=0))
         high = np.maximum(high, batch.outcomes.max(axis=0))
+        yes_no &= ((batch.outcomes == 0) | (batch.outcomes == 1)).all(axis=0)
         rows_read += len(batch.outcomes)
         total_outcome += batch.outcomes.sum(axis=0)
     if model is None:
@@ -221,6 +225,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     groups.seal(g, m)
     outcomes = OutcomeHistogram(float(low[primary]), float(high[primary]))
     others = OpinionSums(g)
+    preferred = Preferred(k, yes_no, majority.value)
 
     count, weight, weight_sq = np.zeros(g), np.zeros(g), 0.0
     reward, ips_sum, dr_sum = np.zeros((g, m)), np.zeros((g, m)), np.zeros((g, m))
@@ -262,6 +267,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         others.add(bucket, w, batch.outcomes[:, primary], direct[:, primary], taken_q[:, primary])
         cell = bucket * k + batch.action
         inverse += np.bincount(cell, 1 / batch.propensity, g * k).reshape(g, k)
+        preferred.add(batch.action, w, batch.outcomes)
         taken += np.bincount(batch.action, minlength=k)
         mass += batch.candidate.sum(axis=0)
         weight_sq += float(w @ w)
@@ -332,6 +338,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
             cfg.effective_alpha,
             (results[primary].dr.low, results[primary].dr.high),
         ),
+        warnings=preferred.result(source.actions, [x.name for x in policy.metrics]),
         sums=BucketSums(count, dr_sum, cell_weight, skew),
         segments=groups.results(skew),
         sensitivity=analyse(
