@@ -9,7 +9,7 @@ import pytest
 ROOT = Path(__file__).parent.parent
 PAGES = sorted(
     p
-    for p in [*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md"), *(ROOT / "kits").rglob("*.md")]
+    for p in [*ROOT.glob("*.md"), *(ROOT / "docs").rglob("*.md"), *(ROOT / "kits").rglob("*.md")]
     if "node_modules" not in p.parts
 )
 OWN = "https://github.com/hamizmohd/Hindsight/blob/main/"
