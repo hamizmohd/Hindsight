@@ -43,6 +43,7 @@ What was wrong, and who is affected:
   access keys counted, so the rollout could not start.
 - The Java, JavaScript and Go routers could report once more after they were closed. The server then took them for
   alive, and later called them silent.
+- In logs of Vowpal Wabbit, a value in the context called `reward`, `action` or `propensity` replaced the real one.
 - The line that installs the PostgreSQL driver named the wrong package. It is `hindsight-gate[postgres]`.
 
 New or clearer:
