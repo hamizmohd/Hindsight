@@ -20,12 +20,11 @@ export function recheckNeed(c) {
   return null;
 }
 
-function standing(c) {
+export function standing(c) {
   const need = recheckNeed(c);
   if (need) return need;
+  if (c.blocked_by) return ["bad", "Still blocked", `The block on the log “${c.blocked_by.batch}” stands until the model passes on a newer log. Judging an older one again does not lift it.`];
   if (c.verdict === "approve") return ["good", "Still passes on newer logs", "The newest log confirms the model."];
-  if (c.checks.find((k) => k.verdict === "approve" || k.verdict === "block")?.verdict === "block")
-    return ["bad", "Still blocked", "The newest log gives no clear answer, so the block before it stands."];
   if (c.verdict) return ["neutral", "No clear answer from the newest log", "Neither confirmed nor refuted. The next logs may settle it."];
   return ["neutral", "Waiting for the first new log", "Each one is judged by the rules of the first evaluation."];
 }

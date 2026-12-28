@@ -328,9 +328,9 @@ again without new results. The wait begins only once in a step, so frequent resu
 a router that falls silent, and after two minutes in any case. Routers that cannot tell are not waited for.
 
 Harm beyond the limit rolls back at once, and that is final. The same model can start another rollout only after an
-approval on a log that Hindsight first judged after the rollback: live traffic showed what the older logs did not. This
-also holds for copies of an evaluation and for the logs of its re-checks. A rollout that a person stopped does not count
-as harm. Moving up a stage always needs a person or your own automation to ask for it.
+approval on a log that Hindsight first judged after the rollback, for this model or any other: live traffic showed what
+the older logs did not. This also holds for copies of an evaluation and for the logs of its re-checks. A rollout that a
+person stopped does not count as harm. Moving up a stage always needs a person or your own automation to ask for it.
 
 This is a guard, not a lock. Hindsight knows when it first judged a log, not when the log was collected. A log with
 some rows removed, or an old one that it has never seen, counts as newer. It takes two evaluations for the same model
@@ -395,8 +395,10 @@ With rare failures, many decisions per user or rare conversions, at most 1.6% we
 wrongly blocked (500 models each). As before, a slight decline can stay unseen. Larger logs help most.
 
 A newer block stops an older approval from starting a rollout, until a still newer log approves the model. One that cannot
-tell lifts nothing, and judging an old log again is as old as that log's first verdict. A rollout that already runs goes
-on, because there live users are compared directly.
+tell lifts nothing. A log is as old as its first verdict here, whichever model that was about, so judging an old one
+again lifts nothing either, also with a candidate file that was exported again. Only blocks from re-checks count: one
+from an evaluation by hand does not stop an older approval. A rollout that already runs goes on, because there live users
+are compared directly.
 
 ## Two databases, one set of rules
 
