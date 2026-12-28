@@ -21,18 +21,6 @@ one action is always taken this is the score interval. The slope has three facto
 
 The factors are measured apart, because a lucky log lacks just the decisions where they meet: a bad
 outcome with a large weight. It still shows the weights of the one and the outcomes of the others.
-
-**Amounts that differ.** `third / second` is then ruled by the few largest amounts of the whole log,
-as if each of them could strike several times among the decisions that change. For the verdict on
-the whole log, `amounts` therefore measures how even the amounts are, from 1 (all equal, as for
-yes/no results) towards 0:
-
-* amounts from the rest of the log count as `sqrt(third / first)`, between a typical and the largest
-  one. Amounts seen where the choice changes keep their full weight, because harm hides there;
-* a user with many bad results repeats a typical amount (`second / first`), not the largest one;
-* the addition for whole numbers fades, as sums of different amounts are not whole numbers.
-
-This part rests on simulations. Groups, lists and `compare` do not use it.
 """
 
 from __future__ import annotations
@@ -47,13 +35,13 @@ from .data import Float
 ORDER = 4  # powers 0 to 3
 
 
-def margin(critical: float, se: float, slope: float, even: float = 1.0) -> float:
-    """The distance from the estimate to one end of its interval. `even` is 1 for equal amounts."""
+def margin(critical: float, se: float, slope: float) -> float:
+    """The distance from the estimate to one end of its interval."""
     square, slope = critical * critical, max(slope, 0.0)
     half = square * slope / 2
     # Failures come in whole numbers. With only a few of them the bound above is a little short
     # below two standard errors: the last term brings it to the exact limits for a rare count.
-    whole = max(4 - square, 0.0) / 3.5 * slope * even
+    whole = max(4 - square, 0.0) / 3.5 * slope
     return half + math.sqrt(half * half + square * se * se) + whole
 
 
@@ -112,33 +100,6 @@ def outcome_skew(everywhere: Float, local: Float) -> tuple[Float, Float]:
     return np.maximum(found.max(axis=0), 0.0), np.maximum(-found.min(axis=0), 0.0)
 
 
-def _evenness(sums: Float, apart: Float) -> Float:
-    """Second over first moment, divided by third over second: 1 if all large outcomes are equal.
-
-    One row for large and one for small outcomes. `apart` is the sum of |y|, weighted like `sums`.
-    """
-    n = np.where(sums[0] > 0, sums[0], 1.0)
-    second = sums[2] / n - (sums[1] / n) ** 2
-    first = np.stack([apart + sums[1], apart - sums[1]]) / 2 / n  # of the outcomes on one side
-    third = np.stack([_ratio(sums), -_ratio(sums)]) * first
-    out: Float = np.divide(second, third, out=np.ones_like(third), where=third > 0)
-    return np.minimum(out, 1.0)
-
-
-def amounts(everywhere: Float, local: Float, apart: Float) -> tuple[Float, Float, Float]:
-    """Like `outcome_skew`, but milder on large amounts that only the rest of the log shows.
-
-    The third result says how even the amounts behind the first two are. `apart` holds the sums of
-    |y| and of (w - 1)^2 |y|, and y is measured from its mean.
-    """
-    sides = np.array([[1.0], [-1.0]])
-    even, near_even = _evenness(everywhere, apart[0]), _evenness(local, apart[1])
-    rest = np.maximum(sides * _ratio(everywhere), 0.0) * np.sqrt(even)
-    near = np.maximum(sides * _ratio(local), 0.0)
-    found = np.maximum(rest, near)
-    return found[0], found[1], np.where(rest >= near, even, near_even)
-
-
 def clumping(sums: Float, count: Float, squares: Float) -> Float:
     """How many decisions act as one: the variance between buckets over that of single rows.
 
@@ -161,7 +122,6 @@ class Skew:
     together: Float  # clumping of what each decision adds to the estimate
     outcomes: Float  # clumping of the outcomes, whatever was chosen
     weights: Float  # clumping of the weights
-    even: Float | None = None  # from `amounts`; without it, all amounts count as equal
 
     def joined(self, other: Skew) -> Skew:
         return Skew(
@@ -174,16 +134,7 @@ class Skew:
 
     def slopes(self, weights: float, n: float, sign: float, metric: int) -> tuple[float, float]:
         """For the lower and the upper end of the improvement. `weights` is the first factor."""
-        (below, _), (above, _) = self.ends(weights, n, sign, metric)
-        return below, above
-
-    def ends(
-        self, weights: float, n: float, sign: float, metric: int
-    ) -> tuple[tuple[float, float], tuple[float, float]]:
-        """The slope and the evenness for `margin`, for the lower and the upper end."""
-        even = np.ones(2) if self.even is None else self.even[:, metric]
-        up = float(self.up[metric]), float(even[0])
-        down = float(self.down[metric]), float(even[1])
+        up, down = float(self.up[metric]), float(self.down[metric])
         if sign > 0:  # the bad results are the small ones
             up, down = down, up
         # A user whose results all turn bad adds (w - 1) for each decision. With choices made anew
@@ -192,12 +143,5 @@ class Skew:
         others = float(self.outcomes[metric]) - 1
         same = 1 + min(others, float(self.weights[metric]) - 1)
         size = max(same, float(self.together[metric]))
-        more, less = max(weights, 0.0), max(-weights, 0.0)
-
-        def slope(outcome: tuple[float, float], weight: float) -> tuple[float, float]:
-            amount, even = outcome
-            repeated = weight * (1 + (size - 1) * even) + others * even
-            return amount * repeated / n, even
-
-        below = max(slope(up, more), slope(down, less))
-        return below, max(slope(down, more), slope(up, less))
+        more, less = max(weights, 0.0) * size + others, max(-weights, 0.0) * size + others
+        return max(up * more, down * less) / n, max(down * more, up * less) / n

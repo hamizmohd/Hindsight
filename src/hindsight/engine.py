@@ -10,7 +10,7 @@ decisions. Standard errors come from a delete-one-bucket jackknife over those su
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -23,17 +23,7 @@ from .opinions import Opinions, OpinionSums
 from .quantiles import t_ppf
 from .segments import Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
-from .skew import (
-    ORDER,
-    Skew,
-    amounts,
-    clumping,
-    excess,
-    margin,
-    outcome_skew,
-    powers,
-    weight_skew,
-)
+from .skew import ORDER, Skew, clumping, excess, margin, outcome_skew, powers, weight_skew
 
 HIST_EDGES = np.array([0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100])
 CELLS = 1 << 14  # groups of whole units, fine enough to show how skewed the weights are
@@ -240,7 +230,6 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     seen = np.zeros(1 << 22, dtype=bool)  # linear counting sketch of distinct units
     histogram = np.zeros(len(HIST_EDGES) + 1, dtype=np.int64)
     table, gain_sq = np.zeros((ORDER, ORDER, m)), np.zeros(m)
-    apart = np.zeros((2, m))  # sums of |y| and of (w - 1)^2 |y|, y from its mean
     cell_weight = np.zeros(CELLS)
 
     for batch in source.batches():
@@ -266,8 +255,6 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         groups.add(batch, bucket, w, gain, centered, (low, high, majority.value))
         table += powers(w, centered)
         gain_sq += (gain**2).sum(axis=0)
-        distance = np.abs(centered)
-        apart += np.stack([distance.sum(axis=0), (w - 1) ** 2 @ distance])
         cell_weight += np.bincount(_cell(batch), w, CELLS)
         if temporal:
             temporal.add(bucket, w, gain)
@@ -302,9 +289,6 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         outcomes=clumping(reward - count[:, None] * center, count, table[0, 2]),
         weights=clumping(np.repeat(weight[:, None], m, axis=1), count, table[2, 0]),
     )
-    # Groups and `compare` keep the strict one: they have less to go by.
-    up, down, even = amounts(table[0], shifted[2], apart)
-    whole = replace(skew, up=up, down=down, even=even)
     results = []
     for j, metric in enumerate(policy.metrics):
         sign = metric.sign
@@ -320,9 +304,8 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         ips_reps = (_leave_one_out(ips) - r_loo) / n_loo
         gap_se = _jackknife(dr_reps - snips_reps)
         gap = dr_point - snips_point
-        se, point = _jackknife(dr_reps), sign * dr_point
-        under, over = (margin(critical, se, *end) for end in whole.ends(weights, n, sign, j))
-        effect = Interval(point, se, point - under, point + over)
+        se, slopes = _jackknife(dr_reps), skew.slopes(weights, n, sign, j)
+        effect = around(sign * dr_point, critical, se, slopes)
         results.append(
             MetricEstimate(
                 logged_mean=float(logged),
