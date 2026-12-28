@@ -173,6 +173,27 @@ If rules sometimes make an action impossible (out of stock, not allowed in a cou
 `evidence.restricted_actions = true`. An action is then allowed to appear less often than its
 propensities imply, which would otherwise look like a logging bug.
 
+## Limits that nothing can miss
+
+A limit is a share per decision, so somebody who means 1 percent and writes `-1` allows everything. The metric then
+protects nothing. For a yes/no result the log shows where that begins. If a share *r* says yes today, a result that should
+rise can fall by at most *r*, and one that should fall can rise by at most 1 − *r*. A limit at or beyond that point is
+refused. No candidate could ever be blocked by it, so no useful policy is lost. For the limits of groups, the judged group
+that could move furthest counts. Ranked lists count per list. A result that is not only 0 and 1, or that never changes in
+the log, has no such rule (`src/hindsight/limits.py`).
+
+- **A new evaluation** is refused before it is recorded. So the mistake does not become the first rules of the log.
+- **A re-check** repeats the rules of its first evaluation, and a yes/no result can become so rare that an old limit stops
+  to mean anything. The log is still judged, because other limits can block the model. But it cannot be approved: the
+  verdict is "not enough evidence", and says to start a new evaluation with another limit.
+- **An older approval** with such a limit stays as it is and can be read and replayed, but it cannot start a rollout.
+  A saved report holds no averages of groups, so of the group limits only -1 or below is noticed there. A rollout that
+  already runs goes on.
+
+A limit that is only too generous passes, and so does a metric with the wrong `direction`. The files cannot prove either
+mistake. `hindsight check` and every report say which direction counts as better, and the check says in words how far each
+metric may move.
+
 ## Who is helped or hurt
 
 `[segments]` names text columns such as `device`. The effect in each group is a ratio of bucket sums
@@ -480,7 +501,9 @@ A verdict says that the numbers are good enough. Whether to act on them can need
   submitter.
 - A re-check has two submitters: who submitted the model at first, and who sent the newer log. Neither can approve it.
   If one of them is not known, as with logs from the folder, one more approval is needed instead, and all approvals
-  count. Then at least the usual number comes from others, whoever it was.
+  count. That makes up for one submitter, not for two: if the known one and the unknown one are different people and both
+  approve, one approval less than usual comes from others. With one required approval that can be none, but it still
+  takes two different people.
 - Approvals of a revoked key or a blocked person do not count. The check, the start of the rollout and its audit event
   are one transaction, and the event names the approvers.
 - The setting is refused if too few people have a key or have signed in to ever meet it. Demos are exempt, as they move
