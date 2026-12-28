@@ -482,7 +482,7 @@ class Server:
                 if fault == "drop":  # applied, but the answer never arrives
                     self.close_connection = True
                 elif fault == "slow":
-                    time.sleep(0.6)
+                    time.sleep(2.5)  # longer than the reporter waits
                     self.close_connection = True
                 elif fault == 302:
                     self._reply(302, {}, {"Location": "/elsewhere"})
@@ -538,7 +538,7 @@ def test_reporter_totals_are_per_unit_and_in_server_order(server):
 @pytest.mark.parametrize("fault", [503, 429, "drop", "slow"])
 def test_retries_resend_the_same_bytes(server, fault):
     server.faults = [fault]
-    reporter = _reporter(server, timeout=0.3)
+    reporter = _reporter(server)
     reporter.expose("a", "candidate")
     assert reporter.flush().sent_candidate == 1
     assert len(server.posts) == 2

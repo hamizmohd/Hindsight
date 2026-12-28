@@ -271,7 +271,7 @@ def test_when_a_model_is_down():
 
 
 def test_a_request_that_may_have_arrived_is_not_repeated():
-    old, hits = Model(b"old"), []
+    old, hits, over = Model(b"old"), [], threading.Event()
     listener = socket.create_server(("127.0.0.1", 0))
 
     def cut():
@@ -280,7 +280,7 @@ def test_a_request_that_may_have_arrived_is_not_repeated():
             link.recv(65536)
             hits.append(1)
             if answer is None:
-                time.sleep(1.5)
+                over.wait(30)  # silent for longer than the proxy waits
             else:
                 link.sendall(answer)
             link.close()
@@ -290,13 +290,14 @@ def test_a_request_that_may_have_arrived_is_not_repeated():
     new = f"http://127.0.0.1:{listener.getsockname()[1]}"
     router = Fixed()
     with running(old) as a:
-        app = Proxy(router, control=f"http://127.0.0.1:{a}", candidate=new, cookie="u", timeout=0.5)
+        app = Proxy(router, control=f"http://127.0.0.1:{a}", candidate=new, cookie="u", timeout=2)
         with running(app) as port:
             sent = {"Cookie": "u=new1"}
             assert ask(port, "/", "POST", b"pay", sent)[0].status == 502
             with pytest.raises(http.client.IncompleteRead):
                 ask(port, headers=sent)
             assert ask(port, headers=sent)[0].status == 504
+            over.set()
     thread.join()
     listener.close()
     assert len(hits) == 3 and not old.seen and not router.fallbacks
