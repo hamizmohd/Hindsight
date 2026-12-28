@@ -22,7 +22,8 @@ What was wrong, and who is affected:
 - **Sound models were blocked because of rare successes.** With 20 groups and rare conversions, this happened in half
   of the logs.
 - **`hindsight check` promised too much.** It says which effect would pass in 80% of the logs, but with 0.5% failures
-  as few as 26% passed. Now about 80% do. It names larger effects than before, and asks for more decisions.
+  and half of the decisions changed, only 26% passed. Now about 80% do. It names larger effects than before, and asks
+  for more decisions.
 - **A rollout went on although the new model could not be reached.** The current model answered instead, so a dead
   model looked fine. This affects everyone who uses `hindsight route` or the nginx settings. A rollout now neither
   advances nor completes while more than 5% of the requests to the new model fail (`max_fallback_share`). An alert

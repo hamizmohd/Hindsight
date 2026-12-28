@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_kits import needs_node, node
 
-from hindsight import api, approvals, rechecks, service
+from hindsight import api, approvals, models, rechecks, service
 from hindsight.alerts import ACTIONS, Alerts
 from hindsight.api import create_app
 from hindsight.cli import main
@@ -236,8 +236,10 @@ def test_an_old_log_with_a_new_candidate_file_does_not_lift_a_block(
             service.start_rollout(store, run, {"decisions_per_unit": 3}, "ana")
     seen = rechecks.one(store, second["id"])  # what the page of the model shows
     assert (seen["verdict"], seen["blocked_by"]["batch"]) == ("approve", "aged")
+    assert models.story(store, "default", TITLE)["blocked_by"]["batch"] == "aged"
     again(store, files, second, "good2")
     assert rechecks.one(store, second["id"])["blocked_by"] is None
+    assert models.story(store, "default", TITLE)["blocked_by"] is None
     assert service.start_rollout(store, copy, {"decisions_per_unit": 3}, "ana")
 
 

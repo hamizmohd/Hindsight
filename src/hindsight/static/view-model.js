@@ -67,6 +67,7 @@ function now(m, passed) {
     el("div", {}, el("h2", { class: "verdict" }, rollout ? bigState(rollout.state) : bigVerdict(newest.verdict)),
       el("p", { class: "reason" }, said),
       open ? el("p", {}, status(...open)) : null,
+      m.blocked_by ? el("p", {}, status("bad", `Cannot start a rollout: the re-check “${m.blocked_by.batch}” blocked it on a newer log`)) : null,
       later ? el("p", {}, `A newer evaluation, ${ago(newest.created_at)}: ${SAID[newest.verdict]}.`) : null,
       el("div", { class: "actions" }, el("a", { class: "button", href: rollout ? rolloutHref(rollout.id) : reportHref(newest.id) },
         rollout ? "Open the rollout" : "Open the report"))),
