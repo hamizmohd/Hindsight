@@ -360,7 +360,7 @@ export async function newView(ctx) {
       el("h3", {}, status(tone, title)),
       notes.length ? el("ul", { class: "rows" }, notes.map(row)) : null,
       r.metrics.length ? el("p", {}, "What the rules ask. Is the direction right, and is the limit what you mean?") : null,
-      r.metrics.length ? el("ul", { class: "rows" }, r.metrics.map((m) => el("li", {}, el("strong", {}, m.name), `: ${m.asks}`))) : null,
+      r.metrics.length ? el("ul", { class: "rows" }, r.metrics.map((m) => el("li", {}, el("strong", {}, m.name), el("span", {}, m.asks[0].toUpperCase() + m.asks.slice(1))))) : null,
       r.metrics.length ? el("p", {}, "The smallest real improvement it would probably recognise, or the smallest allowed loss it could confirm:") : null,
       r.metrics.length ? table("Smallest change this log could prove", [{ label: "If the new model changes", row: true },
         ...r.metrics.map((m) => ({ label: m.name, num: true }))], r.metrics[0].detectable.map((d, i) => [d.share === 1 ? "Every decision" : `${percent(d.share)} of decisions`,
