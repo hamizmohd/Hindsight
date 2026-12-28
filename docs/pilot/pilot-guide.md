@@ -77,8 +77,9 @@ hindsight evaluate --logs demo-broken/logs.csv --candidate demo-broken/candidate
 `check` still says READY. Only `evaluate` refuses, with INSUFFICIENT EVIDENCE. So READY is not proof that your
 probabilities are right. Ask the person who wrote the logging code, too.
 
-**Prepare and check your own log.** `import` reads most formats, and `--sort` puts the rows in the order of time. `align`
-puts the new model's file in the order of the log:
+**Prepare and check your own log.** `import` reads most formats, and `--sort` puts the rows in the order of time. The
+times must be numbers, or look like `2026-12-31 14:05`, all in one time zone. `align` puts the new model's file in the
+order of the log:
 
 ```
 hindsight import my-logs.csv --out log.parquet --sort time

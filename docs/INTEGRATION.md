@@ -123,7 +123,7 @@ folders. Nested fields get names with a dot, such as `user.age`.
 | `--yes-no column` | Turn yes/no or true/false into 1/0 |
 | `--one-hot column` | Turn text into one 0/1 column per value, for use as features (at most 50 values) |
 | `--probabilities name` | Turn `{"name": {"a": 0.4, "b": 0.6}}` into `p_a` and `p_b` |
-| `--sort column` | Put rows in the order of a time, which the freshness checks need |
+| `--sort column` | Put rows in the order of a time, which the freshness checks need. Use numbers, or times like `2026-12-31 14:05` in one time zone: `12/31/2026` is sorted as text, so wrongly |
 | `--skip-bad` | Count unreadable lines. Without it, the first one stops the import and is named |
 
 **Vowpal Wabbit and Azure Personalizer.** Their `dsjson` logs are recognised without options. The action,
