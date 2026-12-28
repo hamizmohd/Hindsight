@@ -263,6 +263,54 @@
    "above": true
   },
   {
+   "case": "unseen, wider costs, 360 seen",
+   "log_accepted": 0.995,
+   "approved": 0.157,
+   "blocked": 0.009,
+   "error": 0.01594427172372573,
+   "above": true
+  },
+  {
+   "case": "unseen, wider costs, 60 seen",
+   "log_accepted": 0.9935,
+   "approved": 0.223,
+   "blocked": 0.006,
+   "error": 0.018243325815212534,
+   "above": true
+  },
+  {
+   "case": "unseen, wider revenue",
+   "log_accepted": 0.9935,
+   "approved": 0.0005,
+   "blocked": 0.398,
+   "error": 0.021452645449920624,
+   "above": true
+  },
+  {
+   "case": "unseen, more and wider revenue, part moves",
+   "log_accepted": 0.9935,
+   "approved": 0.0045,
+   "blocked": 0.282,
+   "error": 0.019720950808721164,
+   "above": true
+  },
+  {
+   "case": "unseen, shop, costs 4 times larger, short log",
+   "log_accepted": 0.998,
+   "approved": 0.2095,
+   "blocked": 0.009,
+   "error": 0.01783544806838337,
+   "above": true
+  },
+  {
+   "case": "unseen, shop, huge costs 6 times larger",
+   "log_accepted": 0.9975,
+   "approved": 0.2325,
+   "blocked": 0.0045,
+   "error": 0.018513637000870466,
+   "above": true
+  },
+  {
    "case": "shop, rare failure, some customers",
    "log_accepted": 0.9935,
    "approved": 0.09,
@@ -316,6 +364,38 @@
    "approved": 0.0015,
    "blocked": 0.287,
    "error": 0.019825620413999656,
+   "above": true
+  },
+  {
+   "case": "shop, costs 4 times larger, some customers",
+   "log_accepted": 0.9935,
+   "approved": 0.1895,
+   "blocked": 0.0065,
+   "error": 0.017176006282020276,
+   "above": true
+  },
+  {
+   "case": "shop, costs 4 times larger, everyone",
+   "log_accepted": 0.994,
+   "approved": 0.1695,
+   "blocked": 0.006,
+   "error": 0.01644355605700908,
+   "above": true
+  },
+  {
+   "case": "shop, costs 8 times larger, some customers",
+   "log_accepted": 0.9935,
+   "approved": 0.1905,
+   "blocked": 0.0065,
+   "error": 0.01721063879697671,
+   "above": true
+  },
+  {
+   "case": "shop, costs 3 times larger, longer log",
+   "log_accepted": 0.994,
+   "approved": 0.159,
+   "blocked": 0.0095,
+   "error": 0.01602646109407813,
    "above": true
   },
   {
