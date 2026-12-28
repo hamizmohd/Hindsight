@@ -1,7 +1,7 @@
 import pytest
 from test_rollout_api import approved
 
-from hindsight import approvals, people, service
+from hindsight import approvals, people, rechecks, service
 from hindsight.auth import create_key
 from hindsight.errors import ContractError
 from hindsight.sso import Identity
@@ -25,10 +25,10 @@ def store(tmp_path):
     return store
 
 
-def submitted(store, actor="ana", **more):
+def submitted(store, actor="ana", place=None, **more):
     """`approved` always submits as the command line, so give the run a person."""
     begin = store.begin
-    store.begin = lambda **given: begin(**given, actor=actor)
+    store.begin = lambda **given: begin(**given, actor=actor, place=place)
     try:
         return approved(store, **more)
     finally:
@@ -61,6 +61,42 @@ def test_a_shared_name_cannot_approve(store, name):
 def test_an_unknown_submitter_needs_one_more(store):
     """Whoever used the command line could otherwise approve their own model with their key."""
     run = submitted(store, actor="cli")
+    assert not approvals.approve(store, run, "ana")["ready"]
+    with pytest.raises(Conflict, match=r"1 of the 2 approvals.*not known who submitted"):
+        start(store, run)
+    assert approvals.approve(store, run, "ben")["ready"]
+    start(store, run)
+
+
+def rechecked(store, first, sender):
+    """A model that `first` submitted, and that passed on a newer log which `sender` sent."""
+    series = rechecks.start(store, submitted(store, first, verdict="insufficient_evidence"), "ana")
+    newer = rechecks.Batch(series["id"], "week-2")
+    return submitted(
+        store, sender, lambda db, run, log: rechecks.claim(db, run, newer, log), name="Newer log"
+    )
+
+
+def test_a_newer_log_does_not_let_the_submitter_approve(store):
+    """The job that sends the logs has its own key, but the model is still Ana's."""
+    create_key(store, "exporter", "submitter", "cy")
+    run = rechecked(store, "ana", "exporter")
+    for name in ("ana", "exporter"):
+        with pytest.raises(Conflict, match="You submitted this model"):
+            approvals.approve(store, run, name)
+    assert "other people" in approvals.waiting(store, "ana")[0]["refusal"]
+    with store.write() as db:  # given before this was refused
+        db.execute("INSERT INTO approvals VALUES (?, 'ana', 'now')", (run,))
+    with pytest.raises(Conflict, match="0 of the 1"):
+        start(store, run)
+    assert approvals.approve(store, run, "ben")["ready"]
+    start(store, run)
+
+
+@pytest.mark.parametrize(("first", "sender"), [("ana", "system"), ("cli", "ben")])
+def test_a_series_with_an_unknown_submitter_needs_one_more(store, first, sender):
+    """Two people are enough: whichever of them submitted it, the other one agreed."""
+    run = rechecked(store, first, sender)
     assert not approvals.approve(store, run, "ana")["ready"]
     with pytest.raises(Conflict, match=r"1 of the 2 approvals.*not known who submitted"):
         start(store, run)

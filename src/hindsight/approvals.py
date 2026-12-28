@@ -7,6 +7,9 @@ An approval counts only if it says who gave it. That needs a personal access key
 account: `local`, `cli` and the shared token are open to several people. For the same reason, a
 model submitted under one of those names needs one approval more, since one of the approvers may
 have submitted it.
+
+A re-check has two submitters: who submitted the model at first, and who sent the newer log together
+with the model's probabilities. Often that is a job with a key of its own.
 """
 
 from __future__ import annotations
@@ -21,6 +24,19 @@ from .store import RESERVED_NAMES, Conflict, NotFound, Store, add_event, now
 WAITING = timedelta(days=30)  # older ones are no longer brought to anyone's attention
 
 
+def _submitters(db: Database, evaluation: Row) -> set[str] | None:
+    """The names that cannot approve this. None if one of them does not say who it was."""
+    names = {evaluation["actor"]}
+    if evaluation["recheck_id"]:
+        first = db.execute(
+            "SELECT e.actor FROM evaluations e JOIN rechecks c ON c.evaluation_id = e.id "
+            "WHERE c.id = ?",
+            (evaluation["recheck_id"],),
+        ).fetchone()
+        names.add(first["actor"] if first else None)
+    return None if any(not n or n in RESERVED_NAMES for n in names) else names
+
+
 def standing(db: Database, evaluation: Row) -> dict[str, Any]:
     """How many approvals this evaluation needs, and who gave one."""
     needed = db.execute(
@@ -28,13 +44,15 @@ def standing(db: Database, evaluation: Row) -> dict[str, Any]:
     ).fetchone()[0]
     if evaluation["origin"] == "demo":  # set by the server only; simulated data moves no traffic
         needed = 0
-    unknown = evaluation["actor"] in RESERVED_NAMES or not evaluation["actor"]
+    submitters = _submitters(db, evaluation)
+    unknown = submitters is None
     given = db.execute(
         "SELECT a.actor, a.at FROM approvals a WHERE a.evaluation_id = ? AND a.actor IN "
         "(SELECT name FROM keys WHERE revoked_at IS NULL "
         "UNION SELECT name FROM people WHERE blocked_at IS NULL) ORDER BY a.at, a.rowid",
         (evaluation["id"],),
     ).fetchall()
+    given = [r for r in given if r["actor"] not in (submitters or ())]
     total = needed + unknown if needed else 0
     return {
         "needed": total,
@@ -44,7 +62,7 @@ def standing(db: Database, evaluation: Row) -> dict[str, Any]:
     }
 
 
-def _refusal(evaluation: Row, state: dict[str, Any], actor: str) -> str | None:
+def _refusal(db: Database, evaluation: Row, state: dict[str, Any], actor: str) -> str | None:
     """Why this person cannot approve, or None."""
     if not state["needed"]:
         return "This project does not ask for approvals"
@@ -52,7 +70,7 @@ def _refusal(evaluation: Row, state: dict[str, Any], actor: str) -> str | None:
         return (
             "Approve with your own access key or company account, so that the record says who did"
         )
-    if actor == evaluation["actor"]:
+    if actor in (_submitters(db, evaluation) or ()):
         return "You submitted this model, so other people must approve it"
     if any(g["by"] == actor for g in state["given"]):
         return "You already approved this"
@@ -87,7 +105,7 @@ def view(store: Store, run: str, actor: str) -> dict[str, Any] | None:
             return None
         return {
             **state,
-            "refusal": _refusal(row, state, actor),
+            "refusal": _refusal(db, row, state, actor),
             "mine": any(g["by"] == actor for g in state["given"]),
         }
 
@@ -95,7 +113,7 @@ def view(store: Store, run: str, actor: str) -> dict[str, Any] | None:
 def approve(store: Store, run: str, actor: str) -> dict[str, Any]:
     with store.write() as db:
         row = _open(db, run)
-        if refusal := _refusal(row, standing(db, row), actor):
+        if refusal := _refusal(db, row, standing(db, row), actor):
             raise Conflict(refusal)
         db.execute("INSERT INTO approvals VALUES (?, ?, ?)", (run, actor, now()))
         add_event(db, actor, "release.approved", run, {"report_of": row["name"]})
@@ -135,7 +153,7 @@ def waiting(store: Store, actor: str, limit: int = 50) -> list[dict[str, Any]]:
             state = standing(db, row)
             if not state["ready"]:
                 item = {k: row[k] for k in ("id", "name", "project", "actor", "created_at")}
-                found.append({**item, **state, "refusal": _refusal(row, state, actor)})
+                found.append({**item, **state, "refusal": _refusal(db, row, state, actor)})
         return found
 
 
