@@ -1,0 +1,442 @@
+{
+ "script": "rare_amounts.py",
+ "version": "2.9.0",
+ "code": "5c40ab230a08",
+ "trials": 300,
+ "seed": 0,
+ "alpha": 0.05,
+ "results": [
+  {
+   "set": "sound",
+   "case": "part moves, larger costs there",
+   "approved": 0.006666666666666667,
+   "blocked": 0.006666666666666667,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 22
+  },
+  {
+   "set": "sound",
+   "case": "users, 20 decisions, cost",
+   "approved": 0.023333333333333334,
+   "blocked": 0.01,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 333
+  },
+  {
+   "set": "sound",
+   "case": "count, rare",
+   "approved": 0.02,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 15
+  },
+  {
+   "set": "sound",
+   "case": "count, rare, part moves",
+   "approved": 0.013333333333333334,
+   "blocked": 0.01,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 11
+  },
+  {
+   "set": "sound",
+   "case": "money, cost, mild",
+   "approved": 0.04,
+   "blocked": 0.03666666666666667,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 423
+  },
+  {
+   "set": "sound",
+   "case": "money, cost, wide",
+   "approved": 0.006666666666666667,
+   "blocked": 0.006666666666666667,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 144
+  },
+  {
+   "set": "sound",
+   "case": "money, cost, rare",
+   "approved": 0.0033333333333333335,
+   "blocked": 0.023333333333333334,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 22
+  },
+  {
+   "set": "sound",
+   "case": "money, cost, huge values",
+   "approved": 0.0,
+   "blocked": 0.0033333333333333335,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 151
+  },
+  {
+   "set": "sound",
+   "case": "money, cost, part moves",
+   "approved": 0.0,
+   "blocked": 0.016666666666666666,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 31
+  },
+  {
+   "set": "sound",
+   "case": "money, revenue, mild",
+   "approved": 0.023333333333333334,
+   "blocked": 0.04,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 330
+  },
+  {
+   "set": "sound",
+   "case": "money, revenue, huge values",
+   "approved": 0.006666666666666667,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 131
+  },
+  {
+   "set": "sound",
+   "case": "money, revenue, part moves",
+   "approved": 0.0,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 19
+  },
+  {
+   "set": "sound",
+   "case": "money, cost, weak overlap",
+   "approved": 0.0033333333333333335,
+   "blocked": 0.02,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 69
+  },
+  {
+   "set": "sound",
+   "case": "money, cost of every decision, wide",
+   "approved": 0.05,
+   "blocked": 0.03333333333333333,
+   "warned": 0.0,
+   "silent": 0.05,
+   "most_amounts": 0
+  },
+  {
+   "set": "sound",
+   "case": "money, cost of every decision, huge",
+   "approved": 0.0033333333333333335,
+   "blocked": 0.01,
+   "warned": 0.0,
+   "silent": 0.01,
+   "most_amounts": 0
+  },
+  {
+   "set": "sound",
+   "case": "money, few amounts",
+   "approved": 0.02,
+   "blocked": 0.006666666666666667,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 90
+  },
+  {
+   "set": "sound",
+   "case": "money, few amounts, part moves",
+   "approved": 0.0,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 17
+  },
+  {
+   "set": "sound",
+   "case": "users, 100 decisions, wide cost",
+   "approved": 0.0,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 217
+  },
+  {
+   "set": "sound",
+   "case": "users, same action, cost",
+   "approved": 0.006666666666666667,
+   "blocked": 0.03,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 461
+  },
+  {
+   "set": "known",
+   "case": "unseen, larger costs with the new action",
+   "approved": 0.10333333333333333,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 131
+  },
+  {
+   "set": "known",
+   "case": "unseen, larger costs, part moves",
+   "approved": 0.23333333333333334,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 19
+  },
+  {
+   "set": "known",
+   "case": "unseen, wider costs, 360 seen",
+   "approved": 0.12333333333333334,
+   "blocked": 0.01,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 422
+  },
+  {
+   "set": "known",
+   "case": "unseen, wider costs, 60 seen",
+   "approved": 0.14,
+   "blocked": 0.0033333333333333335,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 90
+  },
+  {
+   "set": "known",
+   "case": "unseen, wider revenue",
+   "approved": 0.0,
+   "blocked": 0.18666666666666668,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 33
+  },
+  {
+   "set": "known",
+   "case": "unseen, more and wider revenue, part moves",
+   "approved": 0.01,
+   "blocked": 0.12666666666666668,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 16
+  },
+  {
+   "set": "known",
+   "case": "unseen, shop, costs 4 times larger, short log",
+   "approved": 0.16,
+   "blocked": 0.0033333333333333335,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 6
+  },
+  {
+   "set": "known",
+   "case": "unseen, shop, huge costs 6 times larger",
+   "approved": 0.12666666666666668,
+   "blocked": 0.006666666666666667,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 188
+  },
+  {
+   "set": "sound",
+   "case": "shop, huge costs, some customers",
+   "approved": 0.0,
+   "blocked": 0.006666666666666667,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 32
+  },
+  {
+   "set": "sound",
+   "case": "shop, costs, very active users",
+   "approved": 0.0,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 111
+  },
+  {
+   "set": "sound",
+   "case": "shop, revenue, huge orders",
+   "approved": 0.0,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 91
+  },
+  {
+   "set": "sound",
+   "case": "shop, costs 4 times larger, some customers",
+   "approved": 0.02666666666666667,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 19
+  },
+  {
+   "set": "sound",
+   "case": "shop, costs 4 times larger, everyone",
+   "approved": 0.03,
+   "blocked": 0.013333333333333334,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 91
+  },
+  {
+   "set": "sound",
+   "case": "shop, costs 8 times larger, some customers",
+   "approved": 0.016666666666666666,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 19
+  },
+  {
+   "set": "sound",
+   "case": "shop, costs 3 times larger, longer log",
+   "approved": 0.023333333333333334,
+   "blocked": 0.0033333333333333335,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 33
+  },
+  {
+   "set": "longer",
+   "case": "larger and wider costs, 500 seen",
+   "approved": 0.08666666666666667,
+   "blocked": 0.013333333333333334,
+   "warned": 0.5333333333333333,
+   "silent": 0.016666666666666666,
+   "most_amounts": 499
+  },
+  {
+   "set": "longer",
+   "case": "wider costs, 500 seen",
+   "approved": 0.09,
+   "blocked": 0.0033333333333333335,
+   "warned": 0.5333333333333333,
+   "silent": 0.016666666666666666,
+   "most_amounts": 499
+  },
+  {
+   "set": "longer",
+   "case": "wider revenue, 500 seen",
+   "approved": 0.0033333333333333335,
+   "blocked": 0.11666666666666667,
+   "warned": 0.5333333333333333,
+   "silent": 0.03,
+   "most_amounts": 499
+  },
+  {
+   "set": "longer",
+   "case": "larger and wider costs, 1,000 seen",
+   "approved": 0.07,
+   "blocked": 0.006666666666666667,
+   "warned": 0.0,
+   "silent": 0.07,
+   "most_amounts": 0
+  },
+  {
+   "set": "longer",
+   "case": "wider costs, 1,000 seen",
+   "approved": 0.07,
+   "blocked": 0.0,
+   "warned": 0.0,
+   "silent": 0.07,
+   "most_amounts": 0
+  },
+  {
+   "set": "longer",
+   "case": "wider revenue, 1,000 seen",
+   "approved": 0.0,
+   "blocked": 0.1,
+   "warned": 0.0,
+   "silent": 0.1,
+   "most_amounts": 0
+  },
+  {
+   "set": "longer",
+   "case": "larger and wider costs, 2,000 seen",
+   "approved": 0.06333333333333334,
+   "blocked": 0.016666666666666666,
+   "warned": 0.0,
+   "silent": 0.06333333333333334,
+   "most_amounts": 0
+  },
+  {
+   "set": "longer",
+   "case": "wider costs, 2,000 seen",
+   "approved": 0.07666666666666666,
+   "blocked": 0.013333333333333334,
+   "warned": 0.0,
+   "silent": 0.07666666666666666,
+   "most_amounts": 0
+  },
+  {
+   "set": "longer",
+   "case": "wider revenue, 2,000 seen",
+   "approved": 0.006666666666666667,
+   "blocked": 0.11,
+   "warned": 0.0,
+   "silent": 0.11,
+   "most_amounts": 0
+  },
+  {
+   "set": "part",
+   "case": "4% of the changed decisions",
+   "approved": 0.0,
+   "blocked": 0.02666666666666667,
+   "warned": 0.0,
+   "silent": 0.02666666666666667,
+   "most_amounts": 0
+  },
+  {
+   "set": "part",
+   "case": "10% of the changed decisions",
+   "approved": 0.0033333333333333335,
+   "blocked": 0.0033333333333333335,
+   "warned": 0.5833333333333334,
+   "silent": 0.0033333333333333335,
+   "most_amounts": 26
+  },
+  {
+   "set": "part",
+   "case": "21% of the changed decisions",
+   "approved": 0.016666666666666666,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 43
+  },
+  {
+   "set": "part",
+   "case": "39% of the changed decisions",
+   "approved": 0.04666666666666667,
+   "blocked": 0.0,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 547
+  },
+  {
+   "set": "part",
+   "case": "69% of the changed decisions",
+   "approved": 0.05,
+   "blocked": 0.006666666666666667,
+   "warned": 1.0,
+   "silent": 0.0,
+   "most_amounts": 498
+  }
+ ]
+}

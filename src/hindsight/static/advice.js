@@ -28,6 +28,8 @@ const FAILED = {
 };
 /** Shown with every approval, in the same words as in export.py. */
 export const UNSEEN = "This approval counts only if the new model did not learn from this log. The files cannot show that, so ask whoever trained it.";
+/** What the log cannot rule out, whatever the verdict. Older reports and those of lists have none. */
+export const warnings = (item) => (item.report.warnings ?? []).map((w) => w.finding);
 export const checkTitle = (c) => (c.passed ? c.name : FAILED[c.name]?.[0] ?? c.name);
 
 export function nextSteps(item) {

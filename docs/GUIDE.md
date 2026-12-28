@@ -97,8 +97,9 @@ hindsight check --logs demo/logs.csv --policy demo/policy.toml
 ```
 
 It says whether the live system explored enough, whether the logged probabilities are believable, what your limits mean
-in words, and the smallest change this log could prove. It records nothing and uses none of the log's three attempts.
-The same check is a button on the New evaluation page.
+in words, and the smallest change this log could prove. For costs and revenue it also names the actions with fewer than
+500 logged amounts, because verdicts on them [can be wrong too often](DESIGN.md#known-limits). It records nothing and
+uses none of the log's three attempts. The same check is a button on the New evaluation page.
 
 ## Get the verdict
 

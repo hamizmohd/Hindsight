@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Hindsight now warns when costs or revenue rest on an action with few logged amounts.** Verdicts on such a metric
+  can be wrong too often if amounts are larger, or vary more, under that action. The README said so, but the program
+  did not. The report, the dashboard and the command line now name the metric, the action and how many amounts were
+  seen, and say what to do. No verdict and no number changes. The warning appears below 500 amounts, and it is no
+  all-clear above.
+- `hindsight check` names such actions before there is a new model. It then ends with exit code 2, "usable, with
+  limits", where it ended with 0 before. If you use this code in a script, expect the change.
+- Ranked lists and numbers are not checked for this. The dashboard says so in their reports.
+
 ## 2.9.0 (28 December 2026)
 
 **Before you upgrade, stop every server and back up your database.** It moves to version 13 when 2.9.0 first opens it,

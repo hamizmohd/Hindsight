@@ -1,5 +1,5 @@
 import { download, id, saveBlob } from "./api.js";
-import { checkTitle, nextSteps, UNSEEN } from "./advice.js";
+import { checkTitle, nextSteps, UNSEEN, warnings } from "./advice.js";
 import { miniInterval, miniScales, weightChart } from "./charts.js";
 import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, loading, outcome, pageHead, roleText, section,
   status, table, tabs, toast, verdictTone, verdictWord, when } from "./dom.js";
@@ -62,8 +62,8 @@ function draw(ctx, item) {
   ];
   const bar = tabs(ctx, "Report sections", parts, failed.length ? "evidence" : "summary");
   summary.append(...[current(r, bar), measures(r, read, failed.length), r.kind ? section("Not checked for this kind of decision",
-    "Groups, changes over time and wrong probabilities are analysed only for single actions. Their absence here does not " +
-    "mean they are fine.") : worst(r, read, hurt, () => bar.open("groups")), trust(r, bar)].filter(Boolean));
+    "Groups, changes over time, wrong probabilities and rarely logged amounts are analysed only for single actions. Their " +
+    "absence here does not mean they are fine.") : worst(r, read, hurt, () => bar.open("groups")), trust(r, bar)].filter(Boolean));
   ctx.main.replaceChildren(head(item), slip(ctx, item, hurt, read), ...recheckNotes(ctx, item), ...next(item), bar, ...parts.map(([, , node]) => node));
 }
 
@@ -109,6 +109,7 @@ function slip(ctx, item, hurt, read) {
     el("div", {}, el("h2", { class: "verdict" }, bigVerdict(r.verdict)),
       el("p", { class: "reason" }, plainReason(item, hurt, read)),
       r.verdict === "approve" ? el("p", {}, UNSEEN) : null,
+      warnings(item).map((text) => el("div", {}, status("warn", "Few amounts were logged"), el("p", { class: "sub" }, text))),
       r.assumption ? el("p", {}, el("strong", {}, "This rests on an assumption the log cannot test: "), r.assumption) : null,
       launch(ctx, item)),
     el("div", { class: "proof" },

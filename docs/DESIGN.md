@@ -566,6 +566,14 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   about 360 amounts were seen under the new action, and a model exactly at its limit was judged wrongly in 11% to 20% of
   5,000 logs instead of 5%: approved for costs, blocked for revenue. Yes/no results showed no such problem. Log such an
   action more often before you judge it, or set a stricter limit for the metric.
+  The report warns if the actions that the new model prefers have fewer than 500 amounts each and get at least a tenth
+  of the changed decisions together (`src/hindsight/amounts.py`). An amount is a result other than 0 and other than the
+  metric's most frequent one. In 300 logs of each case, the warning appeared in 100% of the logs of the eight bad
+  cases, and also in 92.3% of the logs of 26 sound cases with costs, revenue or counts. So it is a reason to look, and
+  not a finding, and it changes no verdict: refusing instead would withhold nearly every sound approval in such cases.
+  **Above 500 it is no all-clear.** With 1,000 and 2,000 amounts that differ this much, 6% to 11% of the verdicts were
+  still wrong. A rule that looks at how uneven the amounts are was tried and dropped: the logs that mislead look even
+  (`python benchmarks/rare_amounts.py --trials 300`).
 - **A model that learned from the log that judges it.** It has fitted the luck of these rows, so they praise it. In 60
   simulated logs, a model that sells to 2.2 fewer customers in 100 was approved 52 times when it had learned from the
   whole log, and never when it learned from one half of the users and was judged on the other. The evidence checks pass,

@@ -27,6 +27,7 @@ from typing import Any
 import numpy as np
 import pyarrow as pa
 
+from .amounts import is_amount, rarely_logged
 from .config import ReleasePolicy
 from .data import MAX_ACTIONS, Float, _columns_of, _missing, _read, _slices
 from .engine import _calibration, _leave_one_out
@@ -144,6 +145,7 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
     low, high = np.full(m, np.inf), np.full(m, -np.inf)
     at_low, at_high = np.zeros(m), np.zeros(m)
     rate = np.ones(m, dtype=bool)  # every value is 0 or 1
+    amounts = np.zeros((0, m), dtype=np.int64)
     certain, smallest = 0, 1.0
     units: list[Any] = []
 
@@ -168,6 +170,7 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         k = len(codes)
         inverse = np.pad(inverse, ((0, 0), (0, k - inverse.shape[1])))
         taken = np.pad(taken, (0, k - len(taken)))
+        amounts = np.pad(amounts, ((0, k - len(amounts)), (0, 0)))
         inverse += np.bincount(bucket * k + action, u, g * k).reshape(g, k)
         taken += np.bincount(action, minlength=k)
         count += np.bincount(bucket, minlength=g)
@@ -180,6 +183,8 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         table += powers(u, near[:, :m])
         rate &= ((y == 0) | (y == 1)).all(axis=0)
         majority.add(y)
+        for j, seen in enumerate(is_amount(y, majority.value).T):
+            amounts[:, j] += np.bincount(action[seen], minlength=k)
         lo, hi = np.minimum(low, y.min(axis=0)), np.maximum(high, y.max(axis=0))
         at_low = np.where(lo < low, 0, at_low) + (y == lo).sum(axis=0)
         at_high = np.where(hi > high, 0, at_high) + (y == hi).sum(axis=0)
@@ -252,6 +257,10 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         Finding("bad", "A limit that can never be missed", f"{text} {HINT}")
         for text in never_missed(logs, policy)
     ]
+    for i, name in enumerate(names):
+        few = rarely_logged(name, [*codes], amounts[:, i].tolist(), float(majority.value[i]))
+        if few and k > 1 and not rate[i]:
+            findings.append(Finding("weak", f"Few amounts of {name} for some actions", few))
 
     metrics = []
     if k > 1 and int(used.sum()) > 1:
