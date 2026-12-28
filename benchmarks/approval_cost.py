@@ -49,7 +49,7 @@ WORLDS: dict[str, Single | Pair | Lists | Shop] = {
     **{
         name: world
         for name, world in CASES.items()
-        if isinstance(world, Shop) and not world.groups and "rare" not in name
+        if isinstance(world, Shop) and not world.groups and world.larger == 1 and "rare" not in name
     },
     "ranked lists, failures, 1%": Lists(20_000, 0.1, yes(0.01), yes(0.01), changed=1),
     "compare, conversions, 20%": Pair(10_000, (0.06, 0.5), yes(0.2), UP),

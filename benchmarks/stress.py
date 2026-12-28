@@ -289,9 +289,11 @@ class Shop:
     direction: str = "decrease"
     active: bool = False  # 3,000 users, a few of them with very many decisions and shared luck
     groups: int = 0
+    larger: float = 1.0  # how many times as large an amount is under the rarely logged action
+    rare: float = -1.2  # the logit of that action in the old system
 
     def policies(self, x: Float) -> tuple[Float, Float]:
-        old = np.tile([1.2, 0.8, 0.5, -0.4, -1.2], (len(x), 1))
+        old = np.tile([1.2, 0.8, 0.5, -0.4, self.rare], (len(x), 1))
         old[:, 1] += 0.6 * x[:, 0]
         old[:, 3] -= 0.4 * x[:, 1]
         new = old.copy()
@@ -313,7 +315,8 @@ class Shop:
         density = np.concatenate([width * 4.5, width * 3.5]) * np.exp(-(second**2) / 2)
         x = np.column_stack([np.repeat(node, 160), np.tile(second, 60)])
         logged, candidate = self.policies(x)
-        change = ((candidate - logged) * self.chance(x)).sum(axis=1)
+        amount = np.array([1, 1, 1, 1, self.larger])
+        change = ((candidate - logged) * self.chance(x) * amount).sum(axis=1)
         size = math.exp(self.spread**2 / 2) if self.spread else 1.0
         sign = 1.0 if self.direction == "increase" else -1.0
         return sign * size * float(np.average(change, weights=np.outer(share, density).ravel()))
@@ -331,7 +334,7 @@ class Shop:
             luck = np.where(rng.random(n) < 0.8, rng.random(users)[user], luck)
         y = (luck < self.chance(x)[np.arange(n), action]).astype(float)
         if self.spread:
-            y *= np.exp(self.spread * rng.normal(size=n))
+            y *= np.exp(self.spread * rng.normal(size=n)) * np.where(action == 4, self.larger, 1)
         overall, group = (-1e6, {"segment_min_improvement": self.truth}) if self.groups else (
             self.truth, {})  # fmt: skip
         policy = policy_for(
@@ -448,12 +451,25 @@ CASES: dict[str, World] = {
     "users, same action, cost": Single(
         40_000, 0.1, money(0.05, 1.0), money(0.06, 1.0), per_user=20, alike=0.9, sticky=True
     ),
-    # Only a few results show how large the amounts are under the new action. See "Known limits".
+    # Amounts are larger or differ more under the new action than anywhere else. These break the
+    # promise, see "Known limits" in docs/DESIGN.md.
     "unseen, larger costs with the new action": Single(
         20_000, 0.1, money(0.05, 0.5), money(0.05, 1.5)
     ),
     "unseen, larger costs, part moves": Single(
         40_000, 0.05, money(0.05, 0.5), money(0.05, 1.5), moved=0.1
+    ),
+    "unseen, wider costs, 360 seen": Single(40_000, 0.3, money(0.03, 1.4), money(0.03, 1.8)),
+    "unseen, wider costs, 60 seen": Single(20_000, 0.1, money(0.03, 1.0), money(0.03, 1.6)),
+    "unseen, wider revenue": Single(20_000, 0.1, money(0.01, 1.4), money(0.01, 2.0), UP),
+    "unseen, more and wider revenue, part moves": Single(
+        10_000, 0.05, money(0.1, 0.7), money(0.15, 1.3), UP, moved=0.1
+    ),
+    "unseen, shop, costs 4 times larger, short log": Shop(
+        10_000, 0.01, 0.005, everyone=2, spread=0.3, larger=4, rare=-2.2
+    ),
+    "unseen, shop, huge costs 6 times larger": Shop(
+        40_000, 0.03, 0.015, everyone=2, spread=1.8, larger=6, rare=0.3
     ),
     # Weights that vary from row to row.
     "shop, rare failure, some customers": Shop(30_000, 0.004, 0.02, some=3.5),
@@ -463,6 +479,16 @@ CASES: dict[str, World] = {
     "shop, huge costs, some customers": Shop(30_000, 0.05, 0.08, some=3.5, spread=1.8),
     "shop, costs, very active users": Shop(30_000, 0.05, 0.07, 0.3, 3, spread=1, active=True),
     "shop, revenue, huge orders": Shop(30_000, 0.05, 0.05, 0.5, 3, spread=1.8, direction=UP),
+    "shop, costs 4 times larger, some customers": Shop(
+        30_000, 0.05, 0.05, some=3.5, spread=1, larger=4
+    ),
+    "shop, costs 4 times larger, everyone": Shop(30_000, 0.05, 0.05, 0.5, 2, spread=1, larger=4),
+    "shop, costs 8 times larger, some customers": Shop(
+        30_000, 0.05, 0.05, some=3.5, spread=1, larger=8
+    ),
+    "shop, costs 3 times larger, longer log": Shop(
+        60_000, 0.05, 0.05, some=3.5, spread=1, larger=3
+    ),
     "shop, rare conversions": Shop(20_000, 0.01, 0.015, 0.3, 3, direction=UP),
     "shop, common conversions": Shop(10_000, 0.2, 0.25, 0.3, 2, direction=UP),
     "shop, 10 groups, rare conversions": Shop(40_000, 0.02, 0.02, 0.3, 2, direction=UP, groups=10),
