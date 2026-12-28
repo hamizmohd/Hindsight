@@ -463,12 +463,14 @@ A verdict says that the numbers are good enough. Whether to act on them can need
 
 - The number is a setting of the project, which only admins change. It applies to every model that has not started
   its rollout yet.
-- Only a personal access key counts. `local`, `cli` and the shared token are open to several people.
+- Only a personal access key or a company account counts. `local`, `cli` and the shared token are open to several
+  people.
 - If a model was submitted under one of those names, one more approval is needed, since an approver may have been the
   submitter.
-- Approvals of a revoked key do not count. The check, the start of the rollout and its audit event are one
-  transaction, and the event names the approvers.
-- The setting is refused if too few people have keys to ever meet it. Demos are exempt, as they move no traffic.
+- Approvals of a revoked key or a blocked person do not count. The check, the start of the rollout and its audit event
+  are one transaction, and the event names the approvers.
+- The setting is refused if too few people have a key or have signed in to ever meet it. Demos are exempt, as they move
+  no traffic.
 
 What it cannot stop: one person who holds two keys, an admin who turns the setting off (the audit trail shows it), a
 model submitted to a project that asks for less, or someone who can write to the database file. On a computer

@@ -519,13 +519,14 @@ class Store:
             if row["approvals_needed"] == needed:
                 return
             people = db.execute(
-                "SELECT COUNT(*) FROM keys WHERE role IN ('submitter', 'admin') "
-                "AND revoked_at IS NULL"
+                "SELECT (SELECT COUNT(*) FROM keys WHERE role IN ('submitter', 'admin') "
+                "AND revoked_at IS NULL) + (SELECT COUNT(*) FROM people WHERE blocked_at IS NULL)"
             ).fetchone()[0]
             if needed and people <= needed:  # nobody could ever start a rollout
                 raise Conflict(
                     f"This needs at least {needed + 1} access keys with the submitter or admin "
-                    f"role, one for each person. There are {people}. Create them first."
+                    "role, one for each person, or people who have signed in with a company "
+                    f"account. There are {people}."
                 )
             db.execute("UPDATE projects SET approvals_needed = ? WHERE slug = ?", (needed, slug))
             detail = {"approvals_needed": needed, "before": row["approvals_needed"]}
@@ -543,7 +544,7 @@ class Store:
                 + ", ".join(sorted(RESERVED_NAMES))
             )
         if role not in ("viewer", "router", "submitter", "admin"):
-            raise ContractError("Role must be viewer, submitter or admin")
+            raise ContractError("Role must be viewer, router, submitter or admin")
         created = now()
         with self.write() as db:
             # Revoked names stay taken, so a name in the audit trail always means one key.

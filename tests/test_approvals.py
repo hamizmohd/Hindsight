@@ -1,9 +1,10 @@
 import pytest
 from test_rollout_api import approved
 
-from hindsight import approvals, service
+from hindsight import approvals, people, service
 from hindsight.auth import create_key
 from hindsight.errors import ContractError
+from hindsight.sso import Identity
 from hindsight.store import Conflict, Store
 
 PLAN = {"decisions_per_unit": 1}
@@ -53,7 +54,7 @@ def test_a_rollout_waits_for_another_person(store):
 
 @pytest.mark.parametrize("name", ["local", "cli", "bootstrap"])
 def test_a_shared_name_cannot_approve(store, name):
-    with pytest.raises(Conflict, match="your own access key"):
+    with pytest.raises(Conflict, match="your own access key or company account"):
         approvals.approve(store, submitted(store), name)
 
 
@@ -126,6 +127,39 @@ def test_a_number_nobody_could_reach_is_refused(store):
             store.set_approvals("default", wrong, "cy")
     with pytest.raises(ContractError, match="No project 'x'"):
         store.set_approvals("x", 1, "cy")
+
+
+def test_people_with_a_company_account_can_approve(store):
+    """They have one name for good, like a key, so the record says who approved."""
+    people.sign_in(store, Identity("i", "1", "dora", "submitter"), 1)
+    run = submitted(store)
+    assert approvals.approve(store, run, "dora")["ready"]
+    with pytest.raises(Conflict, match="already approved"):
+        approvals.approve(store, run, "dora")
+    mine = submitted(store, actor="dora", name="other")
+    with pytest.raises(Conflict, match="You submitted this model"):
+        approvals.approve(store, mine, "dora")
+    assert start(store, run)["state"] == "running"
+    assert store.verify_events()["ok"]
+
+
+def test_the_approval_of_a_blocked_person_does_not_count(store):
+    people.sign_in(store, Identity("i", "1", "dora", "submitter"), 1)
+    run = submitted(store)
+    approvals.approve(store, run, "dora")
+    (dora,) = people.listed(store)
+    people.set_blocked(store, dora["id"], True, "cy")
+    with pytest.raises(Conflict, match="0 of the 1"):
+        start(store, run)
+
+
+def test_people_count_towards_the_number_that_can_be_asked_for(tmp_path):
+    store = Store(tmp_path / "b.db")
+    for n in "12":
+        people.sign_in(store, Identity("i", n, f"person {n}", "submitter"), 1)
+    store.set_approvals("default", 1, "cli")
+    with pytest.raises(Conflict, match="There are 2"):
+        store.set_approvals("default", 2, "cli")
 
 
 def test_what_waits_is_listed_until_it_is_ready(store):

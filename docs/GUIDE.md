@@ -119,9 +119,9 @@ Settings or with:
 hindsight project approvals default 1
 ```
 
-Models that wait appear on the Overview. An approval needs a personal access key, nobody can approve a model they
-submitted, and every approval and change of the setting is in the audit trail. It compares keys and accounts, so it
-cannot stop one person who holds two: [what it cannot stop](DESIGN.md#approvals).
+Models that wait appear on the Overview. An approval needs a personal access key or a company account, nobody can
+approve a model they submitted, and every approval and change of the setting is in the audit trail. It compares keys and
+accounts, so it cannot stop one person who holds two: [what it cannot stop](DESIGN.md#approvals).
 
 ## Keep your release rules in versions
 

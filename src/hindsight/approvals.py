@@ -3,9 +3,10 @@
 The number is a setting of the project that only admins change. In the release policy it would be up
 to the person who submits the model.
 
-An approval counts only if it says who gave it. That needs a personal access key: `local`, `cli` and
-the shared token are open to several people. For the same reason, a model submitted under one of
-those names needs one approval more, since one of the approvers may have submitted it.
+An approval counts only if it says who gave it. That needs a personal access key or a company
+account: `local`, `cli` and the shared token are open to several people. For the same reason, a
+model submitted under one of those names needs one approval more, since one of the approvers may
+have submitted it.
 """
 
 from __future__ import annotations
@@ -29,8 +30,9 @@ def standing(db: Database, evaluation: Row) -> dict[str, Any]:
         needed = 0
     unknown = evaluation["actor"] in RESERVED_NAMES or not evaluation["actor"]
     given = db.execute(
-        "SELECT a.actor, a.at FROM approvals a JOIN keys k ON k.name = a.actor "
-        "WHERE a.evaluation_id = ? AND k.revoked_at IS NULL ORDER BY a.at, a.rowid",
+        "SELECT a.actor, a.at FROM approvals a WHERE a.evaluation_id = ? AND a.actor IN "
+        "(SELECT name FROM keys WHERE revoked_at IS NULL "
+        "UNION SELECT name FROM people WHERE blocked_at IS NULL) ORDER BY a.at, a.rowid",
         (evaluation["id"],),
     ).fetchall()
     total = needed + unknown if needed else 0
@@ -47,7 +49,9 @@ def _refusal(evaluation: Row, state: dict[str, Any], actor: str) -> str | None:
     if not state["needed"]:
         return "This project does not ask for approvals"
     if actor in RESERVED_NAMES:
-        return "Sign in with your own access key to approve, so that the record says who did"
+        return (
+            "Approve with your own access key or company account, so that the record says who did"
+        )
     if actor == evaluation["actor"]:
         return "You submitted this model, so other people must approve it"
     if any(g["by"] == actor for g in state["given"]):
