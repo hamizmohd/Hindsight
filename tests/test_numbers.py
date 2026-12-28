@@ -74,6 +74,26 @@ def test_the_readme_gives_the_measured_error_rates():
     assert set(told) <= set(re.findall(r"\d[\d.]*%", " ".join(sentences)))
 
 
+def test_the_design_guide_says_how_often_the_warning_about_few_amounts_appears():
+    saved = measured("rare-amounts")
+    design = page("docs/DESIGN.md")
+    of = {
+        kind: [r for r in saved["results"] if r["set"] == kind]
+        for kind in ("known", "sound", "longer")
+    }
+    warned = {k: sum(r["warned"] for r in rows) / len(rows) for k, rows in of.items()}
+    assert len(of["known"]) == 8
+    assert min(r["warned"] for r in of["known"]) == 1
+    assert f"In {saved['trials']} logs of each case, the warning appeared in 100% of" in design
+    assert (
+        f"also in {percent(warned['sound'])} of the logs of {len(of['sound'])} sound cases"
+        in design
+    )
+    beyond = [r["silent"] for r in of["longer"] if not r["warned"]]
+    assert len(beyond) == 6
+    assert f"{min(beyond):.0%} to {max(beyond):.0%} of the verdicts were still wrong" in design
+
+
 def test_the_example_gives_the_measured_click_rates_and_verdicts():
     results = measured("open-bandit")
     assert results["candidate_budget"] == 1
