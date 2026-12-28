@@ -373,9 +373,15 @@ Number = Annotated[float, Field(strict=True)]  # JSON numbers only, not "1" or t
 
 
 class Arm(_Body):
-    count: int = Field(strict=True, ge=0)
-    total: list[Number] = Field(max_length=20)
-    total_squares: list[Number] = Field(max_length=20)
+    count: int = Field(strict=True, ge=0, description="New units, such as users, since the last")
+    total: list[Number] = Field(
+        max_length=20,
+        description="One sum per metric, in the order of the rollout's `metrics`. Another order "
+        "cannot be noticed",
+    )
+    total_squares: list[Number] = Field(
+        max_length=20, description="The same for the square of each unit's result"
+    )
 
 
 Count = Annotated[int, Field(ge=0, le=2**53)]

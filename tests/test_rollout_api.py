@@ -388,3 +388,31 @@ def test_a_person_confirms_the_router_once_and_it_is_audited(app):
     assert actions.count("rollout.router_checked") == 1
     assert client.get("/api/audit/verify").json()["ok"]
     assert client.get(path).json()["state"] == "aborted"
+
+
+def test_the_order_of_live_totals_is_explained(app, capsys):
+    """Totals have no names. In a wrong order, a harmful model can complete its rollout."""
+    client, store = app
+    arm = client.get("/openapi.json").json()["components"]["schemas"]["Arm"]["properties"]
+    assert "in the order of the rollout's `metrics`" in arm["total"]["description"]
+    with pytest.raises(SystemExit):
+        main(["rollout", "observe", "--help"])
+    assert "order of the metrics" in " ".join(capsys.readouterr().out.split())
+
+    def arm_of(count, converted, complained):  # the names are true, their order is not
+        return {"count": count, "total": [complained, converted]} | {
+            "total_squares": [complained, converted]
+        }
+
+    rollout = service.start_rollout(store, approved(store), PLAN, "cli")["id"]
+    for step in range(2):  # fewer conversions and twice the complaints: 17% and 4%, not 20% and 2%
+        share = PLAN["stages"][step]
+        new, old = round(20_000 * share), round(20_000 * (1 - share))
+        body = {
+            "candidate": arm_of(new, new * 17 // 100, new * 4 // 100),
+            "control": arm_of(old, old * 20 // 100, old * 2 // 100),
+        }
+        view = service.observe(store, rollout, f"k{step}", body["candidate"], body["control"], "x")
+        if step == 0:
+            service.advance(store, rollout, "x")
+    assert view["state"] == "completed"

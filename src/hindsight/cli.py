@@ -299,7 +299,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     r = leaf(rollouts, "observe", "add one increment")
     r.add_argument("id")
-    r.add_argument("--file", required=True, help="JSON with key, candidate, control; - for stdin")
+    r.add_argument(
+        "--file",
+        required=True,
+        help="JSON with key, candidate, control; - for stdin. The totals follow the order of the "
+        "metrics that 'rollout status --json' names",
+    )
     r = leaf(rollouts, "status", "exit 0 if all is well, 1 if stopped or aged")
     r.add_argument("id")
     r.add_argument("--json", action="store_true")

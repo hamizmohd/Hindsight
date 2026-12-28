@@ -56,6 +56,9 @@ What was wrong, and who is affected:
   looks good by luck, so a harmful one can be approved, and no check can see it. The program does not decide differently
   now, but `hindsight check`, the New evaluation page and the guides say it. If an approved model had learned from its
   log, judge it again on other decisions.
+- **The order of live numbers was not explained.** If you send totals to a rollout without one of our reporters, they must
+  follow the order of the rollout's metrics. In another order a harmful model can complete, and no check can see it. The
+  guide, the API description and `hindsight rollout observe --help` now say it. The reporters go by name and were right.
 - The Java, JavaScript and Go routers could report once more after they were closed. The server then took them for
   alive, and later called them silent.
 - In logs of Vowpal Wabbit, a value in the context called `reward`, `action` or `propensity` replaced the real one.
