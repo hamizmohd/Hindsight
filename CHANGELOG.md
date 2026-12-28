@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.10.0 (29 December 2026)
+
+**Before you upgrade, stop every server and back up your database.** It moves to version 14 when 2.10.0 first opens it,
+and 2.9.0 cannot open it afterwards. Then do two things: say for each access key whether it belongs to a person or a
+program, and look at the limits for rollouts in every project that asks for approvals.
 
 **Judge a log again** if you approved a model with version 2.9.0 or older and one of these is true:
 
@@ -35,6 +39,28 @@ What was wrong, and is repaired:
 - **Very large customers made verdicts too sure.** If a few customers make most of the decisions, up to 8.7% of the
   models at the limit were approved. Now it is at most 5.0%. Logs with users of similar size lose nothing. With very
   large customers, sound models lose up to 14 points.
+- **After an approval, the submitter could send nearly everyone to the new model at once.** Admins can now limit a
+  rollout for each project: the largest first step, the fewest users per step, the largest alpha and the largest share
+  of failed calls. Projects that ask for approvals have safe limits from the start (5%, 500 users, 0.05 and 5%), and
+  whoever approves sees them. If you start rollouts by script with bolder plans in such a project, they are refused until
+  an admin allows them. Limits that are widened after an approval need a new approval.
+- **A program's key could approve a model, or hide who submitted it.** Every key is now a person's or a program's. Keys
+  of programs cannot approve, and what they submit counts as "submitter unknown", so one more approval is needed.
+  **Older keys count as neither until an admin says so**: they work as before, but their approvals do not count.
+- **Impossible totals were accepted**, such as 900 conversions from 300 users with one decision each, or -90. They are
+  refused now, and nothing is counted from such a report.
+- **After a block, the advice left out the most important part:** the changed model needs decisions that it did not learn
+  from. It now says so everywhere.
+- **`hindsight audit verify` missed some changes made directly in the database:** a key's secret, a deleted key of an
+  observation, fallbacks set to 0, the name of a rollout and the time of an evaluation. It finds them now, and prints
+  the newest hash. Write that hash down somewhere else, to notice if the whole record is replaced.
+- **Restoring an old backup brings a rolled-back rollout to life again.** [TEAM.md](docs/TEAM.md#backup-and-restore) now
+  says how to back up and restore safely.
+- **A locked SQLite file gave error 500 after about 34 seconds.** Now it is error 503 after about 10 seconds, with a clear
+  message and when to try again.
+- **The documents claimed too much.** They said that yes/no results showed no such problem, which was wrong. They also
+  now say that the fashion site's probabilities were rebuilt from its own display log, and that the harm in the online
+  example was added on purpose.
 - `hindsight replay` finds other numbers for older verdicts with such logs, because the calculation changed. A rollout
   that runs during the upgrade keeps its results, and a new step or its completion needs the new, stricter proof.
 - **Hindsight now warns when costs or revenue rest on an action with few logged amounts.** Verdicts on such a metric
