@@ -4,7 +4,7 @@ import { miniInterval, miniScales, weightChart } from "./charts.js";
 import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, loading, outcome, pageHead, roleText, section,
   status, table, tabs, toast, verdictTone, verdictWord, when } from "./dom.js";
 import { count, counted, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
-import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection } from "./report-parts.js";
+import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection, unprovenGroups } from "./report-parts.js";
 import { approvalCount, EFFECT, effect, modelHref, policyHref, results, rolloutHref } from "./shared.js";
 import { recheckNotes, strictness } from "./rechecks.js";
 import { saveForm } from "./view-policy.js";
@@ -181,9 +181,10 @@ function worst(r, read, hurt, open) {
   const room = ({ m }) => (m.low - m.limit) / (m.high - m.low || 1);
   const rest = all.filter((x) => !hurt.some((h) => h.m === x.m)).sort((a, b) => room(a) - room(b));
   const scales = miniScales(all.map(({ m }) => ({ primary: { ...m, min_improvement: m.limit } })));
-  const unsure = rest.some(({ m }) => m.outcome === "uncertain");
+  const unproven = unprovenGroups(r), unsure = unproven.length > 0;
   return section(hurt.length ? "Groups beyond their limit" : unsure ? "Groups not proven safe" : "Groups closest to their limit",
     (hurt.length ? "Worst first." : unsure ? "No harm is proven, but it cannot be ruled out for all of them." : "Every group that could be judged stays within its limit.") +
+    (unsure ? ` Not proven safe: ${unproven.join(", ")}.` : "") +
     (small ? ` ${counted(small, "group")} could not be judged in full, so harm there would go unseen.` : ""),
     results("Groups", [{ label: "Group", row: true }, { label: "Metric" }, { label: "Decisions", num: true }, ...EFFECT],
       [...hurt, ...rest].slice(0, 5).map(({ g, m }) => {

@@ -1,10 +1,13 @@
 """Group effects, checked against a direct calculation and by repeated simulation."""
 
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
 from scipy import optimize, stats
+from test_kits import needs_node, node
 
 from hindsight import segments
 from hindsight.config import Metric, ReleasePolicy, Segments, Statistics
@@ -15,6 +18,7 @@ from hindsight.gate import Verdict, evaluate
 from hindsight.simulate import simulate, true_uplift
 
 NAMES = ("a", "b", "c", "d")
+STATIC = Path(__file__).resolve().parents[1] / "src" / "hindsight" / "static"
 SEEDS = range(300)
 
 
@@ -116,12 +120,23 @@ def test_group_estimates_match_a_direct_calculation():
                 bucket_clumps(sign * (dr[:, m] - d.outcomes[:, m]), bucket),
                 bucket_clumps(gain[inside], bucket[inside]),
             ]
-            step = size * max(both, *together) + every - 1
+            clumps = max(both, *together)
+            step = size * clumps + every - 1
             assert size > 0
+            x, u = w[inside] - 1, y[inside] - y[inside].mean()
             worse, better = max(0, -min(bad)), max(0, *bad)
-            for end, near, other in ((got.low, worse, better), (got.high, better, worse)):
+            for end, near, other, way in (
+                (got.low, worse, better, -1),
+                (got.high, better, worse, 1),
+            ):
+                # As if results at the largest weight were missed, as many as chance can hide.
+                most = x.max() * near
+                lost = -np.log(critical_alpha)
+                direct = way * ((x * u) ** 3).sum() + lost * most**3
+                direct /= ((x * u) ** 2).sum() + lost * most**2
                 # Clumps matter in both directions, weights only in theirs.
-                slope = max(near * step, other * (every - 1)) / inside.sum()
+                slope = max(near * step, other * (every - 1), direct * clumps + near * (every - 1))
+                slope /= inside.sum()
 
                 def excess(x, z=z, se=se, slope=slope):
                     return x * x - z * z * (se * se + slope * x)
@@ -203,6 +218,90 @@ def test_uncertain_groups_never_block_but_are_counted():
     report = evaluate(ArraySource(sim.data), policy_with(limit=truth))
     assert report.verdict is Verdict.APPROVE
     assert "2 of 2 judged groups are unproven" in report.summary
+
+
+def slightly_harmed(seed):
+    """The average gains, and one group in ten loses 15 points where 6 are allowed."""
+    rng = np.random.default_rng(seed)
+    n = 6_000
+    codes, action = (rng.random(n) < 0.1).astype(int), (rng.random(n) < 0.15).astype(int)
+    rate = np.where(action == 0, 0.8, np.where(codes == 1, 0.6235, 0.85))
+    data = Batch(
+        np.column_stack([codes, rng.normal(size=n)]).astype(float),
+        action,
+        np.where(action == 1, 0.15, 0.85),
+        (rng.random(n) < rate).astype(float)[:, None],
+        np.tile([0.0, 1.0], (n, 1)),
+        hash_ints(np.arange(n)),
+        codes[:, None],
+        (NAMES,),
+    )
+    policy = ReleasePolicy(
+        name="groups",
+        metrics=(
+            Metric(
+                name="solved", role="primary", min_improvement=-0.03, segment_min_improvement=-0.06
+            ),
+        ),
+        segments=Segments(columns=("g",)),
+    )
+    return evaluate(ArraySource(data), policy)
+
+
+def test_no_approval_while_a_judged_group_looks_worse_than_its_limit():
+    # The harm is not proven, so it cannot block. Versions up to 2.9.0 approved such logs.
+    unclear = 0
+    for seed in range(60):
+        report = slightly_harmed(seed)
+        small = report.estimates.segments[1].metrics[0]
+        if report.metric_outcomes == ("pass",) and small.outcome == "uncertain":
+            if small.estimate < small.limit:
+                unclear += 1
+                assert report.verdict is Verdict.INSUFFICIENT
+                assert "g=b (solved)" in report.summary and "g=a" not in report.summary
+            else:
+                assert report.verdict is Verdict.APPROVE
+    assert unclear >= 5
+
+
+def test_every_unproven_group_is_named():
+    n = 12_000
+    names = tuple(f"v{i}" for i in range(8))
+    sim = grouped(simulate(n, 3, candidate_sharpness=2.0), random_groups(n, [1] * 8, 1), (names,))
+    truth = true_uplift(candidate_sharpness=2.0)[0]
+    report = evaluate(ArraySource(sim.data), policy_with(limit=truth, minimum=100))
+    open_ones = [g for g in report.estimates.segments if g.metrics[0].outcome == "uncertain"]
+    assert len(open_ones) > 5
+    for group in open_ones:
+        assert f"g={group.value} (converted)" in report.summary
+
+
+@needs_node
+def test_the_page_names_every_unproven_group_and_says_what_to_do(tmp_path):
+    def group(value, outcome, estimate, limit=-0.06):
+        metric = {"name": "solved", "outcome": outcome, "estimate": estimate, "limit": limit}
+        return {"column": "tier", "value": value, "metrics": [metric]}
+
+    many = [group(f"t{i}", "uncertain", 0.0) for i in range(12)]
+    report = {
+        "verdict": "insufficient_evidence",
+        "checks": [{"passed": True}],
+        "metrics": [{"name": "solved", "outcome": "pass"}],
+        "segments": [*many, group("pro", "pass", 0.0), group("big", "uncertain", -0.08)],
+    }
+    program = tmp_path / "say.mjs"
+    program.write_text(
+        f"import {{ nextSteps }} from {json.dumps((STATIC / 'advice.js').as_uri())};\n"
+        f"import {{ unprovenGroups }} from {json.dumps((STATIC / 'report-parts.js').as_uri())};\n"
+        f"const report = {json.dumps(report)};\n"
+        "console.log(JSON.stringify([unprovenGroups(report), nextSteps({ report })]));\n",
+        encoding="utf-8",
+    )
+    named, steps = json.loads(node(program))
+    assert named == [*(f"tier: t{i}" for i in range(12)), "tier: big"]
+    assert len(steps) == 1
+    assert "tier: big" in steps[0] and "t0" not in steps[0] and "limit that can" not in steps[0]
+    assert "unprovenGroups(r)" in (STATIC / "view-report.js").read_text(encoding="utf-8")
 
 
 def test_small_groups_are_reported_but_never_judged():

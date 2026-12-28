@@ -1,7 +1,7 @@
 // What a person should do after a verdict. Pure text, chosen from what the report recorded.
 
 import { count, reader } from "./format.js";
-import { hurtGroups } from "./report-parts.js";
+import { doubtfulGroups, hurtGroups } from "./report-parts.js";
 
 /** Reports name each check by its good state. This is what it means when the check fails. */
 const FAILED = {
@@ -57,6 +57,11 @@ export function nextSteps(item) {
   }
   if (r.drift?.recent?.level === "major") {
     return ["Today's traffic no longer looks like this log. Collect a recent log and evaluate again."];
+  }
+  const doubtful = doubtfulGroups(r);
+  if (doubtful.length && r.metrics.every((m) => m.outcome === "pass")) {
+    return [`These groups look worse than their limit allows: ${doubtful.join(", ")}. Log more decisions of them until ` +
+      "that is clear, or keep today's model for them and judge the changed model."];
   }
   if (r.metrics.every((m) => m.outcome === "pass")) { // a re-check whose limit protects nothing, see service.judge_job
     return ["Start a new evaluation with a limit that can be missed. A re-check keeps the rules it began with."];
