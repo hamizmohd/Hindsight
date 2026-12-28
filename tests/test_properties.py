@@ -15,7 +15,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from hindsight.compare import compare
@@ -195,6 +195,7 @@ def test_a_copy_of_the_live_system_is_never_an_improvement(seed, kind):
 
 
 @given(SEEDS, KINDS, DIRECTIONS)
+@example(4, "yes/no", "increase")
 def test_compare_does_not_depend_on_which_candidate_comes_first(seed, kind, direction):
     data = make_log(seed, (kind,))
     other = replace(data, candidate=np.roll(data.candidate, 1, axis=1))

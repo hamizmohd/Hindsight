@@ -117,17 +117,21 @@ class Weights:
             largest = 1.0
         return Weights(skew, np.maximum(square, 0.0), cube, max(largest - 1, 0.0))
 
-    def missing(self, metric: int, sign: int, high: float, low: float, events: float) -> float:
+    def missing(
+        self, metric: int, sign: int, high: float, low: float, events: float
+    ) -> tuple[float, float]:
         """The slope if results that push the estimate up (or down, for -1) were missed.
 
-        `high` and `low` are the size of large and of small outcomes, see `outcome_skew`.
+        `high` and `low` are the size of large and of small outcomes, see `outcome_skew`. The second
+        answer is the one that matters here: of two candidates, either can have the largest weight.
         """
         if sign < 0:
             high, low = low, high
-        size = max(self.largest * high, self.other * low)
+        one, two = self.largest * high, self.other * low
+        size, which = max(one, two), high if one > two else low if two > one else max(high, low)
         square = float(self.square[metric]) + events * size**2
         cube = sign * float(self.cube[metric]) + events * size**3
-        return cube / square if square > 0 else 0.0
+        return (cube / square if square > 0 else 0.0), which
 
 
 def missed(alpha: float) -> float:
@@ -217,7 +221,9 @@ class Skew:
         up, down = float(self.up[metric]), float(self.down[metric])
         # The estimate looks too good if results are missing that push the outcome the bad way.
         bad = -1 if sign > 0 else 1
-        lower, upper = (weights.missing(metric, s, up, down, missed(alpha)) for s in (bad, -bad))
+        (lower, worse), (upper, better) = (
+            weights.missing(metric, s, up, down, missed(alpha)) for s in (bad, -bad)
+        )
         if sign > 0:  # the bad results are the small ones
             up, down = down, up
         # A user whose results all turn bad adds (w - 1) for each decision. With choices made anew
@@ -229,6 +235,6 @@ class Skew:
         skew = weights.skew
         more, less = max(skew, 0.0) * size + others, max(-skew, 0.0) * size + others
         return (
-            max(up * more, down * less, lower * size + up * others) / n,
-            max(down * more, up * less, upper * size + down * others) / n,
+            max(up * more, down * less, lower * size + worse * others) / n,
+            max(down * more, up * less, upper * size + better * others) / n,
         )
