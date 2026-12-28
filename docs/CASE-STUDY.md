@@ -57,9 +57,12 @@ trials it approved 4.8%, or 4.0% with ten decisions per user. By default the err
 candidates, and then it approved 1.2%.
 
 Then came the search for situations where this fails: rare failures, a few huge costs, users with many
-decisions, small groups, ranked lists. Version 2.8.0 broke its promise in many of them, by up to 27%
-instead of 5%, because a lucky log hides its own uncertainty. After the fix, all 68 cases were
-measured again with 2,000 to 5,000 logs each. No unsound approval rate was above 5% by more than chance.
+decisions, small groups, ranked lists. Version 2.8.0 broke its promise in many of them, by up to 33%
+instead of 5%, because a lucky log hides its own uncertainty. After the fix, 98 cases were measured
+with 2,000 to 5,000 logs each. In 90 of them, no unsound approval rate was above 5% by more than chance.
+The other eight have costs or revenue that are larger, or differ more, under a rarely logged action than
+elsewhere. There, 11% to 20% were approved wrongly for costs, and up to 16% blocked wrongly for revenue.
+They are listed as a [known limit](DESIGN.md#known-limits).
 
 Treating rows as independent is the common shortcut. With 30 decisions per user, textbook intervals
 that claim 90% held the truth only 82–83% of the time. Hindsight's held it 89.8%.
