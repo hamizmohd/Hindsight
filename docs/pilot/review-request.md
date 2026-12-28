@@ -30,13 +30,12 @@ once. The details are in [DESIGN.md](../DESIGN.md#uncertainty).
 | A gradual rollout is wrongly rolled back, or wrongly completed | About 5% each, however often one looks | An asymptotic confidence sequence, and [simulations](../DESIGN.md#during-the-rollout) |
 
 **We know where the first two rows fail.** If costs or revenue are larger, or vary more, under an action that the log
-rarely shows, about 10% to 20% of the verdicts were wrong instead of 5%: approved for costs, blocked for revenue. That
-is eight of 98 simulated cases ([pull request 16](https://github.com/hamizmohd/Hindsight/pull/16)). Yes/no results
-showed no such problem.
+rarely shows, verdicts in our simulations were wrong far more often than 5%: approved for costs, blocked for revenue.
+Yes/no results showed no such problem. The measured rates are under [Known limits](../DESIGN.md#known-limits).
 
 The conditions: the logged probabilities are the ones really used. Every action the new model may take had a chance in
 the log. Users do not influence each other. Nobody gets around the budget. The future resembles the log. An approval
-only means "safe enough to start a small rollout". There are more [known limits](../DESIGN.md#known-limits).
+only means "safe enough to start a small rollout". The same list names more limits.
 
 ## The five weakest assumptions
 
@@ -89,8 +88,8 @@ python benchmarks/stress.py --trials 300 --workers 4
 python benchmarks/calibration.py --trials 400 --workers 4
 ```
 
-The first takes about 15 to 25 minutes and the second about 3, scaled up from small runs on one laptop. For a reliable
-answer to one case, use `--trials 5000` and its name, as in `--only "yes/no, rare"`. Saved results with seeds are in
+Together they take about 10 to 25 minutes, scaled up from small runs on one laptop. For a reliable answer to one case,
+use `--trials 5000` and its name, as in `--only "yes/no, rare"`. Saved results with seeds are in
 [`benchmarks/results/`](../../benchmarks/results).
 
 ## How to answer

@@ -18,9 +18,9 @@ All of these must be true. If one is not, please do not start. The result would 
 
 - **Your system chooses from a short list of actions,** such as offers or models. Prices and ranked lists need
   [an extra assumption](../DESIGN.md#ranked-lists-and-numbers), so leave them out of a first trial.
-- **Your main metric is a yes/no result,** such as a purchase or a complaint. For costs or revenue Hindsight can be
-  [wrong far more often than 5%](https://github.com/hamizmohd/Hindsight/pull/16), if the amounts are larger or vary more
-  under an action that your log rarely shows.
+- **Your main metric is a yes/no result,** such as a purchase or a complaint. For costs or revenue, also as a second
+  metric, Hindsight can be [wrong far more often than 5%](../DESIGN.md#known-limits), if the amounts are larger or vary
+  more under an action that your log rarely shows.
 - **It sometimes tries other actions by chance.** If it always takes the best one, no method can help.
 - **It logged the propensity at the moment of the decision:** the probability with which it picked the action it took.
   Not the score of the model, and not a number computed later. If you do not log it yet,
@@ -86,8 +86,8 @@ hindsight check --logs log.parquet --policy policy.toml
 hindsight align --logs log.parquet --candidate my-model.csv --out model-a.parquet
 ```
 
-`check` also prints the smallest change that your log could prove. For rare failures it
-[promises too much](../DESIGN.md#known-limits), so plan for a larger log there.
+`check` also prints the smallest change that your log could prove. This forecast is for a model that picks at random. One
+that moves many decisions to an action your log rarely shows [can need more data](../DESIGN.md#known-limits).
 
 **Rehearse** with a model whose A/B test is already over. You know that result, so it does not count. It shows whether
 your files are right.
@@ -156,6 +156,7 @@ it out, or keep it: the propensities are useful without Hindsight too.
 
 ## What we would like to hear
 
-The filled results page, or only "it agreed in 3 of 4". You decide what leaves your company. Please never send logs,
-customer data or report files with private names. [Issues](https://github.com/hamizmohd/Hindsight/issues/new/choose) are
-public. We name your company only if you ask for it.
+The filled results page, or only its [seven numbers](results-template.md#the-count). You decide what leaves your
+company. Please never send logs, customer data or report files with private names.
+[Issues](https://github.com/hamizmohd/Hindsight/issues/new/choose) are public. We name your company only if you ask for
+it.
