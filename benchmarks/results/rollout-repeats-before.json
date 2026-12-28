@@ -1,0 +1,86 @@
+{
+ "script": "rollout_repeats.py",
+ "version": "2.9.0",
+ "code": "5712334f04bd",
+ "trials": 1000,
+ "seed": 43000000,
+ "results": [
+  {
+   "case": "1 user in 300 fails 20 of 20 times",
+   "sound": false,
+   "completed": 0.062,
+   "rolled_back": 0.001,
+   "median_looks": 67.0
+  },
+  {
+   "case": "1 user in 1,000 fails 20 of 20 times",
+   "sound": false,
+   "completed": 0.162,
+   "rolled_back": 0.0,
+   "median_looks": 67.0
+  },
+  {
+   "case": "1 user in 3,000 fails 20 of 20 times",
+   "sound": false,
+   "completed": 0.405,
+   "rolled_back": 0.0,
+   "median_looks": 66.0
+  },
+  {
+   "case": "1 user in 1,000 fails 10 of 20 times",
+   "sound": false,
+   "completed": 0.149,
+   "rolled_back": 0.0,
+   "median_looks": 67.0
+  },
+  {
+   "case": "1 user in 1,000 fails 5 of 5 times",
+   "sound": false,
+   "completed": 0.105,
+   "rolled_back": 0.0,
+   "median_looks": 67.0
+  },
+  {
+   "case": "1 user in 1,000 fails 3 of 3 times",
+   "sound": false,
+   "completed": 0.057,
+   "rolled_back": 0.0,
+   "median_looks": 69.0
+  },
+  {
+   "case": "1 user in 1,000 fails 2 of 2 times",
+   "sound": false,
+   "completed": 0.027,
+   "rolled_back": 0.002,
+   "median_looks": 70.0
+  },
+  {
+   "case": "1 user in 1,000 fails 100 of 100 times",
+   "sound": false,
+   "completed": 0.165,
+   "rolled_back": 0.0,
+   "median_looks": 67.0
+  },
+  {
+   "case": "1 user in 1,000 fails 40 times, 20 on average",
+   "sound": false,
+   "completed": 0.164,
+   "rolled_back": 0.0,
+   "median_looks": 67.0
+  },
+  {
+   "case": "1 user in 1,000 fails 20 times, 5% of all once",
+   "sound": false,
+   "completed": 0.118,
+   "rolled_back": 0.0,
+   "median_looks": 67.0
+  },
+  {
+   "case": "one decision per user, 1 user in 1,000 fails",
+   "sound": false,
+   "completed": 0.016,
+   "rolled_back": 0.002,
+   "median_looks": 108.5
+  }
+ ]
+}

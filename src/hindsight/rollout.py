@@ -84,7 +84,7 @@ Units with several events
         d^2 = L (V / W^2 + s d),   s = the third over the second moment of what one unit adds
 
     ``s`` is taken as if ``L`` more users had been seen whose every decision went wrong. This is
-    the same idea as in ``skew.py``. Without it, 14% of such models at their limit completed.
+    the same idea as in ``skew.py``. Without it, 16% of such models at their limit completed.
     The upper bound, which rolls back, stays as it is. If every unit has one decision, so does the
     lower one. See ``benchmarks/rollout_repeats.py``.
 

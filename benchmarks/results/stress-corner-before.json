@@ -1,0 +1,58 @@
+{
+ "script": "stress.py",
+ "version": "2.9.0",
+ "code": "5712334f04bd",
+ "trials": 1000,
+ "seed": 42000000,
+ "alpha": 0.05,
+ "results": [
+  {
+   "case": "corner, logged 2%",
+   "log_accepted": 0.993,
+   "approved": 0.122,
+   "blocked": 0.028,
+   "error": 0.020285384531726285,
+   "above": true
+  },
+  {
+   "case": "corner, logged 1%",
+   "log_accepted": 0.981,
+   "approved": 0.287,
+   "blocked": 0.023,
+   "error": 0.028037661271939213,
+   "above": true
+  },
+  {
+   "case": "corner, logged 5%",
+   "log_accepted": 0.997,
+   "approved": 0.06,
+   "blocked": 0.039,
+   "error": 0.014719586950726572,
+   "above": false
+  },
+  {
+   "case": "corner, harm in every second decision",
+   "log_accepted": 0.989,
+   "approved": 0.061,
+   "blocked": 0.078,
+   "error": 0.016621447157212275,
+   "above": true
+  },
+  {
+   "case": "corner, no feature shows it",
+   "log_accepted": 1.0,
+   "approved": 0.121,
+   "blocked": 0.012,
+   "error": 0.020213577971254865,
+   "above": true
+  },
+  {
+   "case": "corner, sales rise there",
+   "log_accepted": 0.993,
+   "approved": 0.028,
+   "blocked": 0.122,
+   "error": 0.020285384531726285,
+   "above": true
+  }
+ ]
+}

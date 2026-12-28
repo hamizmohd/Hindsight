@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+**Judge a log again** if you approved a model with version 2.9.0 or older and one of these is true:
+
+- the new model often chooses an action that some users almost never got before;
+- your policy has limits for groups, and the report said that some groups were unproven or lack the evidence;
+- a few customers make most of the decisions.
+
+**Look again at every completed rollout** where one user meets several decisions and the metric is a yes/no result, such
+as a failure.
+
+What was wrong, and is repaired:
+
+- **Harm in a small part of the traffic could stay hidden.** If the old system rarely took the new action just there, a
+  model exactly at its limit was approved in 13.5% of the logs of one test instead of 5%. In the nine cases of this kind that were
+  measured, up to 28.7% were approved before, and at most 3.1% now. Ordinary logs lose few approvals, except costs with
+  a few huge amounts: a sound model that was approved in 50% of such logs is now approved in 36.7%.
+- **A model could be approved although a named group looked worse than its limit.** In one test, enterprise customers lost
+  15 points where 6 were allowed, and 24 of 100 logs were approved. An approval is now withheld if a group looks worse
+  than its limit by more than half of its standard error. The verdict is then "not enough evidence". Every group that is
+  not proven safe is now named in the summary, on the command line and in the dashboard, where only their number was
+  given before. In 3,000 logs, a group that lost 7 points where 5 were allowed was approved in 78.2% before and in
+  6.3% now. Sound models with many groups and a tight limit lose up to 8.4 points of their approvals.
+- **The same for groups that are too small to be judged.** The report only said that they lack the evidence, however bad
+  they looked. An approval is now withheld if such a group has at least 200 decisions and looks worse than its limit by
+  more than 1.64 standard errors. A small country that lost 15 points where 5 were allowed was approved in 97.6% before
+  and in 0.8% now. Both rules together cost sound models up to 10.1 points. Groups with fewer decisions are named, and can still hide harm.
+- **A rollout could complete before anybody met the harm.** If 1 user in 1,000 fails all 20 times, a model exactly at its
+  limit completed in 16.2% of the rollouts instead of 5%, and in 40.5% if it is 1 user in 3,000. Now both are 0.0%, and
+  at most 0.3% in the ten cases with repeated failures that were measured. All rollouts of four kinds of sound models
+  still complete.
+- **Very large customers made verdicts too sure.** If a few customers make most of the decisions, up to 8.7% of the
+  models at the limit were approved. Now it is at most 5.0%. Logs with users of similar size lose nothing. With very large
+  customers, sound models lose up to 14 points.
+- `hindsight replay` finds other numbers for older verdicts with such logs, because the calculation changed. A rollout
+  that runs during the upgrade keeps its results, and a new step or its completion needs the new, stricter proof.
 - **Hindsight now warns when costs or revenue rest on an action with few logged amounts.** Verdicts on such a metric
   can be wrong too often if amounts are larger, or vary more, under that action. The README said so, but the program
   did not. The report, the dashboard and the command line now name the metric, the action and how many amounts were

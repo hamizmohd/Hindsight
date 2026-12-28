@@ -29,11 +29,11 @@ MIN_HARM_EVENTS = 5  # to call a group harmed; calling it fine needs evidence.mi
 BALANCE_Z = 4.0
 # How many standard errors beyond its limit an unproven group may look before that withholds an
 # approval. Among many sound groups some are a little beyond by luck: with 0, a sound model lost up
-# to 25 points of its approvals in benchmarks/group_rule.py, and with 0.5 up to 7.
+# to 27 points of its approvals in benchmarks/group_rule.py, and with 0.5 up to 9.
 SUSPECT = 0.5
 # The same for a group with too little evidence to be judged, if it has so many decisions. There are
 # often many such groups, so 0.5 would cost a sound model far more. Groups of a few decisions look
-# terrible too often by luck: with 50 of them, sound models lost a quarter of their approvals.
+# terrible too often by luck: with 50 of them, sound models lost a third of their approvals.
 SUSPECT_SMALL = 1.64
 MIN_SUSPECT = 200
 MAX_CELLS = 8_000_000  # buckets x groups x (metrics + 2) float64 values (64 MB)

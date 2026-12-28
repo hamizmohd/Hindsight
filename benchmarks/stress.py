@@ -166,6 +166,7 @@ class Corner:
     share: float = 0.01  # of the group
     n: int = 50_000
     known: bool = True  # whether the features show the group
+    spread: float = 0.0  # of the logarithm of an amount with mean 1; 0 is a yes/no result
     named: bool = False  # the group is a named one, and only it has a limit
 
     @property
@@ -179,7 +180,9 @@ class Corner:
         inside = rng.random(n) < self.share
         chance = np.where(inside, self.rare, self.usual)
         action = (rng.random(n) < chance).astype(np.int64)
-        y = rng.random(n) < np.where(inside & (action == 1), self.then, self.today)
+        y = (rng.random(n) < np.where(inside & (action == 1), self.then, self.today)).astype(float)
+        if self.spread:
+            y *= np.exp(self.spread * rng.normal(size=n) - self.spread**2 / 2)
         limit, own = (-1e6, {"segment_min_improvement": self.truth}) if self.named else (
             self.truth, {})  # fmt: skip
         policy = policy_for(
@@ -190,7 +193,7 @@ class Corner:
             np.column_stack([inside * self.known, rng.normal(size=n)]).astype(float),
             action,
             np.where(action == 1, chance, 1 - chance),
-            y.astype(float)[:, None],
+            y[:, None],
             np.tile([0.0, 1.0], (n, 1)),
             hash_ints(np.arange(n)),
             inside.astype(np.int64)[:, None] if self.named else None,
@@ -596,6 +599,9 @@ CASES: dict[str, World] = {
     "corner, harm in every second decision": Corner(0.02, then=0.5),
     "corner, no feature shows it": Corner(0.02, known=False),
     "corner, sales rise there": Corner(0.02, direction=UP),
+    "corner, costs": Corner(0.02, spread=0.5),
+    "corner, costs, a few huge": Corner(0.02, spread=1.8),
+    "corner, costs, logged 5%": Corner(0.05, spread=1.0),
     # A few customers make most of the decisions.
     "large customers, one makes a quarter": Customers(1.2, effect=0.05),
     "large customers, each likes other models": Customers(1.2, effect=0.15),

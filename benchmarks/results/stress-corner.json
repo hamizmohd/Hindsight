@@ -1,0 +1,58 @@
+{
+ "script": "stress.py",
+ "version": "2.9.0",
+ "code": "8cc173f1fb13",
+ "trials": 3000,
+ "seed": 42000000,
+ "alpha": 0.05,
+ "results": [
+  {
+   "case": "corner, logged 2%",
+   "log_accepted": 0.9923333333333333,
+   "approved": 0.0003333333333333333,
+   "blocked": 0.030666666666666665,
+   "error": 0.006169717856566022,
+   "above": false
+  },
+  {
+   "case": "corner, logged 1%",
+   "log_accepted": 0.9796666666666667,
+   "approved": 0.004,
+   "blocked": 0.023666666666666666,
+   "error": 0.005439550956412432,
+   "above": false
+  },
+  {
+   "case": "corner, logged 5%",
+   "log_accepted": 0.9963333333333333,
+   "approved": 0.021333333333333333,
+   "blocked": 0.03766666666666667,
+   "error": 0.006812975119959355,
+   "above": false
+  },
+  {
+   "case": "corner, harm in every second decision",
+   "log_accepted": 0.989,
+   "approved": 0.011,
+   "blocked": 0.06833333333333333,
+   "error": 0.009029049332673504,
+   "above": true
+  },
+  {
+   "case": "corner, no feature shows it",
+   "log_accepted": 0.998,
+   "approved": 0.0003333333333333333,
+   "blocked": 0.010666666666666666,
+   "error": 0.0036760476037702755,
+   "above": false
+  },
+  {
+   "case": "corner, sales rise there",
+   "log_accepted": 0.9923333333333333,
+   "approved": 0.030666666666666665,
+   "blocked": 0.0003333333333333333,
+   "error": 0.006169717856566022,
+   "above": false
+  }
+ ]
+}
