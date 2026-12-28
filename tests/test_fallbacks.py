@@ -182,6 +182,19 @@ def test_a_long_good_time_does_not_hide_that_it_is_down_now(store, later):
     assert view(store, rollout)["state"] == "completed"
 
 
+def test_a_late_report_does_not_hide_that_it_is_down_now(store, later):
+    rollout = begin(store, stages=[0.2])
+    later(-86400)
+    say(store, rollout, 100_000, 0)
+    later(0)
+    before = say(store, rollout, 100_300, 300)
+    late = say(store, rollout, 100_010, 10)  # sent before the last one
+    assert late["too_high"] and late["requests"] == before["requests"]
+    give(store, rollout, "a")
+    say(store, rollout, 100_600, 600)
+    assert view(store, rollout)["state"] == "running"
+
+
 def test_the_sums_outlive_a_router_and_count_nothing_twice(store):
     rollout = begin(store)
     say(store, rollout, 10, 10)
