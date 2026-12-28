@@ -1,10 +1,12 @@
 """What a project allows in the plan of a rollout. Whoever approves a model sees it."""
 
 import pytest
+from fastapi.testclient import TestClient
 from test_approvals import store, submitted
-from test_rollout_api import approved
+from test_rollout_api import BASE, approved
 
 from hindsight import approvals, service
+from hindsight.api import create_app
 from hindsight.bounds import SAFE, Bounds
 from hindsight.cli import main
 from hindsight.errors import ContractError
@@ -120,3 +122,11 @@ def test_bounds_on_the_command_line(store, capsys):
     assert store.projects()[0]["rollout_bounds"] == both
     assert main(["project", "bounds", "default", "--reset", "--db", db]) == 0
     assert store.projects()[0]["rollout_bounds"] == SAFE.to_dict()  # approvals are needed here
+
+
+def test_a_refused_change_leaves_the_bounds_as_they_were(store):
+    client = TestClient(create_app(store.target), base_url=BASE)
+    before = store.projects()[0]
+    change = {"approvals_needed": 5, "rollout_bounds": {"max_first_share": 0.5}}  # too few people
+    assert client.patch("/api/projects/default", json=change).status_code == 409
+    assert store.projects()[0] == before

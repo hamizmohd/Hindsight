@@ -747,14 +747,14 @@ def create_app(
     def change_project(slug: str, body: ProjectRules, who: Admin) -> dict[str, Any]:
         """How many people besides the submitter must approve a model before its rollout, and how
         bold the plan of that rollout may be."""
-        if body.rollout_bounds is not None:
-            store.set_bounds(slug, Bounds(**body.rollout_bounds.model_dump()), who.name)
-        elif "rollout_bounds" in body.model_fields_set:
-            store.set_bounds(slug, None, who.name)
-        if body.approvals_needed is not None:
-            store.set_approvals(slug, body.approvals_needed, who.name)
         if not body.model_fields_set:
             raise ContractError("Say what to change: approvals_needed or rollout_bounds")
+        given = body.rollout_bounds
+        wanted = Bounds(**given.model_dump()) if given else None
+        if body.approvals_needed is not None:  # first, as only this can still be refused
+            store.set_approvals(slug, body.approvals_needed, who.name)
+        if "rollout_bounds" in body.model_fields_set:
+            store.set_bounds(slug, wanted, who.name)
         return next(p for p in store.projects() if p["slug"] == slug)
 
     @app.get("/api/policies")

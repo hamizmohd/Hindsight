@@ -218,11 +218,9 @@ def _reports_problem(db: Database, row: Row, seen: _Rollout) -> str | None:
             return "has an observation key that was never recorded"
         if keys.pop(o["key"]) not in (None, o["body_sha256"]):
             return "has an altered observation key"
-    return (
-        "has lost an observation key, so the same results could be counted twice"
-        if keys
-        else (None)
-    )
+    if keys:
+        return "has lost an observation key, so the same results could be counted twice"
+    return None
 
 
 def account_mark(issuer: str, subject: str) -> str:
