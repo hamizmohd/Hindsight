@@ -69,8 +69,8 @@ min_improvement = 0.0        # must be better than today
 [[metrics]]
 name = "complained"
 role = "guardrail"
-direction = "decrease"
-min_improvement = -0.01      # tolerate at most 1 extra complaint per 100 decisions
+direction = "decrease"       # fewer is better; without this line, more counts as better
+min_improvement = -0.01      # a share, not a percentage: at most 1 extra complaint per 100 decisions
 ```
 
 The rules are fixed the first time a log is used, and each log may judge three candidates by default. Both limits make

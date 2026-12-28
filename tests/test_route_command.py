@@ -42,7 +42,7 @@ def test_traffic_follows_the_rollout_and_survives_the_server(tmp_path, store):
         command = [
             sys.executable, "-m", "hindsight", "route", rollout,
             "--control", f"http://127.0.0.1:{old}", "--candidate", f"http://127.0.0.1:{new}",
-            "--user-header", "X-User", "--port", str(port), "--refresh", "0.2", "--max-age", "1.5",
+            "--user-header", "X-User", "--port", str(port), "--refresh", "0.2", "--max-age", "60",
         ]  # fmt: skip
         base = f"http://127.0.0.1:{port}"
         with httpx.Client(base_url=base, trust_env=False) as visitor, running(app) as hindsight:
@@ -88,8 +88,10 @@ def test_a_lost_server_sends_everyone_back(tmp_path, store):
 
     rollout = service.start_rollout(store, approved(store), {**PLAN, "stages": [0.5]}, "ana")["id"]
     with running(create_app(tmp_path / "a.db")) as hindsight:
-        router = Router(f"http://127.0.0.1:{hindsight}", rollout, refresh=0.1, max_age=1)
+        router = Router(f"http://127.0.0.1:{hindsight}", rollout, refresh=0.1, max_age=60)
         assert {router.route(u).arm for u in USERS} == {"candidate", "control"}
     with router:
+        assert router.state == "running"  # its last answer still counts
+        router.max_age = 1  # only now, so that a slow computer cannot pass for a lost server
         assert until(lambda: {router.route(u).arm for u in USERS} == {"control"}, 10)
         assert router.state == "unknown"

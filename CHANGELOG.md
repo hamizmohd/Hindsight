@@ -44,6 +44,9 @@ What was wrong, and who is affected:
   stopped can start again as before. If you start rollouts by script, expect this refusal.
 - **Approvals by people who signed in with a company account were never counted.** With required approvals, only
   access keys counted, so the rollout could not start.
+- **With required approvals, people could approve their own model after a re-check.** If a job with its own key sent the
+  newer log, only that key counted as the submitter. Now whoever submitted the model at first cannot approve it either.
+  If you use required approvals and re-checks, look at who approved the rollouts that started from a re-check.
 - The Java, JavaScript and Go routers could report once more after they were closed. The server then took them for
   alive, and later called them silent.
 - In logs of Vowpal Wabbit, a value in the context called `reward`, `action` or `propensity` replaced the real one.

@@ -142,11 +142,11 @@ def test_a_slow_upload_is_not_a_silent_model():
         link.sendall(OK)
 
     def slowly():
-        for _ in range(6):
-            time.sleep(0.25)
+        for _ in range(8):
+            time.sleep(0.3)
             yield b"x"
 
-    with scripted(patient) as new, front(new, timeout=0.8) as port:
+    with scripted(patient) as new, front(new, timeout=2) as port:
         assert ask(port, "/", "POST", slowly(), NEW)[1] == b"ok"
 
 

@@ -172,7 +172,7 @@ def _parser() -> argparse.ArgumentParser:
         ("--only", "write only this column, and the probabilities"),
     ):
         m.add_argument(option, action="append", default=[], metavar="COLUMN", help=text)
-    m.add_argument("--sort", metavar="COLUMN", help="put rows in this order, such as a time")
+    m.add_argument("--sort", metavar="COLUMN", help="sort by numbers, or by times like 2026-12-31")
     m.add_argument("--table", help="the table to read from a SQLite file")
     m.add_argument("--encoding", default="utf-8")
     m.add_argument("--skip-bad", action="store_true", help="count unreadable lines, do not stop")

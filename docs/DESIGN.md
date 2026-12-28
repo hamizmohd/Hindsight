@@ -478,6 +478,9 @@ A verdict says that the numbers are good enough. Whether to act on them can need
   people.
 - If a model was submitted under one of those names, one more approval is needed, since an approver may have been the
   submitter.
+- A re-check has two submitters: who submitted the model at first, and who sent the newer log. Neither can approve it.
+  If one of them is not known, as with logs from the folder, one more approval is needed instead, and all approvals
+  count. Then at least the usual number comes from others, whoever it was.
 - Approvals of a revoked key or a blocked person do not count. The check, the start of the rollout and its audit event
   are one transaction, and the event names the approvers.
 - The setting is refused if too few people have a key or have signed in to ever meet it. Demos are exempt, as they move
