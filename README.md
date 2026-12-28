@@ -30,8 +30,8 @@ It is free and runs on your own machine, without an account or API key. Your dat
 ## One example
 
 ZOZOTOWN, a fashion site, ran two recommendation policies side by side and published the logs. From the random policy's
-log, Hindsight predicted the click rate of the other. That other policy kept changing, so its probabilities were rebuilt
-from its own display log: each item's share of what it had shown in the hour before.
+log, Hindsight predicted the click rate of the other. That policy kept changing, so its probabilities were rebuilt
+from its own display log.
 
 | Campaign | Random policy | Predicted | What really happened | Verdict |
 |---|---|---|---|---|
@@ -80,8 +80,8 @@ One row for each decision, with what was chosen, what came of it, and the propen
 |---|---|---|---|---|---|
 | d1 | u1 | bundle | 0.22 | 0.4 | 1 |
 
-**Propensity** is the probability with which your live system picked the action it took. Log it at the moment of the
-decision. The system must sometimes try other actions, or no method can answer reliably.
+**Propensity** is the probability with which your live system picked its action. Log it at the moment of decision.
+The system must sometimes try other actions, or no method can answer reliably.
 
 You also need the new model's probabilities for the same decisions, and a short policy file that says what it must
 prove. [The guide](docs/GUIDE.md) shows all three.
@@ -103,8 +103,8 @@ python -m hindsight check --logs demo/logs.csv --policy demo/policy.toml
 - **It judges only the groups you name.** Harm to a tiny group that the old system never explored can go unnoticed.
 - **It cannot see slow effects**, such as customers tiring of offers.
 - **Prices and ranked lists rest on an assumption** that no log can test. You must accept it in writing.
-- **A log may judge three candidates by default.** This is a guard, not a lock: whoever drops rows, or starts a
-  new database, can try again.
+- **A log may judge three candidates by default.** Dropping rows or starting a new database gets
+  around this.
 - **No company uses it yet.** There is no support contract.
 
 [Every known limit](docs/DESIGN.md#known-limits)
@@ -116,9 +116,9 @@ python -m hindsight check --logs demo/logs.csv --policy demo/policy.toml
 ## Read more
 
 - [Guide](docs/GUIDE.md): your own data, the policy, approvals, signed verdicts
-- [Integration](docs/INTEGRATION.md): logging in a live service, GitHub Actions, rollouts, re-checks
+- [Integration](docs/INTEGRATION.md): live logging, GitHub Actions, rollouts, re-checks
 - [Features](docs/FEATURES.md): everything it can do
-- [Scope](docs/SCOPE.md): what is core or extra, and what support to expect
+- [Scope](docs/SCOPE.md): what support to expect
 - [Pilot](docs/pilot): test or review it
 - [Evidence](docs/EVIDENCE.md) and [case study](docs/CASE-STUDY.md), including what went wrong
 - [Comparison](docs/COMPARISON.md) with other tools, and where they are better
