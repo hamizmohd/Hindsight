@@ -18,6 +18,7 @@ import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.IntStream;
@@ -48,6 +49,7 @@ public final class KitTest {
         test("a request that is late does not wipe the new counts", KitTest::late);
         test("a listener that fails does not stop the router", KitTest::listener);
         test("the router follows by itself, and stops when closed", KitTest::follows);
+        test("a look that waited for the goodbye asks nothing", KitTest::goodbye);
         test("refuses unsafe or wrong settings, and never shows the key", KitTest::settings);
         test("gives up on a server that never finishes its answer", KitTest::stalls);
         test("the reporter sends each unit once, also after a lost answer", KitTest::reports);
@@ -412,6 +414,37 @@ public final class KitTest {
             int asked = fake.asked.size();
             Thread.sleep(150);
             same(asked, fake.asked.size(), "requests after closing");
+        }
+    }
+
+    private static void goodbye() throws Exception {
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        try (Fake fake = new Fake(asked -> Map.of("id", "r1", "state", "rolled_back", "traffic_share", 0))) {
+            Router router = Router.builder(fake.url, "r1")
+                    .refresh(Duration.ofMillis(20))
+                    .warn(m -> {})
+                    .clock(() -> {
+                        // After a stop, the follower reads the clock once just before it looks. Hold it there.
+                        Thread now = Thread.currentThread();
+                        if (now.getName().equals("hindsight-router")
+                                && Arrays.stream(now.getStackTrace()).noneMatch(f -> f.getMethodName().equals("look"))) {
+                            reached.countDown();
+                            try {
+                                goOn.await();
+                            } catch (InterruptedException e) {
+                                now.interrupt();
+                            }
+                        }
+                        return new Router.Times(0, 0);
+                    })
+                    .start();
+            yes(reached.await(10, TimeUnit.SECONDS), "the follower is about to look");
+            router.close();
+            int asked = fake.asked.size();
+            goOn.countDown();
+            Thread.sleep(150);
+            same(asked, fake.asked.size(), "requests after the goodbye");
         }
     }
 

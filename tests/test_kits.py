@@ -142,7 +142,7 @@ def test_the_javascript_kit():
 
 @needs_java
 def test_the_java_kit(java):
-    assert java("io.github.hamizmohd.hindsight.KitTest", KITS / "cases").count("ok  ") == 16
+    assert java("io.github.hamizmohd.hindsight.KitTest", KITS / "cases").count("ok  ") == 17
 
 
 @needs_go

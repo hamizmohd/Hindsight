@@ -325,6 +325,9 @@ public final class Router implements AutoCloseable {
     /** Asks the server now. Happens by itself every {@code refresh}. Never throws. */
     public void look() {
         synchronized (looking) {
+            if (closed) {
+                return; // it waited for the goodbye, which must stay the last word
+            }
             String problem = "";
             for (int i = 0; i < 2; i++) { // once more after a change, so that the server hears it was followed
                 Epoch said;

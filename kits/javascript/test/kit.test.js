@@ -82,6 +82,15 @@ for (const { name, steps } of cases("router")) {
   });
 }
 
+test("a look after the goodbye asks nothing", async (t) => {
+  const { url, asked } = await serve(t, () => ({ id: "r1", state: "running", traffic_share: 0.5 }));
+  const router = await Router.start(url, "r1", { warn() {} });
+  await router.close();
+  const before = asked.length;
+  await router.look();
+  assert.equal(asked.length, before);
+});
+
 test("the router tells what it did, and no user ids", async (t) => {
   const { url, asked } = await serve(t, () => ({ id: "r1", state: "running", traffic_share: 0.5 }));
   const said = [], router = await Router.start(url, "r1", { key: "hsk_1_topsecret", name: "shop", warn: (m) => said.push(m) });

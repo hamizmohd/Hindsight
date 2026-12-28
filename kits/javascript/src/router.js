@@ -132,6 +132,7 @@ export class Router {
   }
 
   async #look() {
+    if (this.#closed) return; // the goodbye must stay the last word
     let problem = "";
     for (let i = 0; i < 2; i++) { // once more after a change, so that the server hears it was followed
       const at = this.#clock(); // a slow answer is as old as its question
