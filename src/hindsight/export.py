@@ -85,11 +85,12 @@ def _sections(item: dict[str, Any]) -> list[tuple[str, str | Table]]:
         (
             f"Improvement per decision (positive is better), {confidence} interval",
             (
-                ("Metric", "Role", "Estimate", "Interval", "Needs more than", "Outcome"),
+                ("Metric", "Role", "Better", "Estimate", "Interval", "Needs more than", "Outcome"),
                 [
                     [
                         m["name"],
                         m["role"],
+                        "lower" if m.get("direction") == "decrease" else "higher",
                         _number(m["dr"]["estimate"]),
                         _interval(m["dr"]),
                         _number(m["min_improvement"], "+g"),

@@ -341,7 +341,7 @@ def test_the_held_out_half_keeps_the_budget_of_its_log(tmp_path):
     half = tmp_path / "half.csv", tmp_path / "half_candidate.csv"
     service.prepare(store, logs, candidate, text, "cli")
     service.prepare(store, *half, text, "improve", parent=logs)
-    loosened = text.replace("min_improvement = 0.0", "min_improvement = -0.5", 1)
+    loosened = text.replace("min_improvement = 0.0", "min_improvement = -0.05", 1)
     assert loosened != text
     direct = service.prepare(store, *half, loosened, "cli")
     assert not direct.same_rules and direct.previous_candidates == 1

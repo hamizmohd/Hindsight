@@ -103,7 +103,8 @@ function slip(ctx, item, hurt, read) {
   const { m, group } = deciding(r, hurt);
   const p = group ? { ...group.m, min_improvement: group.m.limit } : { ...m.dr, min_improvement: m.min_improvement };
   const n = read({ ...m, min_improvement: p.min_improvement }, [p.estimate, p.low, p.high]);
-  const drifted = r.verdict === "insufficient_evidence" && !failed && m.outcome === "pass";
+  const drifted = r.verdict === "insufficient_evidence" && !failed && m.outcome === "pass" &&
+    Boolean(gone(r).length || ["major", "not_judged"].includes(r.drift?.recent?.level));
   return el("div", { class: `slip ${verdictTone(r.verdict)}` },
     el("div", {}, el("h2", { class: "verdict" }, bigVerdict(r.verdict)),
       el("p", { class: "reason" }, plainReason(item, hurt, read)),

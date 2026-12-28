@@ -23,6 +23,7 @@ from .database import DatabaseInUse, DatabaseUnavailable, engine_of, is_address
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
 from .export import report_html, report_markdown
+from .limits import better
 from .opinions import METHODS
 from .preflight import check_log
 from .prepare.align import align
@@ -64,7 +65,7 @@ def _print(report: dict[str, Any]) -> None:
         e = m["dr"]
         print(
             f"  {m['name']:<20} {e['estimate']:+.5f}  [{e['low']:+.5f}, {e['high']:+.5f}]"
-            f"  needs > {m['min_improvement']:+g}  {m['outcome']}"
+            f"  needs > {m['min_improvement']:+g}  {m['outcome']}  ({better(m['direction'])})"
         )
     views = report.get("opinions")
     if views:
@@ -410,6 +411,9 @@ def _check(args: argparse.Namespace) -> int:
     for f in result["findings"]:
         print(f"  {MARKS[f['level']]} {f['title']}: {f['detail']}")
     if result["metrics"]:
+        print("\nWhat the policy asks. Is the direction right, and is the limit what you mean?")
+        for m in result["metrics"]:
+            print(f"  {m['name']}: {m['asks']}")
         shares = [d["share"] for d in result["metrics"][0]["detectable"]]
         print("\nSmallest change it could prove, if the new model changes this share of decisions")
         print(f"  {'':<20}" + "".join(f"{s:>11.0%}" for s in shares))

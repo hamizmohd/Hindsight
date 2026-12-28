@@ -54,6 +54,9 @@ export function nextSteps(item) {
   if (r.drift?.recent?.level === "major") {
     return ["Today's traffic no longer looks like this log. Collect a recent log and evaluate again."];
   }
+  if (r.metrics.every((m) => m.outcome === "pass")) { // a re-check whose limit protects nothing, see service.judge_job
+    return ["Start a new evaluation with a limit that can be missed. A re-check keeps the rules it began with."];
+  }
   return [r.decisions_needed
     ? `Keep logging. About ${count(r.decisions_needed)} decisions would probably settle it; this log has ${count(r.diagnostics.decisions)}.`
     : "More data alone is unlikely to lead to approval. Treat this as no proven gain."];
