@@ -11,7 +11,7 @@ from test_proxy import Model, free, running
 from test_rollout_api import PLAN, approved, arm
 from test_route_command import USERS, until
 
-from hindsight import following, service
+from hindsight import following, models, service
 from hindsight.alerts import Alerts
 from hindsight.api import create_app
 from hindsight.auth import create_key
@@ -222,6 +222,8 @@ def test_one_alert_for_each_time_it_goes_away(store, later, monkeypatch):
     assert len(alarms(store)) == 1
     say(store, rollout, 2000, 1013)
     assert len(alarms(store)) == 2
+    told = models.story(store, "default", "Offer model")["timeline"]
+    assert [e["action"] for e in told].count("rollout.unreachable") == 2
     alerts.deliver()
     assert "Offer model cannot be reached by many of its users" in sent[-1]
     assert store.verify_events()["ok"]
