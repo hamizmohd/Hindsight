@@ -35,6 +35,10 @@ What was wrong, and who is affected:
   little evidence, the older approval counted again and a new rollout could start. Judging the old log again had the
   same effect. The block now stays until a newer log approves the model. If you use the folder for re-checks, look at
   models that were blocked there and have a rollout.
+- **A model that did harm on live traffic could go live again without new evidence.** After a rollback, judging it on
+  the same log once more gave a new approval, and a new rollout could start. It now needs an approval on a log that was
+  first judged after the rollback. This also holds for rollbacks from before the upgrade. A rollout that a person
+  stopped can start again as before. If you start rollouts by script, expect this refusal.
 - **Approvals by people who signed in with a company account were never counted.** With required approvals, only
   access keys counted, so the rollout could not start.
 - The Java, JavaScript and Go routers could report once more after they were closed. The server then took them for

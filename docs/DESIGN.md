@@ -327,8 +327,13 @@ by that report. Users behind the results were routed before, so their requests a
 again without new results. The wait begins only once in a step, so frequent results cannot prolong it. It ends without
 a router that falls silent, and after two minutes in any case. Routers that cannot tell are not waited for.
 
-Harm beyond the limit rolls back at once, and that is final. Moving up a stage always needs a person
-or your own automation to ask for it.
+Harm beyond the limit rolls back at once, and that is final. The same model can start another rollout only after an
+approval on a log that Hindsight first judged after the rollback: live traffic showed what the older logs did not. This
+also holds for copies of an evaluation and for the logs of its re-checks. A rollout that a person stopped does not count
+as harm. Moving up a stage always needs a person or your own automation to ask for it.
+
+This is a guard, not a lock. Hindsight knows when it first judged a log, not when the log was collected. A log with
+some rows removed, or an old one that it has never seen, counts as newer.
 
 ## After the rollout
 

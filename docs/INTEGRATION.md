@@ -270,7 +270,7 @@ model. Report exactly the requests that have this header. `--user-cookie` reads 
 
 | What happens | What the router does |
 |---|---|
-| Rollout rolled back or aborted | Everyone gets the current model, for good |
+| Rollout rolled back or aborted | Everyone gets the current model, for good. After a rollback, the same model needs an approval on a newer log before another rollout |
 | Rollout completed | Everyone gets the new model, also without Hindsight |
 | No usable answer from Hindsight for 60 seconds (`--max-age`) | Everyone gets the current model until it answers again |
 | Started while Hindsight is down | The same |

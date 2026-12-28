@@ -3,7 +3,7 @@
 import { id } from "./api.js";
 import { busy, confirmDialog, el, facts, field, section, status, table, toast, verdictTone, verdictWord, when } from "./dom.js";
 import { dateTime, reader } from "./format.js";
-import { modelHref, reportHref } from "./shared.js";
+import { modelHref, reportHref, rolloutHref } from "./shared.js";
 
 const SHOWN = 6;
 const every = (days) => (days === 1 ? "every day" : `every ${days} days`);
@@ -136,6 +136,10 @@ export function recheckNotes(ctx, item) {
   if (blocked) notes.push(el("div", { class: "row-between card" }, el("div", {}, status("bad", "A newer log blocked this model"),
     el("p", {}, `The re-check “${blocked.batch}” came to another answer than this report, so this one can no longer start a rollout.`)),
   el("a", { href: reportHref(blocked.id) }, "Open the newer report")));
+  const harm = item.rollout_id ? null : about?.rolled_back;
+  if (harm) notes.push(el("div", { class: "row-between card" }, el("div", {}, status("bad", "This model was rolled back on live traffic"),
+    el("p", {}, "Live results showed harm that this log did not. It needs an approval on a newer log before it can start a rollout again.")),
+  el("a", { href: rolloutHref(harm.id) }, "Open that rollout")));
   if (item.look != null) notes.push(el("p", { class: "sub" }, `Re-check ${item.look + 1} of this model, on the log “${item.batch}”. `,
     el("a", { href: modelHref(item) }, "All re-checks")));
   else if (!about?.active && ctx.can("submitter")) notes.push(el("p", { class: "sub" }, "This verdict describes one log. ",

@@ -283,26 +283,77 @@ def refuse(store: Store, batch: Batch, error: str) -> None:
         )
 
 
+def _copies(db: Database, evaluation: Row) -> list[Row]:
+    """This evaluation and all others of the same model on the same log, oldest first."""
+    return db.execute(
+        "SELECT id, seq, recheck_id, logs_fingerprint, candidate_sha256, origin "
+        "FROM evaluations WHERE verdict IS NOT NULL AND (id = ? "
+        "OR (logs_fingerprint = ? AND candidate_sha256 = ? AND origin != 'demo' "
+        "AND ? != 'demo')) ORDER BY seq",  # every demo of a kind has the same log
+        (
+            evaluation["id"],
+            evaluation["logs_fingerprint"],
+            evaluation["candidate_sha256"],
+            evaluation["origin"],
+        ),
+    ).fetchall()
+
+
+def _same_model(db: Database, evaluation: Row) -> list[str]:
+    """Every evaluation known to be of this model: on the same log, or in a series with it."""
+    found: set[str] = set()
+    waiting = [evaluation]
+    while waiting:
+        for row in _copies(db, waiting.pop()):
+            if row["id"] in found:
+                continue
+            found.add(row["id"])
+            waiting += db.execute(
+                "SELECT id, recheck_id, logs_fingerprint, candidate_sha256, origin "
+                "FROM evaluations WHERE verdict IS NOT NULL AND (id IN "
+                "(SELECT evaluation_id FROM rechecks WHERE id = ?) OR recheck_id IN "
+                "(SELECT id FROM rechecks WHERE evaluation_id = ?))",
+                (row["recheck_id"], row["id"]),
+            ).fetchall()
+    return sorted(found)
+
+
+def live_harm(db: Database, evaluation: Row) -> dict[str, Any] | None:
+    """The newest rollout of this model that was rolled back, if this log was known before that.
+
+    Live traffic showed what the log did not, so the same log cannot approve the model again. The
+    order comes from the audit trail, because clocks of several servers can differ.
+    """
+    known = [
+        db.execute(
+            "SELECT MIN(seq) FROM events WHERE subject = ? AND action = 'evaluation.started'",
+            (row["id"],),
+        ).fetchone()[0]
+        or 0  # from version 1, which kept no events
+        for row in _copies(db, evaluation)
+    ]
+    found = [
+        row
+        for run in _same_model(db, evaluation)
+        for row in db.execute(
+            "SELECT r.id, e.at, e.seq FROM rollouts r JOIN events e ON e.subject = r.id "
+            "WHERE r.evaluation_id = ? AND e.action = 'rollout.rolled_back'",
+            (run,),
+        )
+    ]
+    newest = max(found, key=lambda row: row["seq"], default=None)
+    if newest is None or min(known, default=0) > newest["seq"]:
+        return None
+    return {"id": newest["id"], "at": newest["at"]}
+
+
 def newer_block(db: Database, evaluation: Row) -> dict[str, Any] | None:
     """The re-check that blocked this model on a newer log, unless a later one approved it again.
 
     A re-check that could not tell does not lift a block. Nor does judging a log once more that the
     model had already passed: such a copy is as old as the first evaluation of that log.
     """
-    same = [
-        (r["id"], r["seq"], r["recheck_id"])
-        for r in db.execute(
-            "SELECT id, seq, recheck_id FROM evaluations WHERE verdict IS NOT NULL AND (id = ? "
-            "OR (logs_fingerprint = ? AND candidate_sha256 = ? AND origin != 'demo' "
-            "AND ? != 'demo')) ORDER BY seq",  # every demo of a kind has the same log
-            (
-                evaluation["id"],
-                evaluation["logs_fingerprint"],
-                evaluation["candidate_sha256"],
-                evaluation["origin"],
-            ),
-        )
-    ]
+    same = [(r["id"], r["seq"], r["recheck_id"]) for r in _copies(db, evaluation)]
     models = {
         r["evaluation_id"]
         for run, _, series in same
@@ -336,7 +387,11 @@ def about(store: Store, run: str) -> dict[str, Any] | None:
             "SELECT 1 FROM rechecks WHERE project = ? AND name = ? AND stopped_at IS NULL",
             (row["project"], row["name"]),
         ).fetchone()
-        return {"active": bool(active), "blocked_by": newer_block(db, row)}
+        return {
+            "active": bool(active),
+            "blocked_by": newer_block(db, row),
+            "rolled_back": live_harm(db, row),
+        }
 
 
 def watch(store: Store, awake: datetime) -> None:

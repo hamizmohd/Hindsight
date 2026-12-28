@@ -215,7 +215,7 @@ function launch(ctx, item) {
   if (item.rollout_id) {
     return el("div", { class: "actions" }, el("a", { class: "button primary", href: rolloutHref(item.rollout_id) }, "Open its rollout"));
   }
-  if (item.report.verdict !== "approve" || item.rechecks?.blocked_by) return null;
+  if (item.report.verdict !== "approve" || item.rechecks?.blocked_by || item.rechecks?.rolled_back) return null;
   if (item.release && !item.release.ready) return approval(ctx, item);
   if (!ctx.can("submitter")) return el("p", { class: "muted" }, "A submitter or admin can start the rollout.");
   const r = item.report, d = r.diagnostics;

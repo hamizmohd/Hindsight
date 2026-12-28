@@ -459,6 +459,11 @@ def start_rollout(
                 f"A newer log says no: the re-check '{newer['batch']}' blocked this model. "
                 "Evaluate a better model, or wait for a re-check that approves it."
             )
+        if rechecks.live_harm(db, evaluation):
+            raise Conflict(
+                "This model was rolled back on live traffic after this log was first judged. "
+                "Evaluate it on a newer log, or evaluate a better model."
+            )
         approvers = approvals.require(db, evaluation)
         report = json.loads(evaluation["report"])
         factor = _decisions_per_unit(plan, report)
