@@ -52,6 +52,10 @@ live system must sometimes explore.** Without it, no method can answer the quest
 |---|---|---|---|
 | d1 | 0.10 | 0.65 | ... |
 
+**Use decisions that the new model did not learn from.** A model remembers the luck of the rows it was trained on, and
+the same rows then praise it. Hindsight [cannot see this](DESIGN.md#known-limits), and a harmful model can be approved.
+Train on older decisions and judge on newer ones, or keep a part of the users out of the training.
+
 **Policy:** what the model must prove. `hindsight demo better` writes a commented example.
 
 ```toml
@@ -73,6 +77,12 @@ direction = "decrease"       # fewer is better; without this line, more counts a
 min_improvement = -0.01      # a share, not a percentage: at most 1 extra complaint per 100 decisions
 ```
 
+**Limits are shares, not percentages.** For a yes/no result, 1 percent is `0.01`. Who writes `-1` allows a loss of 100 in
+100 decisions. Hindsight refuses such a limit before it judges anything: if 10% convert today, no model can lose more than
+0.10, so `-0.10` or below protects nothing. It cannot refuse a limit that is only too generous, such as `-0.5` for 1%
+complaints, or a missing `direction`. For amounts such as costs there is no such rule. So `hindsight check` says in words
+what each limit allows. Read that before the first evaluation.
+
 The rules are fixed the first time a log is used, and each log may judge three candidates by default. Both limits make
 it harder to try again until something passes. They are a guard, not a lock: reordering or converting the log does not
 reset them, but dropping rows from it does, and so does a new database. If that matters to you, give everyone one
@@ -86,8 +96,8 @@ You do not need a new model to find out whether your log can judge one:
 hindsight check --logs demo/logs.csv --policy demo/policy.toml
 ```
 
-It says whether the live system explored enough, whether the logged probabilities are believable, and
-the smallest change this log could prove. It records nothing and uses none of the log's three attempts.
+It says whether the live system explored enough, whether the logged probabilities are believable, what your limits mean
+in words, and the smallest change this log could prove. It records nothing and uses none of the log's three attempts.
 The same check is a button on the New evaluation page.
 
 ## Get the verdict
@@ -119,9 +129,10 @@ Settings or with:
 hindsight project approvals default 1
 ```
 
-Models that wait appear on the Overview. An approval needs a personal access key or a company account, nobody can
-approve a model they submitted, and every approval and change of the setting is in the audit trail. It compares keys and
-accounts, so it cannot stop one person who holds two: [what it cannot stop](DESIGN.md#approvals).
+Models that wait appear on the Overview. An approval needs a personal access key or a company account, and
+nobody can approve a model that they submitted with it. If it is not known who submitted, for example from the command
+line, one more approval is needed instead. Every approval and change of the setting is in the audit trail. It compares
+keys and accounts, so it cannot stop one person who holds two: [what it cannot stop](DESIGN.md#approvals).
 
 ## Keep your release rules in versions
 

@@ -147,6 +147,10 @@ hindsight check --logs log.parquet --policy policy.toml
 
 ## 4. Ask the new model about the same decisions
 
+**This log must hold only decisions that the new model did not learn from.** Otherwise the model looks good by luck, a
+harmful one can be approved, and no check can see it. Train on older decisions and judge on newer ones. The same holds
+for settings that you chose by looking at this log.
+
 ```python
 from hindsight.sdk import write_candidate
 
@@ -376,6 +380,22 @@ reporter.flush()  # every few minutes; safe to repeat after errors
   the old share. Advance when most of the stage's data has been sent.
 - The reporter keeps its state in memory. After a restart, users not yet sent are lost, and users
   already sent would be counted again if you replayed their events. Do not replay.
+
+**With numbers from your own analytics**, send them to `POST /api/rollouts/<id>/observations`, or with
+`hindsight rollout observe <id> --file numbers.json`. Our reporters avoid these mistakes; here you have to:
+
+```json
+{"key": "2026-12-28-14h", "stage": 0,
+ "candidate": {"count": 210, "total": [44, 3], "total_squares": [44, 3]},
+ "control": {"count": 1890, "total": [380, 41], "total_squares": [380, 41]}}
+```
+
+- **`total` has no names.** Its numbers follow the order of `metrics` in `hindsight rollout status <id> --json`. If
+  complaints stand where conversions belong, a harmful model can complete its rollout, and Hindsight cannot see it.
+  Compare the rates on the rollout page with your own after the first report.
+- `count` is the number of users, not of events. Count users who did nothing, too.
+- `total_squares` adds up the square of each user's total. If nobody can have more than 1, it equals `total`.
+- Send only users who are new since the last report, each once. Sending again after an error needs the same `key`.
 
 ### Afterwards: notice when the model ages
 

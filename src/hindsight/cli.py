@@ -22,7 +22,8 @@ from .data import file_sha256
 from .database import DatabaseInUse, DatabaseUnavailable, engine_of, is_address
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
-from .export import report_html, report_markdown
+from .export import UNSEEN, report_html, report_markdown
+from .limits import better
 from .opinions import METHODS
 from .preflight import check_log
 from .prepare.align import align
@@ -59,12 +60,14 @@ class _Parser(argparse.ArgumentParser):
 def _print(report: dict[str, Any]) -> None:
     print(f"\n{report['verdict'].replace('_', ' ').upper()}  {report['name']}")
     print(f"{report['summary']}\n")
+    if report["verdict"] == "approve":
+        print(f"{UNSEEN}\n")
     print(f"Improvement per decision (positive is better), {report['confidence']:.1%} interval")
     for m in report["metrics"]:
         e = m["dr"]
         print(
             f"  {m['name']:<20} {e['estimate']:+.5f}  [{e['low']:+.5f}, {e['high']:+.5f}]"
-            f"  needs > {m['min_improvement']:+g}  {m['outcome']}"
+            f"  needs > {m['min_improvement']:+g}  {m['outcome']}  ({better(m['direction'])})"
         )
     views = report.get("opinions")
     if views:
@@ -298,7 +301,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     r = leaf(rollouts, "observe", "add one increment")
     r.add_argument("id")
-    r.add_argument("--file", required=True, help="JSON with key, candidate, control; - for stdin")
+    r.add_argument(
+        "--file",
+        required=True,
+        help="JSON with key, candidate, control; - for stdin. The totals follow the order of the "
+        "metrics that 'rollout status --json' names",
+    )
     r = leaf(rollouts, "status", "exit 0 if all is well, 1 if stopped or aged")
     r.add_argument("id")
     r.add_argument("--json", action="store_true")
@@ -410,12 +418,16 @@ def _check(args: argparse.Namespace) -> int:
     for f in result["findings"]:
         print(f"  {MARKS[f['level']]} {f['title']}: {f['detail']}")
     if result["metrics"]:
+        print("\nWhat the policy asks. Is the direction right, and is the limit what you mean?")
+        for m in result["metrics"]:
+            print(f"  {m['name']}: {m['asks']}")
         shares = [d["share"] for d in result["metrics"][0]["detectable"]]
         print("\nSmallest change it could prove, if the new model changes this share of decisions")
         print(f"  {'':<20}" + "".join(f"{s:>11.0%}" for s in shares))
         for m in result["metrics"]:
             print(f"  {m['name']:<20}" + "".join(f"{d['effect']:>11.5f}" for d in m["detectable"]))
-    print("\nNothing was recorded, and no candidate of this log's budget was used.")
+    print("\nJudge only a model that did not learn from this log. No check can see it if it did.")
+    print("Nothing was recorded, and no candidate of this log's budget was used.")
     return READINESS[result["level"]][0]
 
 

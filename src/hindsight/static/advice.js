@@ -26,6 +26,8 @@ const FAILED = {
   "Candidate budget": ["Too many models were tried on this log",
     "Trying again and again passes a bad model by luck. Collect a new log."],
 };
+/** Shown with every approval, in the same words as in export.py. */
+export const UNSEEN = "This approval counts only if the new model did not learn from this log. The files cannot show that, so ask whoever trained it.";
 export const checkTitle = (c) => (c.passed ? c.name : FAILED[c.name]?.[0] ?? c.name);
 
 export function nextSteps(item) {
@@ -53,6 +55,9 @@ export function nextSteps(item) {
   }
   if (r.drift?.recent?.level === "major") {
     return ["Today's traffic no longer looks like this log. Collect a recent log and evaluate again."];
+  }
+  if (r.metrics.every((m) => m.outcome === "pass")) { // a re-check whose limit protects nothing, see service.judge_job
+    return ["Start a new evaluation with a limit that can be missed. A re-check keeps the rules it began with."];
   }
   return [r.decisions_needed
     ? `Keep logging. About ${count(r.decisions_needed)} decisions would probably settle it; this log has ${count(r.diagnostics.decisions)}.`

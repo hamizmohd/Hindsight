@@ -31,6 +31,7 @@ from .config import ReleasePolicy
 from .data import MAX_ACTIONS, Float, _columns_of, _missing, _read, _slices
 from .engine import _calibration, _leave_one_out
 from .errors import ContractError
+from .limits import HINT, in_words, never_missed
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
 from .skew import ORDER, Skew, clumping, excess, margin, outcome_skew, powers, weight_skew
@@ -247,6 +248,11 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         )
     )
 
+    findings += [
+        Finding("bad", "A limit that can never be missed", f"{text} {HINT}")
+        for text in never_missed(logs, policy)
+    ]
+
     metrics = []
     if k > 1 and int(used.sum()) > 1:
         off = table[0, 1] / n  # how far the first rows were from the mean
@@ -277,6 +283,7 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
                     "min_improvement": limit,
                     "mean": float(center[j] + off[j]),
                     "scale": "rate" if rate[j] else None,
+                    "asks": in_words(metric, float(center[j] + off[j]), bool(rate[j])),
                     "detectable": [{"share": s, "effect": _provable(*proof[s])} for s in SHARES],
                     "decisions_needed": None
                     if enough

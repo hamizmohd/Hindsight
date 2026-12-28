@@ -46,7 +46,19 @@ What was wrong, and who is affected:
   access keys counted, so the rollout could not start.
 - **With required approvals, people could approve their own model after a re-check.** If a job with its own key sent the
   newer log, only that key counted as the submitter. Now whoever submitted the model at first cannot approve it either.
+  If the sender is not known, as with logs from a folder, one more approval is needed instead.
   If you use required approvals and re-checks, look at who approved the rollouts that started from a re-check.
+- **A limit that no model can miss was accepted.** Somebody who means 1 percent and writes `min_improvement = -1` allows
+  the loss of everything, and a harmful model was approved without a warning. For yes/no results, such a limit is now
+  refused, before the log is used up. `hindsight check` says it too, and says in words what each limit allows. An older
+  approval with such a limit can no longer start a rollout, and a re-check with one can still block but not approve.
+- **Nothing said that a model must be judged on decisions it did not learn from.** A model that learned from the same log
+  looks good by luck, so a harmful one can be approved, and no check can see it. The program does not decide differently
+  now, but `hindsight check`, the New evaluation page, every approval and the guides say it. If an approved model had
+  learned from its log, judge it again on other decisions.
+- **The order of live numbers was not explained.** If you send totals to a rollout without one of our reporters, they must
+  follow the order of the rollout's metrics. In another order a harmful model can complete, and no check can see it. The
+  guide, the API description and `hindsight rollout observe --help` now say it. The reporters go by name and were right.
 - The Java, JavaScript and Go routers could report once more after they were closed. The server then took them for
   alive, and later called them silent.
 - In logs of Vowpal Wabbit, a value in the context called `reward`, `action` or `propensity` replaced the real one.

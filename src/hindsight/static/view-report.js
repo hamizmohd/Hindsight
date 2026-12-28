@@ -1,5 +1,5 @@
 import { download, id, saveBlob } from "./api.js";
-import { checkTitle, nextSteps } from "./advice.js";
+import { checkTitle, nextSteps, UNSEEN } from "./advice.js";
 import { miniInterval, miniScales, weightChart } from "./charts.js";
 import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, loading, outcome, pageHead, roleText, section,
   status, table, tabs, toast, verdictTone, verdictWord, when } from "./dom.js";
@@ -103,10 +103,12 @@ function slip(ctx, item, hurt, read) {
   const { m, group } = deciding(r, hurt);
   const p = group ? { ...group.m, min_improvement: group.m.limit } : { ...m.dr, min_improvement: m.min_improvement };
   const n = read({ ...m, min_improvement: p.min_improvement }, [p.estimate, p.low, p.high]);
-  const drifted = r.verdict === "insufficient_evidence" && !failed && m.outcome === "pass";
+  const drifted = r.verdict === "insufficient_evidence" && !failed && m.outcome === "pass" &&
+    Boolean(gone(r).length || ["major", "not_judged"].includes(r.drift?.recent?.level));
   return el("div", { class: `slip ${verdictTone(r.verdict)}` },
     el("div", {}, el("h2", { class: "verdict" }, bigVerdict(r.verdict)),
       el("p", { class: "reason" }, plainReason(item, hurt, read)),
+      r.verdict === "approve" ? el("p", {}, UNSEEN) : null,
       r.assumption ? el("p", {}, el("strong", {}, "This rests on an assumption the log cannot test: "), r.assumption) : null,
       launch(ctx, item)),
     el("div", { class: "proof" },

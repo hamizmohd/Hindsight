@@ -31,6 +31,13 @@ class Pre(str):
     pass
 
 
+# Shown with every approval. No part of the verdict, because nothing in the files can prove it.
+UNSEEN = (
+    "This approval counts only if the new model did not learn from this log. The files cannot "
+    "show that, so ask whoever trained it."
+)
+
+
 def _clean(value: object) -> str:
     return _CONTROL.sub(" ", str(value))
 
@@ -52,6 +59,8 @@ def _interval(effect: dict[str, Any]) -> str:
 def _sections(item: dict[str, Any]) -> list[tuple[str, str | Table]]:
     report = item["report"]
     out: list[tuple[str, str | Table]] = [("Summary", str(report["summary"]))]
+    if report["verdict"] == "approve":
+        out.append(("Before you rely on it", UNSEEN))
     if report.get("assumption"):
         out.append(("Assumption this verdict rests on", str(report["assumption"])))
     out.append(
@@ -85,11 +94,12 @@ def _sections(item: dict[str, Any]) -> list[tuple[str, str | Table]]:
         (
             f"Improvement per decision (positive is better), {confidence} interval",
             (
-                ("Metric", "Role", "Estimate", "Interval", "Needs more than", "Outcome"),
+                ("Metric", "Role", "Better", "Estimate", "Interval", "Needs more than", "Outcome"),
                 [
                     [
                         m["name"],
                         m["role"],
+                        "lower" if m.get("direction") == "decrease" else "higher",
                         _number(m["dr"]["estimate"]),
                         _interval(m["dr"]),
                         _number(m["min_improvement"], "+g"),

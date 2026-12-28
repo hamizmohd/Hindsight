@@ -11,7 +11,7 @@ import { ACCEPT, preparePanel } from "./view-prepare.js";
 const HEAD = 512 * 1024; // enough rows to recognise columns without reading a huge file
 const FILES = {
   logs: ["Past decisions", "One row per decision: its id, the action taken, the probability of that action, and what happened. CSV, JSON lines, Parquet, SQLite or Vowpal Wabbit; one file or several."],
-  candidate: ["What the new model would do", "The same ids in the same order, with one probability column per action, such as p_a and p_b."],
+  candidate: ["What the new model would do", "The same ids in the same order, with one probability column per action, such as p_a and p_b. Use decisions that this model did not learn from: otherwise a harmful model can be approved, and no check can see it."],
   recent: ["Recent traffic (optional)", "New decisions without outcomes, to check that the log is not out of date."],
 };
 
@@ -359,6 +359,8 @@ export async function newView(ctx) {
     return el("div", { class: "stack log-check", "data-key": "log-check", role: "group", "aria-label": "Result of the log check" },
       el("h3", {}, status(tone, title)),
       notes.length ? el("ul", { class: "rows" }, notes.map(row)) : null,
+      r.metrics.length ? el("p", {}, "What the rules ask. Is the direction right, and is the limit what you mean?") : null,
+      r.metrics.length ? el("ul", { class: "rows" }, r.metrics.map((m) => el("li", {}, el("strong", {}, m.name), el("span", {}, m.asks[0].toUpperCase() + m.asks.slice(1))))) : null,
       r.metrics.length ? el("p", {}, "The smallest real improvement it would probably recognise, or the smallest allowed loss it could confirm:") : null,
       r.metrics.length ? table("Smallest change this log could prove", [{ label: "If the new model changes", row: true },
         ...r.metrics.map((m) => ({ label: m.name, num: true }))], r.metrics[0].detectable.map((d, i) => [d.share === 1 ? "Every decision" : `${percent(d.share)} of decisions`,

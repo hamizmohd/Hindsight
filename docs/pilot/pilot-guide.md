@@ -37,8 +37,14 @@ All of these must be true. If one is not, please do not start. The result would 
 | New model | One row per decision, in the same order: the new model's probability for every action |
 | Policy | What the model must prove. Use the same goals and limits as in your A/B test |
 
-[The guide](../GUIDE.md#use-your-own-data) shows all three. Take the log from before the A/B test, or from its old-system
-group only. Never include decisions made by the new model. Use an opaque user id, and leave out names and addresses.
+**Limits are shares, not percentages.** If your A/B test allows a loss of 1 percentage point, write `-0.01`, not `-1`. Write
+`direction = "decrease"` for everything that should go down, such as complaints. Hindsight refuses a yes/no limit that no
+model could miss, but not one that is only too generous.
+
+[The guide](../GUIDE.md#use-your-own-data) shows all three. Never include decisions made by the new model.
+**The log must hold only decisions that the new model did not learn from.** Otherwise even a harmful model can look good,
+and Hindsight cannot see it. The old-system group of the A/B test is usually safe. Decisions from before the test are
+safe only if they are newer than the model's training data. Use an opaque user id, and leave out names and addresses.
 
 **Your data stays on your computer.** Installing downloads Hindsight and the packages it needs. After that, the commands
 on this page need no network. Nothing is sent to us or to anyone else. Your history is in `hindsight.db`, in the folder
@@ -86,6 +92,9 @@ hindsight import my-logs.csv --out log.parquet --sort time
 hindsight check --logs log.parquet --policy policy.toml
 hindsight align --logs log.parquet --candidate my-model.csv --out model-a.parquet
 ```
+
+Read what `check` says under "What the policy asks". It names for each metric which direction is better and how far it may
+move. A wrong limit is easy to see there, and the first evaluation fixes the limits for this log.
 
 `check` also prints the smallest change that your log could prove. This forecast is for a model that picks at random. One
 that moves many decisions to an action your log rarely shows [can need more data](../DESIGN.md#known-limits).

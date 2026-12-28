@@ -34,6 +34,7 @@ from .errors import ContractError
 from .following import STOPPED
 from .gate import Report, evaluate
 from .improve import improve
+from .limits import never_missed, never_missed_in, refusal
 from .rollout import (
     Action,
     ArmTotals,
@@ -94,6 +95,8 @@ def prepare(
         raise ContractError("A recent traffic file needs a policy with features")
     if kind == "action":
         FileSource(logs, candidate, policy)  # reject unusable files before recording a run
+    if batch is None:  # the rules of a series are fixed, see judge_job
+        _refuse_pointless(logs, policy)
     if recent is not None:
         check_recent(logs, recent, policy)
     identify = slates.log_fingerprint if kind == "list" else log_fingerprint
@@ -131,9 +134,25 @@ def _inputs(job: Job) -> dict[str, Any]:
     }
 
 
+def _refuse_pointless(logs: Path, policy: ReleasePolicy) -> None:
+    """Before a run is recorded, because the first run fixes the rules of a log."""
+    if found := never_missed(logs, policy):
+        raise ContractError(refusal(found))
+
+
 def judge_job(job: Job) -> dict[str, Any]:
     """The full report. Reads files, writes nothing."""
-    return {**_report(job), "inputs": _inputs(job)}
+    report = _report(job)
+    # A series keeps its rules, and what they still protect may block. But passing a limit that
+    # nothing could miss is no approval.
+    passed_again = job.look is not None and report["verdict"] == "approve"
+    if passed_again and (found := never_missed(job.logs, job.policy)):
+        report["verdict"] = "insufficient_evidence"
+        report["summary"] = (
+            f"{refusal(found)} A re-check keeps the rules it began with, so this one cannot "
+            "approve. Start a new evaluation with a limit that can be missed."
+        )
+    return {**report, "inputs": _inputs(job)}
 
 
 def _report(job: Job) -> dict[str, Any]:
@@ -191,6 +210,7 @@ def suggest(
     policy = parse_policy(policy_toml)
     if policy.choice is not None:
         raise ContractError("Suggestions work for single actions only")
+    _refuse_pointless(logs, policy)  # learning takes a while
 
     def judge(heldout: Path, candidate: Path) -> dict[str, Any]:
         job = prepare(
@@ -466,8 +486,10 @@ def start_rollout(
             )
         approvers = approvals.require(db, evaluation)
         report = json.loads(evaluation["report"])
-        factor = _decisions_per_unit(plan, report)
         scales = scales_of(report)
+        if found := never_missed_in(report, scales):  # approved before 2.9.0
+            raise Conflict(f"{refusal(found)} Evaluate the model again with another limit.")
+        factor = _decisions_per_unit(plan, report)
         # From the saved report only, so a client can say what a unit is but not set the limits.
         metrics = [
             {
