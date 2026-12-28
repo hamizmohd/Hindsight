@@ -205,6 +205,50 @@ class Corner:
 
 
 @dataclass(frozen=True)
+class Customers:
+    """A few customers make most of the decisions, and have habits of their own.
+
+    The size of the one in place r follows 1 / r^power. With 300 customers and a power of 1.2 the
+    largest one makes about a quarter of all decisions.
+    """
+
+    power: float
+    level: float = 0.05  # how much the result differs between customers, whatever is chosen
+    effect: float = 0.0  # how much more it differs under the new action. On average: not at all
+    number: int = 300
+    n: int = 20_000
+    logged: float = 0.3
+    same: bool = False  # a customer always got the same action
+    rate: float = 0.2
+
+    truth = 0.0
+
+    def data(self, seed: int) -> tuple[Batch, ReleasePolicy]:
+        rng = np.random.default_rng(seed)
+        size = 1 / np.arange(1, self.number + 1) ** self.power
+        user = rng.choice(self.number, self.n, p=size / size.sum())
+        level = np.clip(self.rate + self.level * rng.normal(size=self.number), 0.01, 0.99)
+        effect = self.effect * rng.normal(size=self.number)
+        drawn = rng.random(self.number)[user] if self.same else rng.random(self.n)
+        action = (drawn < self.logged).astype(np.int64)
+        y = rng.random(self.n) < np.clip(level[user] + effect[user] * action, 0, 1)
+        return Batch(
+            rng.normal(size=(self.n, 2)),
+            action,
+            np.where(action == 1, self.logged, 1 - self.logged),
+            y.astype(float)[:, None],
+            np.tile([0.0, 1.0], (self.n, 1)),
+            hash_ints(user + 1000 * seed),
+        ), policy_for(metric(UP, 0.0))
+
+    def run(self, seed: int) -> tuple[bool, bool, bool]:
+        batch, policy = self.data(seed)
+        report = evaluate(ArraySource(batch, clustered=True), policy)
+        sound = all(c.passed for c in report.checks)
+        return report.verdict == "approve", report.verdict == "block", sound
+
+
+@dataclass(frozen=True)
 class Pair:
     """Equally good candidates, each always taking its own action."""
 
@@ -418,7 +462,7 @@ def _read(report: dict[str, Any]) -> tuple[bool, bool, bool]:
     return report["verdict"] == "approve", report["verdict"] == "block", sound
 
 
-World = Single | Corner | Pair | Lists | Numbers | Shop
+World = Single | Corner | Customers | Pair | Lists | Numbers | Shop
 
 
 def money(rate: float, spread: float) -> Outcome:
@@ -553,6 +597,13 @@ CASES: dict[str, World] = {
     "corner, no feature shows it": Corner(0.02, known=False),
     "corner, sales rise there": Corner(0.02, direction=UP),
     "corner, a named group": Corner(0.02, share=0.05, named=True),
+    # A few customers make most of the decisions.
+    "large customers, one makes a quarter": Customers(1.2, effect=0.05),
+    "large customers, each likes other models": Customers(1.2, effect=0.15),
+    "large customers, same action each time": Customers(1.2, same=True),
+    "large customers, 3,000 of them": Customers(1.2, effect=0.05, number=3000, n=30_000),
+    "large customers, one makes 40%": Customers(1.5, effect=0.05),
+    "large customers, one makes 9%": Customers(0.8, effect=0.05),
     # Several metrics, several candidates.
     "metrics, 5 rare guardrails": Single(10_000, 0.06, yes(0.003), yes(0.013), metrics=5),
     "budget of 3, rare": Single(10_000, 0.06, yes(0.003), yes(0.013), budget=3),

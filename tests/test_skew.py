@@ -11,10 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 
 from stress import UP, Corner, Lists, Numbers, Pair, Single, count, money, yes
 
-from hindsight.config import Metric, ReleasePolicy, Statistics
-from hindsight.data import ArraySource
+from hindsight.config import Metric, ReleasePolicy, Segments, Statistics
+from hindsight.data import ArraySource, Batch, hash_ints
 from hindsight.engine import estimate
-from hindsight.skew import clumping, excess, margin, outcome_skew, powers, weight_skew
+from hindsight.skew import clumping, excess, freedom, margin, outcome_skew, powers, weight_skew
+from hindsight.weighted import Accumulator
 
 LOGS = 120
 # world, which kind of answer is wrong. In brackets: how often 2.8.0 gave it in 120 logs.
@@ -114,3 +115,61 @@ def test_a_candidate_that_repeats_the_log_leaves_only_rounding():
     shifted = excess(table * (1 / 1.3) ** np.arange(4)[:, None, None])
     assert weight_skew(shifted[:, 0, 0]) == 0
     assert np.all(shifted[2:] == 0)
+
+
+def customers(power, own, seed, number=300, n=20_000):
+    """Few customers make most of the decisions, and the new action suits each differently."""
+    rng = np.random.default_rng(seed)
+    share = 1 / np.arange(1, number + 1) ** power
+    user = rng.choice(number, n, p=share / share.sum())
+    action = (rng.random(n) < 0.3).astype(int)
+    chance = np.clip(0.2 + own * rng.normal(size=number)[user] * action, 0, 1)
+    return Batch(
+        rng.normal(size=(n, 1)),
+        action,
+        np.where(action == 1, 0.3, 0.7),
+        (rng.random(n) < chance).astype(float)[:, None],
+        np.tile([0.0, 1.0], (n, 1)),
+        hash_ints(user),
+        np.zeros((n, 1), dtype=np.int64),
+        (("all",),),
+    )
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_a_few_huge_customers_leave_little_to_measure_the_error_with(weighted):
+    """A quarter of the log is one customer. The error is then known from a few values at most."""
+    policy = ReleasePolicy(
+        name="big",
+        metrics=(
+            Metric(name="m", role="primary", min_improvement=0, segment_min_improvement=-0.5),
+        ),
+        statistics=Statistics(candidate_budget=1),
+        segments=Segments(columns=("group",)),
+    )
+
+    def judged(log):
+        if not weighted:
+            return estimate(ArraySource(log, clustered=True), policy)
+        sums = Accumulator(policy)
+        weight = (log.action == 1) / log.propensity
+        sums.add(weight[:, None], log.outcomes[:, None, :], log.unit)
+        return sums.finish().estimates
+
+    even, uneven = (judged(customers(power, 0.15, 5)) for power in (0.0, 1.2))
+    for est, least, most in ((even, 1.0, 1.1), (uneven, 1.2, 2.5)):
+        m = est.metrics[0].dr
+        usual = margin(stats.t.ppf(0.95, 199), m.se, 0.0)
+        assert least < (m.estimate - m.low) / usual < most
+    for g in uneven.segments:  # one group that holds everybody
+        assert g.metrics[0].low == pytest.approx(uneven.metrics[0].dr.low)
+
+
+def test_how_many_values_the_error_is_measured_with():
+    even = np.full(200, 100.0)
+    assert freedom(even, 1.0) == freedom(even, 50.0) == 199
+    big = 1 / np.arange(1, 201) ** 1.2
+    alone, habits = freedom(big, 1.0), freedom(big, 1e9)
+    assert alone == pytest.approx(big.sum() ** 2 / (big**2).sum())
+    assert habits == pytest.approx(2 * (big**2).sum() ** 2 / (big**4).sum())
+    assert 2 < habits < freedom(big, 5.0) < alone < 20

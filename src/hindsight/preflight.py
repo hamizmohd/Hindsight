@@ -35,7 +35,7 @@ from .errors import ContractError
 from .limits import HINT, in_words, never_missed
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
-from .skew import ORDER, Skew, Weights, clumping, excess, margin, outcome_skew, powers
+from .skew import ORDER, Skew, Weights, clumping, excess, freedom, margin, outcome_skew, powers
 from .weighted import UniqueIds, first_true, numeric, require_text, unit_hashes
 
 ROWS = 65_536
@@ -276,14 +276,14 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
             table,
             1 / smallest,
         )
-        critical = float(t_ppf(1 - cfg.effective_alpha, int(used.sum()) - 1))
+        alpha = cfg.effective_alpha
         bounds = {s: reference.bound(s) for s in SHARES}
         for j, metric in enumerate(policy.metrics):
             proof = {
                 s: (
-                    critical,
+                    t_ppf(1 - alpha, freedom(count[used], float(skew.together[j]))),
                     float(se[j]),
-                    skew.slopes(weights, float(n), metric.sign, j, cfg.effective_alpha)[0],
+                    skew.slopes(weights, float(n), metric.sign, j, alpha)[0],
                 )
                 for s, (se, skew, weights) in bounds.items()
             }

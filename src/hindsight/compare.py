@@ -18,7 +18,7 @@ from .engine import Interval, _jackknife, _leave_one_out, around
 from .errors import ContractError
 from .gate import Report, Verdict
 from .quantiles import t_ppf
-from .skew import between
+from .skew import between, freedom
 
 MAX_CANDIDATES = 20
 
@@ -71,10 +71,9 @@ def compare(named: Sequence[tuple[str, Report]]) -> Comparison:
             raise ContractError("Candidates must be judged on the same log with the same policy")
 
     j = next(i for i, m in enumerate(policy.metrics) if m.role == "primary")
-    metric, buckets = policy.metrics[j], len(first.count)
+    metric = policy.metrics[j]
     tests = len(named) * (len(named) - 1) // 2
     error = policy.statistics.alpha / (2 * tests)
-    critical = float(t_ppf(1 - error, buckets - 1))
     left_out = _leave_one_out(first.count)
     pairs = []
     for a, b in combinations(range(len(named)), 2):
@@ -90,6 +89,7 @@ def compare(named: Sequence[tuple[str, Report]]) -> Comparison:
         cells = sums_a.cell_weight, sums_b.cell_weight
         weights = between(*cells, (sums_a.largest, sums_b.largest), square)
         slopes = skew.slopes(weights, n, metric.sign, j, error)
+        critical = t_ppf(1 - error, freedom(first.count, float(skew.together[j])))
         effect = around(point, critical, se, slopes)
         trusted = all(c.passed for r in (reports[a], reports[b]) for c in r.checks)
         better = None

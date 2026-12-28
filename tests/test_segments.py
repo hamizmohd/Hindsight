@@ -102,7 +102,16 @@ def test_group_estimates_match_a_direct_calculation():
             gain = sign * (dr[:, m] - d.outcomes[:, m])
             reps = np.array([gain[inside & (bucket != b)].mean() for b in used])
             se = np.sqrt((len(used) - 1) / len(used) * ((reps - reps.mean()) ** 2).sum())
-            half = stats.t.ppf(1 - critical_alpha, len(used) - 1) * se
+            together = max(
+                bucket_clumps(sign * (dr[:, m] - d.outcomes[:, m]), bucket),
+                bucket_clumps(gain[inside], bucket[inside]),
+            )
+            # The share of each bucket in the variance, by its decisions and by their square.
+            rows_in = np.array([(inside & (bucket == b)).sum() for b in used])
+            alone, habits = rows_in / rows_in.sum(), rows_in**2 / (rows_in**2).sum()
+            part = alone + (together - 1) * habits
+            values = min(len(used) - 1, 1 / (alone**2).sum(), 2 * part.sum() ** 2 / (part**2).sum())
+            half = stats.t.ppf(1 - critical_alpha, values) * se
             got = group.metrics[m]
             assert got.estimate == pytest.approx(gain[inside].mean())
             # Each end is where the estimate is `critical` standard errors away, if the squared
@@ -116,11 +125,7 @@ def test_group_estimates_match_a_direct_calculation():
             bad.append(third_over_second(y[inside], far))
             every = bucket_clumps(d.outcomes[:, m], bucket)
             both = min(every, bucket_clumps(w, bucket))
-            together = [
-                bucket_clumps(sign * (dr[:, m] - d.outcomes[:, m]), bucket),
-                bucket_clumps(gain[inside], bucket[inside]),
-            ]
-            clumps = max(both, *together)
+            clumps = max(both, together)
             step = size * clumps + every - 1
             assert size > 0
             x, u = w[inside] - 1, y[inside] - y[inside].mean()

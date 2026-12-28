@@ -29,6 +29,10 @@ the second sum of `(w - 1) (y - mean)`, as if the log had missed some results at
 weight: as many as can be missing with the error rate of the test, which is `-log(alpha)`. That
 many matter only if they could change the slope. If enough results with large weights were seen,
 they hardly do. The larger of both slopes is used.
+
+A second kind of luck needs no rare result. If one customer makes a quarter of all decisions, the
+error is measured with a few values only, however long the log is. `freedom` counts them, and the
+critical value comes from the t distribution with so many degrees of freedom.
 """
 
 from __future__ import annotations
@@ -51,6 +55,24 @@ def margin(critical: float, se: float, slope: float) -> float:
     # below two standard errors: the last term brings it to the exact limits for a rare count.
     whole = max(4 - square, 0.0) / 3.5 * slope
     return half + math.sqrt(half * half + square * se * se) + whole
+
+
+def freedom(count: Float, together: float) -> float:
+    """With how many equal values a standard error over these buckets is measured.
+
+    One bucket's part of the variance grows with its decisions as far as each has its own luck, and
+    with their square as far as they share the habits of a customer. `together`, the variance over
+    that of single decisions, says how much there is of each. For normal sums, Satterthwaite's
+    count is `(sum parts)^2 / sum parts^2`. That is too strict here: a customer who decides the
+    estimate also decides its error, so their ratio cannot get large. Twice that count, and never
+    more than for decisions with luck of their own, kept 5% and stricter promises in every case of
+    benchmarks/stress.py with large customers. With users of similar size it changes nothing.
+    """
+    share = count / count.sum()
+    square = float(share @ share)
+    part = share + max(together - 1.0, 0.0) * share**2 / square
+    shared = 2 * float(part.sum()) ** 2 / float(part @ part)
+    return min(max(shared, 1.0), max(1 / square, 1.0), len(count) - 1.0)
 
 
 def powers(weight: Float, outcomes: Float) -> Float:

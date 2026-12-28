@@ -24,7 +24,7 @@ from .opinions import Opinions, OpinionSums
 from .quantiles import t_ppf
 from .segments import Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
-from .skew import ORDER, Skew, Weights, clumping, excess, margin, outcome_skew, powers
+from .skew import ORDER, Skew, Weights, clumping, excess, freedom, margin, outcome_skew, powers
 
 HIST_EDGES = np.array([0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100])
 CELLS = 1 << 14  # groups of whole units, fine enough to show how skewed the weights are
@@ -312,7 +312,10 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         gap_se = _jackknife(dr_reps - snips_reps)
         gap = dr_point - snips_point
         se, slopes = _jackknife(dr_reps), skew.slopes(weights, n, sign, j, cfg.effective_alpha)
-        effect = around(sign * dr_point, critical, se, slopes)
+        # A few very large customers leave less to measure the error with.
+        values = freedom(count, float(skew.together[j]))
+        stricter = t_ppf(1 - cfg.effective_alpha, values)
+        effect = around(sign * dr_point, stricter, se, slopes)
         results.append(
             MetricEstimate(
                 logged_mean=float(logged),

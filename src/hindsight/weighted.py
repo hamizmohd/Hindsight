@@ -25,7 +25,7 @@ from .gate import Check, Report, Verdict, _decisions_needed, _evidence_checks, _
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
 from .sensitivity import Sensitivity
-from .skew import ORDER, Skew, Weights, clumping, excess, outcome_skew, powers
+from .skew import ORDER, Skew, Weights, clumping, excess, freedom, outcome_skew, powers
 
 Bool = npt.NDArray[np.bool_]
 BALANCE_TAIL = 0.00135  # one test at this level is the engine's three standard errors
@@ -197,7 +197,9 @@ class Accumulator:
                 s * float(value[j] - logged[j]), s * (value_loo[:, j] - logged_loo[:, j])
             )
             slopes = skew.slopes(weights, n, s, j, cfg.effective_alpha)
-            main = around(plain.estimate, critical, plain.se, slopes)
+            values = freedom(count, float(skew.together[j]))
+            stricter = t_ppf(1 - cfg.effective_alpha, values)
+            main = around(plain.estimate, stricter, plain.se, slopes)
             ips = interval(
                 s * float(unbiased[j] - logged[j]), s * (unbiased_loo[:, j] - logged_loo[:, j])
             )

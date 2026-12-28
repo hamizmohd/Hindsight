@@ -19,7 +19,7 @@ from .config import ReleasePolicy
 from .data import Batch, Float, Int
 from .errors import ContractError
 from .quantiles import t_ppf
-from .skew import ORDER, Skew, Weights, clumping, excess, margin, outcome_skew
+from .skew import ORDER, Skew, Weights, clumping, excess, freedom, margin, outcome_skew
 
 MAX_VALUES = 50  # per column; the rest are pooled
 OTHER = "(other)"
@@ -178,8 +178,7 @@ class SegmentStats:
             used = self._count[:, g] > 0
             count, gain = self._count[used, g], self._gain[used, g]
             buckets, n, total = len(count), count.sum(), gain.sum(axis=0)
-            critical = float(-t_ppf(alpha, buckets - 1)) if buckets > 1 else None
-            if critical is not None:
+            if buckets > 1:
                 replicates = (total - gain) / (n - count)[:, None]
                 spread = ((replicates - replicates.mean(axis=0)) ** 2).sum(axis=0)
                 se = np.sqrt((buckets - 1) / buckets * spread)
@@ -196,7 +195,8 @@ class SegmentStats:
             for m, metric in enumerate(policy.metrics):
                 point = float(metric.sign * total[m] / n)
                 low = high = None
-                if critical is not None:
+                if buckets > 1:
+                    critical = -t_ppf(alpha, freedom(count, float(skew.together[m])))
                     below, above = skew.slopes(weights, float(n), metric.sign, m, alpha)
                     low = point - margin(critical, float(se[m]), below)
                     high = point + margin(critical, float(se[m]), above)
