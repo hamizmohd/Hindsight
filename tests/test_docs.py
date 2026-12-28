@@ -1,10 +1,14 @@
 """The pages stay short, their links lead somewhere, and they name the right package."""
 
 import re
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
+
+from hindsight.database import engine_of
+from hindsight.errors import ContractError
 
 ROOT = Path(__file__).parent.parent
 PAGES = sorted(
@@ -67,6 +71,13 @@ def test_install_lines_name_the_package():
         for line in re.findall(r"^.*pip install.*$", page.read_text(encoding="utf-8"), re.M):
             for wanted in re.findall(r"\bhindsight[\w-]*(?=\[| @|$)", line):
                 assert wanted == name, f"{page.name}: {line}"
+
+
+def test_the_program_names_the_right_package_too(monkeypatch):
+    monkeypatch.setitem(sys.modules, "hindsight.postgres", None)  # as if the driver were missing
+    name = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["name"]
+    with pytest.raises(ContractError, match=re.escape(f"pip install '{name}[postgres]'")):
+        engine_of("postgresql://nowhere/db")
 
 
 def test_every_page_can_be_found_from_the_readme():
