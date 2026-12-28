@@ -545,6 +545,14 @@ CASES: dict[str, World] = {
     "shop, rare conversions": Shop(20_000, 0.01, 0.015, 0.3, 3, direction=UP),
     "shop, common conversions": Shop(10_000, 0.2, 0.25, 0.3, 2, direction=UP),
     "shop, 10 groups, rare conversions": Shop(40_000, 0.02, 0.02, 0.3, 2, direction=UP, groups=10),
+    # The new action does harm (or good) only where the log rarely shows it.
+    "corner, logged 2%": Corner(0.02),
+    "corner, logged 1%": Corner(0.01),
+    "corner, logged 5%": Corner(0.05),
+    "corner, harm in every second decision": Corner(0.02, then=0.5),
+    "corner, no feature shows it": Corner(0.02, known=False),
+    "corner, sales rise there": Corner(0.02, direction=UP),
+    "corner, a named group": Corner(0.02, share=0.05, named=True),
     # Several metrics, several candidates.
     "metrics, 5 rare guardrails": Single(10_000, 0.06, yes(0.003), yes(0.013), metrics=5),
     "budget of 3, rare": Single(10_000, 0.06, yes(0.003), yes(0.013), budget=3),

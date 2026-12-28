@@ -425,6 +425,13 @@ def rollouts_of(db: Database, runs: list[str]) -> list[dict[str, Any]]:
     return [_view(db, _row(db, r["id"]), history=False) for r in ids]
 
 
+def _logged_per_unit(report: Mapping[str, Any]) -> float:
+    if not report["policy"]["columns"].get("cluster"):
+        return 1.0
+    seen = report["diagnostics"]
+    return max(1.0, float(seen["decisions"] / max(seen["independent_units"], 1)))
+
+
 def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any]) -> float:
     """Release limits are per decision, but live results are totals per unit, such as a user.
 
@@ -432,10 +439,7 @@ def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any
     pass a model that misses its target.
     """
     given = (plan or {}).get("decisions_per_unit")
-    logged = 1.0
-    if report["policy"]["columns"].get("cluster"):
-        seen = report["diagnostics"]
-        logged = max(1.0, seen["decisions"] / max(seen["independent_units"], 1))
+    logged = _logged_per_unit(report)
     if given is None:
         if not any(m["min_improvement"] for m in report["metrics"]):
             return 1.0  # 0 is 0 in any unit
@@ -490,6 +494,7 @@ def start_rollout(
         if found := never_missed_in(report, scales):  # approved before 2.9.0
             raise Conflict(f"{refusal(found)} Evaluate the model again with another limit.")
         factor = _decisions_per_unit(plan, report)
+        events = max(factor, _logged_per_unit(report))  # the plan may not say it
         # From the saved report only, so a client can say what a unit is but not set the limits.
         metrics = [
             {
@@ -498,7 +503,7 @@ def start_rollout(
                 "min_improvement": m["min_improvement"] * factor,
                 "min_improvement_per_decision": m["min_improvement"],
                 # A yes/no outcome can happen at most once per decision.
-                **({"events_per_unit": factor} if scales.get(m["name"]) == "rate" else {}),
+                **({"events_per_unit": events} if scales.get(m["name"]) == "rate" else {}),
             }
             for m in report["metrics"]
         ]

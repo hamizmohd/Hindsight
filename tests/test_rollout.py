@@ -357,6 +357,51 @@ def test_decide_itself_under_peeking_with_adaptive_stages():
     assert wrong / 200 <= 2 * PLAN.alpha
 
 
+def repeated(n, once, often, times):
+    """An arm in which some users fail once, and others `times` times."""
+    return ArmTotals(n, (float(once + often * times),), (float(once + often * times**2),))
+
+
+def test_a_user_who_fails_every_time_may_not_have_been_seen_yet():
+    # With the new model 1 user in 1,000 fails in all of 20 decisions, which is just the limit.
+    # After 3,000 users, 5% of the rollouts have not met one. All looks well then, up to 2.9.0.
+    failed = (LiveMetric("failed", -1.0, -0.02, 20.0),)
+    history = [
+        StageTotals(0.01, repeated(500, 2, 0, 20), repeated(49_500, 198, 0, 20)),
+        StageTotals(0.05, repeated(1_000, 4, 0, 20), repeated(59_000, 236, 0, 20)),
+        StageTotals(0.25, repeated(1_500, 6, 0, 20), repeated(60_500, 242, 0, 20)),
+        StageTotals(0.5, repeated(3_000, 12, 0, 20), repeated(62_000, 248, 0, 20)),
+    ]
+    decision = decide(PLAN, failed, history)
+    assert decision.action is Action.HOLD
+    assert decision.metrics[0].outcome == "uncertain"
+    # Among 30,000 users somebody would have been seen.
+    history[-1] = StageTotals(0.5, repeated(30_000, 120, 0, 20), repeated(89_000, 356, 0, 20))
+    assert decide(PLAN, failed, history).action is Action.COMPLETE
+
+
+def test_repeated_failures_at_the_limit_rarely_complete():
+    failed, wrong = (LiveMetric("failed", -1.0, -0.02, 20.0),), 0
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        total, history, stage = np.zeros((2, 3)), [], 0
+        for _look in range(100):
+            new = int(rng.binomial(1000, PLAN.stages[stage]))
+            for i, n in enumerate((new, 1000 - new)):
+                often = rng.binomial(n, 0.001) if i == 0 else 0
+                once = rng.binomial(n, 0.004)
+                total[i] += n, once + 20 * often, once + 400 * often
+            arms = [ArmTotals(int(n), (t,), (q,)) for n, t, q in total]
+            history = [*history[:stage], StageTotals(PLAN.stages[stage], *arms)]
+            action = decide(PLAN, failed, history).action
+            if action is Action.COMPLETE:
+                wrong += 1
+                break
+            if action is Action.ADVANCE:
+                stage += 1
+    assert wrong <= 3  # 5%. It was 11 up to 2.9.0
+
+
 def test_real_harm_is_caught():
     _, _, high, ready = peek(0.03, 0.05, 0.05, 500, 200, 1000, 13)
     assert (ready & (high < 0)).any(axis=1).mean() > 0.99

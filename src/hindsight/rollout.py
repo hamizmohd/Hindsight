@@ -75,6 +75,19 @@ Quiet metrics
     differ from the unit counts, which the ratio of the extreme weights covers. This bound can only
     pass a metric, never fail it, and spends a tenth of its ``alpha``.
 
+Units with several events
+    A user who meets 20 decisions can fail 20 times. If that happens to 1 user in 1,000, the first
+    few thousand may show none of them, and the variance looks as small as if there were none. So
+    the lower bound of a metric with yes/no events also covers a user who has not been seen yet.
+    With ``L`` for ``(1 + r / W) log((1 + W / r) / (2 a)^2)`` it is the ``d`` that solves ::
+
+        d^2 = L (V / W^2 + s d),   s = the third over the second moment of what one unit adds
+
+    ``s`` is taken as if ``L`` more users had been seen whose every decision went wrong. This is
+    the same idea as in ``skew.py``. Without it, 14% of such models at their limit completed.
+    The upper bound, which rolls back, stays as it is. If every unit has one decision, so does the
+    lower one. See ``benchmarks/rollout_repeats.py``.
+
 Sample ratio mismatch
     Exact and valid at every sample size: a Beta mixture likelihood ratio against the known share
     in each stage (Lindon and Malek, arXiv 2011.03567), multiplied over stages. By Ville's
@@ -357,13 +370,21 @@ def _tuning(plan: RolloutPlan, alpha: float | None = None) -> float:
 
 
 def _sequence(
-    counts: Float, totals: Float, squares: Float, r: float, alphas: tuple[float, float]
+    counts: Float,
+    totals: Float,
+    squares: Float,
+    r: float,
+    alphas: tuple[float, float],
+    lumps: tuple[int, float] | None = None,
 ) -> tuple[Float, Float, Float, NDArray[np.bool_]]:
     """One metric. Inputs are per stage, shape (arm, ..., stage), arm 0 the candidate.
 
     ``alphas`` are the one-sided errors of the lower and upper bound. Returns estimate, low, high
     (NaN while undefined) and whether there is enough data to act. Vectorised over the middle axes
     so that the calibration benchmark runs exactly this code.
+
+    ``lumps`` are the arm in which events are bad for the candidate, and how many of them one unit
+    can have. See "Units with several events" above.
     """
     n_c, n_t = counts
     used = (n_c > 0) & (n_t > 0)  # a stage with one empty arm offers no comparison
@@ -385,9 +406,19 @@ def _sequence(
 
     known = (w > 0) & (v > 0)
     safe = np.where(known, w, 1.0)
-    halves = [
-        np.sqrt(v * (1 + r / safe) * np.log((1 + safe / r) / (2 * a) ** 2)) / safe for a in alphas
-    ]
+    squared = [(1 + r / safe) * np.log((1 + safe / r) / (2 * a) ** 2) for a in alphas]
+    halves = [np.sqrt(v * k) / safe for k in squared]
+    if lumps is not None:
+        arm, size = lumps
+        seen = _divide(squares.sum(axis=(0, -1)), np.abs(totals.sum(axis=(0, -1))))
+        # How far one unit moves the estimate per event, at the stage where that is most.
+        reach = _divide(counts[1 - arm], n).max(axis=-1) / safe
+        spread, k = v / safe**2, squared[0]
+        one = np.maximum(size, seen) * reach
+        slope = _divide(seen * reach * spread + k * one**3, spread + k * one**2)
+        half = k * slope / 2
+        wider = half + np.sqrt(half**2 + k * spread)
+        halves[0] = np.where(np.maximum(size, seen) > 1 + 1e-9, wider, halves[0])
     estimate = np.where(known, estimate, np.nan)
 
     total, square = totals.sum(axis=(0, -1)), squares.sum(axis=(0, -1))
@@ -513,6 +544,9 @@ def judge_metrics(
                 alpha * (1 if metric.events_per_unit is None else 1 - _QUIET),
                 harm_alpha / len(metrics),
             ),
+            None
+            if metric.events_per_unit is None
+            else (0 if metric.sign < 0 else 1, metric.events_per_unit),
         )
         outcome = "uncertain"
         # Harm needs only the unit floor. Next to a large healthy arm, the expected number of
