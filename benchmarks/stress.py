@@ -418,7 +418,7 @@ def _read(report: dict[str, Any]) -> tuple[bool, bool, bool]:
     return report["verdict"] == "approve", report["verdict"] == "block", sound
 
 
-World = Single | Pair | Lists | Numbers | Shop
+World = Single | Corner | Pair | Lists | Numbers | Shop
 
 
 def money(rate: float, spread: float) -> Outcome:
