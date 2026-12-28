@@ -30,7 +30,8 @@ It is free and runs on your own machine, without an account or API key. Your dat
 ## One example
 
 ZOZOTOWN, a fashion site, ran two recommendation policies side by side and published the logs. From the random policy's
-log, Hindsight predicted the click rate of the other:
+log, Hindsight predicted the click rate of the other. That other policy kept changing, so its probabilities were rebuilt
+from its own display log: each item's share of what it had shown in the hour before.
 
 | Campaign | Random policy | Predicted | What really happened | Verdict |
 |---|---|---|---|---|

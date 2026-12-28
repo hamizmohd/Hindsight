@@ -115,4 +115,5 @@ def test_advice_to_judge_a_changed_model_says_on_which_decisions():
         text = (STATIC.parent / name).read_text("utf-8")
         for asks in ("valuate a better model", "valuate a newer model"):
             for after in text.split(asks)[1:]:
-                assert "did not learn from" in " ".join(after[:90].replace('"', " ").split()), (name, asks)
+                words = " ".join(after[:90].replace('"', " ").split())
+                assert "did not learn from" in words, (name, asks)

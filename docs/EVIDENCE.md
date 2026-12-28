@@ -6,7 +6,9 @@ for each and has the details, including what went wrong on the way.
 ## On a real shop
 
 ZOZOTOWN, a fashion site, ran two recommendation policies side by side and published the logs. The table is in the
-[README](../README.md#one-example): in all three campaigns the real improvement fell inside the predicted interval.
+[README](../README.md#one-example): in all three campaigns the real improvement fell inside the predicted interval. The
+probabilities of the policy that was judged were rebuilt from its own display log, by the hour before each decision. So
+this shows that the method works, and not that such a rebuilt log is as good as logged probabilities.
 
 In the opposite direction, with up to 12.4 million decisions, the estimates were also within 1.6 standard errors of the
 truth, but the gate gave no verdict: some items were shown 5% to 36% less often than the logged probabilities said.

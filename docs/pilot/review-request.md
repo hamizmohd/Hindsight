@@ -31,7 +31,7 @@ once. The details are in [DESIGN.md](../DESIGN.md#uncertainty).
 
 **We know where the first two rows fail.** If costs or revenue are larger, or vary more, under an action that the log
 rarely shows, verdicts in our simulations were wrong far more often than 5%: approved for costs, blocked for revenue.
-Yes/no results showed no such problem. The measured rates are under [Known limits](../DESIGN.md#known-limits).
+The measured rates are under [Known limits](../DESIGN.md#known-limits).
 
 The conditions: the logged probabilities are the ones really used. Every action the new model may take had a chance in
 the log. Users do not influence each other. Nobody gets around the budget. The future resembles the log. An approval

@@ -62,7 +62,7 @@ What was wrong, and who is affected:
   error looks in a lucky log. Some sound models need more data for an approval, above all when a few costs are huge.
 - **This is not solved for every log with costs or revenue.** In 8 of 98 hard cases, 11% to 20% of the verdicts are
   still wrong, because amounts are larger, or vary more, under an action that the log rarely shows. Log such an action
-  more often before you judge it, or set a stricter limit. No such case was found with yes/no results.
+  more often before you judge it, or set a stricter limit. (Yes/no results have the same problem, see 2.10.0.)
 - **`hindsight compare` could name a lucky model the winner.** With rare failures this happened in about 7% of logs
   between two equal models. It is now 2%.
 - **Sound models were blocked because of rare successes.** With 20 groups and rare conversions, this happened in half

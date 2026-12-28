@@ -129,6 +129,7 @@ v1 databases must open and migrate (`PRAGMA user_version`).
 |---|---|---|
 | GET /api/me | viewer | `{"name","role","version","auth_required"}` |
 | GET, POST /api/projects | viewer, admin | `{"slug","name","created_at","evaluations","approved","blocked","refused"}` |
+| PATCH /api/projects/{slug} | admin | `{"approvals_needed","rollout_bounds"}`, either or both; bounds of null are the default |
 | GET /api/evaluations?project=&verdict=&q=&limit=&before= | viewer | newest first; rows `{"id","seq","created_at","origin","project","name","status","verdict","actor","primary"}`; `primary` is `{"name","estimate","low","high","min_improvement"}` or null; `before` is a seq |
 | POST /api/evaluations | submitter | multipart as v1 plus optional form field `project` |
 | POST /api/demo/{scenario}?project= | submitter | |
@@ -150,7 +151,8 @@ v1 databases must open and migrate (`PRAGMA user_version`).
 | POST /api/rollouts/{id}/routers | router | `{"router","state","share","candidate","control","without_id","max_age","name","leaving"}`, requests since its last change; answers `{"id","state","stage","traffic_share"}` |
 | POST /api/rollouts/{id}/router-checked | submitter | none; a person confirms that a stopped model gets no traffic |
 | POST /api/rollouts/{id}/simulate | submitter | demo evaluations only: `{"effect":"good"|"harmful"}` adds one realistic increment |
-| GET /api/keys, POST /api/keys, DELETE /api/keys/{id} | admin | POST returns `secret` once |
+| GET /api/keys, POST /api/keys, DELETE /api/keys/{id} | admin | `kind` is `person` or `service`; POST returns `secret` once |
+| POST /api/keys/{id}/kind | admin | says once whose a key from before 2.10.0 is |
 | GET /api/audit?limit=&before=, GET /api/audit/verify?max_age= | viewer | events `{"seq","at","actor","action","subject","detail","hash"}` |
 
 Rollout: `{"id","evaluation_id","project","name","state":"running|rolled_back|completed|aborted",
@@ -159,7 +161,7 @@ Rollout: `{"id","evaluation_id","project","name","state":"running|rolled_back|co
 A ROLLBACK decision is final, and `traffic_share` becomes 0 at once so callers can poll it.
 COMPLETE sets it to 1. Hindsight advises and records; the caller's router moves traffic.
 
-CLI: `evaluate --project --report out.html`, `keys create|list|revoke`, `audit verify`,
+CLI: `evaluate --project --report out.html`, `keys create|list|kind|revoke`, `audit verify`,
 `rollout start|observe|status|advance|abort`. Exit codes stay as v1; `rollout status` exits 0 for
 running or completed, and 1 for rolled back or aborted.
 

@@ -582,7 +582,15 @@ The number of earlier candidates is taken from the record: only the server's aud
 Every event stores a hash of itself and of the event before it. `hindsight audit verify` finds edits,
 insertions and deletions, and also compares saved verdicts, reports, keys and rollouts with what the
 events recorded. Rollout totals are recalculated from the recorded observations. It cannot detect
-someone who rewrites the whole database consistently: for that, copy the latest hash somewhere else.
+someone who rewrites the whole database consistently: for that, copy the newest hash, which it prints, somewhere else.
+
+- **Secrets of keys** are only stored as a digest. The events hold a digest of that digest, so a swapped secret shows.
+- **Failed calls to the new model** are reported every few seconds, which is too often for an event each. Every
+  decision of the rollout records their number so far. It can only grow, and a checksum covers what came since then.
+  Whoever knows how that checksum is made can still lower the number to the last recorded one without being noticed.
+- **From an older database**, the upgrade to 2.10.0 records the secrets, the times of evaluations and the failed calls
+  as it finds them. It cannot say whether they had been edited before that.
+- Not covered: the error text of a failed evaluation, and the time of an approval.
 
 ## Approvals
 
@@ -590,10 +598,13 @@ A verdict says that the numbers are good enough. Whether to act on them can need
 
 - The number is a setting of the project, which only admins change. It applies to every model that has not started
   its rollout yet.
-- Only a personal access key or a company account counts. `local`, `cli` and the shared token are open to several
-  people.
+- Only the access key of a person or a company account counts. `local`, `cli`, the shared token and the key of a program
+  are open to several people. Whose a key is, an admin says when creating it, or once for a key from before 2.10.0.
 - If a model was submitted under one of those names, one more approval is needed, since an approver may have been the
   submitter.
+- An approver agrees to a rollout within the project's limits: the largest first step, the fewest users in each group
+  per step, the largest alpha and the largest share of failed calls. They are kept with the approval. A plan must fit the
+  limits of today and those of every approval that counts.
 - A re-check has two submitters: who submitted the model at first, and who sent the newer log. Neither can approve it.
   If one of them is not known, as with logs from the folder, one more approval is needed instead, and all approvals
   count. That makes up for one submitter, not for two: if the known one and the unknown one are different people and both
@@ -601,10 +612,10 @@ A verdict says that the numbers are good enough. Whether to act on them can need
   takes two different people.
 - Approvals of a revoked key or a blocked person do not count. The check, the start of the rollout and its audit event
   are one transaction, and the event names the approvers.
-- The setting is refused if too few people have a key or have signed in to ever meet it. Demos are exempt, as they move
-  no traffic.
+- The setting is refused if too few people have a key of their own or have signed in to ever meet it. Demos are exempt,
+  as they move no traffic.
 
-What it cannot stop: one person who holds two keys, an admin who turns the setting off (the audit trail shows it), a
+What it cannot stop: one person who holds two keys, an admin who calls the key of a program a person's, an admin who turns the setting off (the audit trail shows it), a
 model submitted to a project that asks for less, or someone who can write to the database file. On a computer
 without `HINDSIGHT_TOKEN` or company sign-in, every local user is an admin, so set a token first.
 
@@ -659,8 +670,8 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
 - **Costs or revenue that are larger, or differ more, under a new action than elsewhere.** If that action was rarely
   logged, a lucky log shows none of its largest amounts, and little hints at them. In the eight cases measured, up to
   about 360 amounts were seen under the new action, and a model exactly at its limit was judged wrongly in 11% to 20% of
-  5,000 logs instead of 5%: approved for costs, blocked for revenue. Yes/no results showed no such problem. Log such an
-  action more often before you judge it, or set a stricter limit for the metric.
+  5,000 logs instead of 5%: approved for costs, blocked for revenue. Log such an action more often before you judge it,
+  or set a stricter limit for the metric.
   The report warns if the actions that the new model prefers have fewer than 500 amounts each and get at least a tenth
   of the changed decisions together (`src/hindsight/amounts.py`). An amount is a result other than 0 and other than the
   metric's most frequent one. In 300 logs of each case, the warning appeared in 100% of the logs of the eight bad

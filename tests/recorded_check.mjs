@@ -5,15 +5,22 @@ import vm from "node:vm";
 
 const site = process.argv[2];
 const text = await readFile(`${site}/recording.json`, "utf8");
-const page = { URL, URLSearchParams, Response, Date: class extends Date {}, addEventListener() {},
+const note = { dataset: { only: "#/rollouts/x" } }, heard = {}; // a note for one page only
+const page = { URL, URLSearchParams, Response, Date: class extends Date {}, addEventListener(name, act) { heard[name] = act; },
   location: { href: "https://someone.github.io/Hindsight/#/", hash: "" },
-  document: { documentElement: { classList: { toggle() {} } } } };
+  document: { documentElement: { classList: { toggle() {} } }, querySelectorAll: () => [note] } };
 page.window = page;
 page.fetch = async (address) => {
   assert.equal(String(address), "recording.json", "only the recording may be fetched");
   return new Response(text);
 };
 vm.runInNewContext(await readFile(`${site}/static/recorded.js`, "utf8"), page);
+
+assert.equal(note.hidden, true);
+page.location.hash = "#/rollouts/x";
+heard.hashchange();
+assert.equal(note.hidden, false);
+page.location.hash = "";
 
 async function ask(path, status = 200, options) {
   const answer = await page.fetch(path, options);

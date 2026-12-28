@@ -42,11 +42,18 @@ INTRO = """\
   <p><strong>This is a recorded example with simulated customers.</strong>
   <span class="only-first">Hindsight judges a new pricing, offer or ranking model from
   decisions you already logged, before any customer sees it. Then it watches the rollout.</span></p>
+  <p class="only-first"><strong>Your log must fit:</strong> the old system must have made its
+  choices partly at random, and logged the probability of each choice. Without that, Hindsight
+  gives no verdict.</p>
+  <p data-only="#/rollouts/{stopped}"><strong>The harm in this rollout was added on
+  purpose.</strong>
+  The simulated customers did well in the first two steps. From the third step on, the new model
+  was made to harm them, to show how Hindsight stops a rollout.</p>
   <ul class="only-first">
     <li><a href="#/evaluations/{better}">A model that may ship</a></li>
     <li><a href="#/evaluations/{hidden-harm}">Harm that the average hides</a></li>
     <li><a href="#/evaluations/{broken-logging}">A log that cannot be trusted</a></li>
-    <li><a href="#/rollouts/{stopped}">A rollout that stopped itself</a></li>
+    <li><a href="#/rollouts/{stopped}">A rollout that stopped itself, after we added harm</a></li>
   </ul>
   <div><a class="button primary small" href="{repository}">Get Hindsight, free</a></div>
 </aside>
@@ -112,6 +119,7 @@ class Recorder:
             if said and said["action"] == "advance" and said["stage"] == view["stage"]:
                 self.do(f"/api/rollouts/{rollout}/advance")
                 continue
+            # The page says that this was done on purpose, and from which step on.
             harmful = end == "rolled_back" and view["stage"] >= 2
             effect = "harmful" if harmful else "good"
             self.do(f"/api/rollouts/{rollout}/simulate", {"effect": effect})

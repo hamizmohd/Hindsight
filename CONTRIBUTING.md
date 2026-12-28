@@ -65,6 +65,7 @@ Your change is published under the [MIT licence](LICENSE).
 | `following.py` | whether the routers followed a stop |
 | `flags.py`, `models.py` | answers for flag tools; the page of one model |
 | `store.py`, `audit.py`, `auth.py` | history, budget, audit trail, keys |
+| `bounds.py` | how bold the plan of a rollout may be |
 | `database.py`, `postgres.py` | the two places data can live, behind one interface |
 | `moving.py` | copies everything to another database, and checks the copy |
 | `rechecks.py` | the same model judged again on newer logs, within one error budget |

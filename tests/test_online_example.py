@@ -53,6 +53,16 @@ def test_its_links_open_the_right_reports_in_every_recording(site):
     assert found[build.stable("stopped")]["state"] == "rolled_back"
 
 
+def test_it_says_what_was_done_on_purpose_and_what_a_log_needs(site):
+    page = " ".join((site / "index.html").read_text(encoding="utf-8").split())
+    (only,) = re.findall(r'data-only="([^"]+)">(.*?)</p>', page)
+    assert only[0] == f"#/rollouts/{build.stable('stopped')}" and "added on purpose" in only[1]
+    assert "partly at random" in page and "the probability of each choice" in page
+    history = json.loads((site / "recording.json").read_text(encoding="utf-8"))["answers"]
+    stopped = history[f"/api/rollouts/{build.stable('stopped')}"]["body"]
+    assert stopped["stage"] == 2  # the third step, where the page says that the harm began
+
+
 def test_nothing_private_is_published(site):
     text = (site / "recording.json").read_text(encoding="utf-8")
     assert "hsk_" not in text
