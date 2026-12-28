@@ -248,11 +248,12 @@ def _add_fallbacks(db: Database, row: Row, report: Report, old: Row | None) -> N
         return
     requests, answered, mute = _known(report)
     if old and (old["state"], old["share"]) == (report.state, report.share):
+        if report.candidate < old["candidate"]:
+            return  # sent before the last one. Who begins to count anew has said "unknown" first
         seen = _known(Report(**_fields(old)))
-        if report.candidate >= old["candidate"]:  # else it began to count anew
-            requests, answered, mute = (
-                max(new - was, 0) for new, was in zip((requests, answered, mute), seen, strict=True)
-            )
+        requests, answered, mute = (
+            max(new - was, 0) for new, was in zip((requests, answered, mute), seen, strict=True)
+        )
     if not requests and not answered and not mute:
         return
     clock, key = datetime.now(UTC), (row["id"], at[0])

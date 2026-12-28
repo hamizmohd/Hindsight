@@ -165,6 +165,7 @@ def _view(db: Database, row: Row) -> dict[str, Any]:
     ).fetchall()
     names = ("id", "evaluation_id", "project", "name", "folder", "every_days", "created_at")
     judged = next((c for c in checks if c["verdict"]), None)
+    first = db.execute("SELECT * FROM evaluations WHERE id = ?", (row["evaluation_id"],)).fetchone()
     return {
         **{k: row[k] for k in names},
         "by": row["actor"],
@@ -173,6 +174,8 @@ def _view(db: Database, row: Row) -> dict[str, Any]:
         "due_at": None if row["stopped_at"] else _due(db, row).isoformat(timespec="seconds"),
         "simulatable": row["origin"] == "demo" and not row["stopped_at"],
         "verdict": judged and judged["verdict"],
+        # The newest result can be about an old log, and then it does not lift a block.
+        "blocked_by": None if row["stopped_at"] else newer_block(db, first),
         "checks": [
             {
                 **{k: c[k] for k in ("id", "created_at", "batch", "look", "status", "verdict")},
@@ -283,44 +286,47 @@ def refuse(store: Store, batch: Batch, error: str) -> None:
         )
 
 
-def _copies(db: Database, evaluation: Row) -> list[Row]:
-    """This evaluation and all others of the same model on the same log, oldest first."""
-    return db.execute(
-        "SELECT id, seq, recheck_id, logs_fingerprint, candidate_sha256, origin "
-        "FROM evaluations WHERE verdict IS NOT NULL AND (id = ? "
-        "OR (logs_fingerprint = ? AND candidate_sha256 = ? AND origin != 'demo' "
-        "AND ? != 'demo')) ORDER BY seq",  # every demo of a kind has the same log
-        (
-            evaluation["id"],
-            evaluation["logs_fingerprint"],
-            evaluation["candidate_sha256"],
-            evaluation["origin"],
-        ),
-    ).fetchall()
-
-
-def _same_model(db: Database, evaluation: Row) -> dict[str, int]:
-    """Every evaluation known to be of this model: on the same log, or in a series with it.
-
-    With each comes the place of the first evaluation of its log. That is how old the log is here,
-    however often it is judged later.
-    """
-    found: dict[str, int] = {}
+def _same_model(db: Database, evaluation: Row) -> list[Row]:
+    """Every verdict known to be about this model: on the same log and candidate file, or in a
+    series with it."""
+    # Without the reports, which are large: a model may have hundreds of re-checks.
+    columns = (
+        "SELECT id, seq, origin, logs_fingerprint, candidate_sha256, recheck_id, batch, verdict, "
+        "created_at FROM evaluations WHERE verdict IS NOT NULL AND "
+    )
+    # Every demo of a kind has the same log.
+    copies = (
+        "(id = ? OR (logs_fingerprint = ? AND candidate_sha256 = ? AND origin != 'demo' "
+        "AND ? != 'demo'))"
+    )
+    series = (
+        "(id IN (SELECT evaluation_id FROM rechecks WHERE id = ?) "
+        "OR recheck_id IN (SELECT id FROM rechecks WHERE evaluation_id = ?))"
+    )
+    found: dict[str, Row] = {}
     waiting = [evaluation]
     while waiting:
-        copies = _copies(db, waiting.pop())
-        for row in copies:
-            if row["id"] in found:
-                continue
-            found[row["id"]] = copies[0]["seq"]
-            waiting += db.execute(
-                "SELECT id, recheck_id, logs_fingerprint, candidate_sha256, origin "
-                "FROM evaluations WHERE verdict IS NOT NULL AND (id IN "
-                "(SELECT evaluation_id FROM rechecks WHERE id = ?) OR recheck_id IN "
-                "(SELECT id FROM rechecks WHERE evaluation_id = ?))",
-                (row["recheck_id"], row["id"]),
-            ).fetchall()
-    return found
+        run = waiting.pop()
+        same = (run["id"], run["logs_fingerprint"], run["candidate_sha256"], run["origin"])
+        for row in db.execute(columns + copies, same).fetchall():
+            if row["id"] not in found:
+                found[row["id"]] = row
+                linked = (row["recheck_id"], row["id"])
+                waiting += db.execute(columns + series, linked).fetchall()
+    return list(found.values())
+
+
+def _first_use(db: Database, evaluation: Row) -> Row:
+    """The first evaluation of this log, of whichever model. That is how old the log is here.
+
+    The candidate file must not matter: the same probabilities exported again have other bytes.
+    """
+    row: Row = db.execute(
+        "SELECT id, seq FROM evaluations WHERE id = ? OR (logs_fingerprint = ? "
+        "AND verdict IS NOT NULL AND origin != 'demo' AND ? != 'demo') ORDER BY seq LIMIT 1",
+        (evaluation["id"], evaluation["logs_fingerprint"], evaluation["origin"]),
+    ).fetchone()
+    return row
 
 
 def live_harm(db: Database, evaluation: Row) -> dict[str, Any] | None:
@@ -329,25 +335,23 @@ def live_harm(db: Database, evaluation: Row) -> dict[str, Any] | None:
     Live traffic showed what the log did not, so the same log cannot approve the model again. The
     order comes from the audit trail, because clocks of several servers can differ.
     """
-    known = [
-        db.execute(
-            "SELECT MIN(seq) FROM events WHERE subject = ? AND action = 'evaluation.started'",
-            (row["id"],),
-        ).fetchone()[0]
-        or 0  # from version 1, which kept no events
-        for row in _copies(db, evaluation)
-    ]
     found = [
         row
         for run in _same_model(db, evaluation)
         for row in db.execute(
             "SELECT r.id, e.at, e.seq FROM rollouts r JOIN events e ON e.subject = r.id "
             "WHERE r.evaluation_id = ? AND e.action = 'rollout.rolled_back'",
-            (run,),
+            (run["id"],),
         )
     ]
-    newest = max(found, key=lambda row: row["seq"], default=None)
-    if newest is None or min(known, default=0) > newest["seq"]:
+    if not found:
+        return None
+    newest = max(found, key=lambda row: row["seq"])
+    known = db.execute(
+        "SELECT MIN(seq) FROM events WHERE subject = ? AND action = 'evaluation.started'",
+        (_first_use(db, evaluation)["id"],),
+    ).fetchone()[0]
+    if known and known > newest["seq"]:  # version 1 kept no events, so its logs are older
         return None
     return {"id": newest["id"], "at": newest["at"]}
 
@@ -358,19 +362,21 @@ def newer_block(db: Database, evaluation: Row) -> dict[str, Any] | None:
     A re-check that could not tell does not lift a block. Nor does judging a log once more that was
     known before the block, also not in another series: a log is as old as its first evaluation.
     """
-    known = _same_model(db, evaluation)
-    newest: tuple[int, bool, Row] | None = None
-    for run, first in known.items():
-        row = db.execute(
-            "SELECT id, batch, verdict, created_at FROM evaluations "
-            "WHERE id = ? AND recheck_id IS NOT NULL AND verdict IN ('approve', 'block')",
-            (run,),
-        ).fetchone()
-        if row and (newest is None or (first, row["verdict"] == "block") > newest[:2]):
-            newest = first, row["verdict"] == "block", row
-    if newest is None or not newest[1] or newest[0] < known[evaluation["id"]]:
+    model = _same_model(db, evaluation)
+    begun: dict[str, int] = {}  # when this model was first judged on each log
+    for row in model:
+        log = row["logs_fingerprint"]
+        begun[log] = min(row["seq"], begun.get(log, row["seq"]))
+    rechecked = [row for row in model if row["recheck_id"]]
+    blocks = [row for row in rechecked if row["verdict"] == "block"]
+    if not blocks:
         return None
-    return {k: newest[2][k] for k in ("id", "batch", "verdict", "created_at")}
+    newest = max(blocks, key=lambda row: (begun[row["logs_fingerprint"]], row["seq"]))
+    since = begun[newest["logs_fingerprint"]]
+    for row in [evaluation, *(r for r in rechecked if r["verdict"] == "approve")]:
+        if row["seq"] > since and _first_use(db, row)["seq"] > since:
+            return None
+    return {k: newest[k] for k in ("id", "batch", "verdict", "created_at")}
 
 
 def about(store: Store, run: str) -> dict[str, Any] | None:

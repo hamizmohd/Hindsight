@@ -22,7 +22,8 @@ What was wrong, and who is affected:
 - **Sound models were blocked because of rare successes.** With 20 groups and rare conversions, this happened in half
   of the logs.
 - **`hindsight check` promised too much.** It says which effect would pass in 80% of the logs, but with 0.5% failures
-  as few as 26% passed. Now about 80% do. It names larger effects than before, and asks for more decisions.
+  and half of the decisions changed, only 26% passed. Now about 80% do. It names larger effects than before, and asks
+  for more decisions.
 - **A rollout went on although the new model could not be reached.** The current model answered instead, so a dead
   model looked fine. This affects everyone who uses `hindsight route` or the nginx settings. A rollout now neither
   advances nor completes while more than 5% of the requests to the new model fail (`max_fallback_share`). An alert
@@ -34,7 +35,9 @@ What was wrong, and who is affected:
 - **A scheduled re-check could lift a block by mistake.** If a re-check blocked a model, and the next one had too
   little evidence, the older approval counted again and a new rollout could start. Judging an old log again had the
   same effect, also after the re-checks were stopped and started again. The block now stays until a newer log approves
-  the model. If you use the folder for re-checks, look at models that were blocked there and have a rollout.
+  the model. A log is as old as its first evaluation, also if that was for another model or if the new model's
+  probabilities were exported again. If you use the folder for re-checks, look at models that were blocked there and
+  have a rollout.
 - **A model that did harm on live traffic could go live again without new evidence.** After a rollback, judging it on
   the same log once more gave a new approval, and a new rollout could start. It now needs an approval on a log that was
   first judged after the rollback. This also holds for rollbacks from before the upgrade. A rollout that a person

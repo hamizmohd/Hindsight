@@ -91,6 +91,7 @@ def story(store: Store, project: str, name: str) -> dict[str, Any]:
         runs = [r["id"] for r in rows]
         rollouts = service.rollouts_of(db, runs)
         series = rechecks.of_model(db, project, name)
+        newest = db.execute("SELECT * FROM evaluations WHERE id = ?", (runs[0],)).fetchone()
         return {
             "project": project,
             "name": name,
@@ -105,6 +106,10 @@ def story(store: Store, project: str, name: str) -> dict[str, Any]:
             ],
             "rollouts": rollouts,
             "rechecks": series,
+            # An approval at the top of the page must not hide that it cannot be used.
+            "blocked_by": (
+                rechecks.newer_block(db, newest) if newest["verdict"] == "approve" else None
+            ),
             "rules": _rules(rows[::-1]),
             "timeline": _timeline(db, runs + [r["id"] for r in rollouts + series]),
         }

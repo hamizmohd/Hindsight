@@ -5,11 +5,15 @@ import os
 import shutil
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+import pyarrow.csv
+import pyarrow.parquet
 import pytest
 from fastapi.testclient import TestClient
+from test_kits import needs_node, node
 
-from hindsight import api, approvals, rechecks, service
+from hindsight import api, approvals, models, rechecks, service
 from hindsight.alerts import ACTIONS, Alerts
 from hindsight.api import create_app
 from hindsight.cli import main
@@ -210,6 +214,64 @@ def test_a_block_counts_in_every_series_of_the_model(store, files, series):
             service.start_rollout(store, run, {"decisions_per_unit": 3}, "ana")
 
 
+@pytest.fixture
+def exported_again(files, tmp_path):
+    """The old log with the same probabilities, saved in another format."""
+    logs, candidate = files["good"]
+    other = tmp_path / "candidate.parquet"
+    pyarrow.parquet.write_table(pyarrow.csv.read_csv(candidate), other)
+    return {**files, "good": (logs, other)}
+
+
+def test_an_old_log_with_a_new_candidate_file_does_not_lift_a_block(
+    store, files, series, exported_again
+):
+    again(store, files, series, "good")
+    again(store, files, series, "aged")
+    second = restart(store, series)
+    copy, report = again(store, exported_again, second, "good")
+    assert report["verdict"] == "approve"
+    for run in (series["evaluation_id"], copy):
+        with pytest.raises(Conflict, match="re-check 'aged' blocked"):
+            service.start_rollout(store, run, {"decisions_per_unit": 3}, "ana")
+    seen = rechecks.one(store, second["id"])  # what the page of the model shows
+    assert (seen["verdict"], seen["blocked_by"]["batch"]) == ("approve", "aged")
+    assert models.story(store, "default", TITLE)["blocked_by"]["batch"] == "aged"
+    again(store, files, second, "good2")
+    assert rechecks.one(store, second["id"])["blocked_by"] is None
+    assert models.story(store, "default", TITLE)["blocked_by"] is None
+    assert service.start_rollout(store, copy, {"decisions_per_unit": 3}, "ana")
+
+
+def test_a_copy_without_a_verdict_can_be_looked_at(store, files, series):
+    again(store, files, series, "aged")
+    job = service.prepare(store, *files["aged"], files["policy"], "api")
+    assert rechecks.about(store, job.run)["blocked_by"]["batch"] == "aged"
+    store.fail(job.run, "broken")
+    assert rechecks.about(store, job.run)["blocked_by"]["batch"] == "aged"
+
+
+STATIC = Path(rechecks.__file__).parent / "static"
+
+
+@needs_node
+def test_the_page_does_not_call_a_blocked_model_fine(tmp_path):
+    program = tmp_path / "page.mjs"
+    program.write_text(
+        "import { standing } from './rechecks.js';\n"
+        "const c = { verdict: 'approve', checks: [], problems: [] };\n"
+        "const blocked = { ...c, blocked_by: { batch: 'aged' } };\n"
+        "const unsure = { ...blocked, verdict: 'insufficient_evidence' };\n"
+        "console.log(JSON.stringify([c, blocked, unsure].map((s) => standing(s)[1])));\n",
+        encoding="utf-8",
+    )
+    for name in STATIC.glob("*.js"):  # Node reads them as modules only next to such a file
+        shutil.copy(name, tmp_path)
+    (tmp_path / "package.json").write_text('{"type": "module"}')
+    fine, *others = json.loads(node(program))
+    assert fine == "Still passes on newer logs" and others == ["Still blocked"] * 2
+
+
 PLAN = {"decisions_per_unit": 3, "stages": [0.5]}
 AFTER_HARM = "rolled back on live traffic"
 
@@ -263,6 +325,14 @@ def test_a_log_from_before_the_harm_is_not_newer(store, files, series):
     harm(store, rollout)
     refused_after_harm(store, good)
     refused_after_harm(store, judge(store, files, "good")[0])
+
+
+def test_a_new_candidate_file_does_not_make_the_log_newer(store, files, series, exported_again):
+    good, _ = again(store, files, series, "good")
+    harm(store, roll_out(store, good))
+    copy, report = again(store, exported_again, restart(store, series), "good")
+    assert report["verdict"] == "approve"
+    refused_after_harm(store, copy)
 
 
 def test_harm_after_the_newest_approval_counts_again(store, files, series):
