@@ -102,9 +102,9 @@ class Weights:
     square: Float  # sums of (x u)^2, one per metric
     cube: Float  # sums of (x u)^3
     largest: float  # the largest x
-    # The same for the other side, when two candidates are compared. For a single one it is 0: what
-    # it avoids has an x of at least -1 and was logged often, so nothing of it is easily missed.
-    other: float = 0.0
+    # The same for the other side, when two candidates are compared. A single one has none: what it
+    # avoids has an x of at least -1 and was logged often, so nothing of it is easily missed.
+    other: float | None = None
 
     @staticmethod
     def of(shifted: Float, mean: Float, largest: float) -> Weights:
@@ -127,8 +127,9 @@ class Weights:
         """
         if sign < 0:
             high, low = low, high
-        one, two = self.largest * high, self.other * low
-        size, which = max(one, two), high if one > two else low if two > one else max(high, low)
+        size, which = self.largest * high, high
+        if self.other is not None and (opposite := self.other * low) >= size:
+            size, which = opposite, low if opposite > size else max(high, low)
         square = float(self.square[metric]) + events * size**2
         cube = sign * float(self.cube[metric]) + events * size**3
         return (cube / square if square > 0 else 0.0), which
