@@ -20,7 +20,7 @@ def store(tmp_path):
         ("cy", "admin"),
         ("vi", "viewer"),
     ):
-        store.keys[name] = create_key(store, name, role, "cli")
+        store.keys[name] = create_key(store, name, role, "cli", "person")
     store.set_approvals("default", 1, "cy")
     return store
 

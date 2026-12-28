@@ -19,6 +19,7 @@ from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from .audit import counted, fallback_seal
 from .database import Database, Row
 from .rollout import Fallbacks, RolloutPlan
 from .store import Conflict, Store, add_event, now
@@ -177,6 +178,12 @@ def fallbacks(db: Database, rollout_id: str, stage: int) -> Fallbacks | None:
     return Fallbacks(row["requests"], row["answered"], recent)
 
 
+def recorded(db: Database, rollout_id: str, stage: int) -> dict[str, dict[str, int]]:
+    """For the audit trail, with every decision that they went into."""
+    row = _sums(db, rollout_id, stage)
+    return {"fallbacks": counted(row)} if row else {}
+
+
 def _known(report: Report) -> tuple[int, int, int]:
     """Requests to the new model with a known outcome, fallbacks among them, and unmeasured ones."""
     if report.fallbacks is None:
@@ -280,14 +287,24 @@ def _add_fallbacks(db: Database, row: Row, report: Report, old: Row | None) -> N
         warned = 1
     elif not now_seen.problem(limit / 2):  # well below, so that hovering does not alert each time
         warned = 0
+    values = dict(
+        zip(
+            ("rollout_id", "stage", "requests", "answered", "unmeasured", "recent_requests",
+             "recent_answered", "at", "warned"),
+            (*key, *total, mute, *recent, clock.isoformat(), warned),
+            strict=True,
+        )
+    )  # fmt: skip
     db.execute(
         "INSERT INTO fallbacks (rollout_id, stage, requests, answered, unmeasured, "
-        "recent_requests, recent_answered, at, warned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "recent_requests, recent_answered, at, warned, seal) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT (rollout_id, stage) DO UPDATE SET requests = excluded.requests, answered = "
         "excluded.answered, unmeasured = excluded.unmeasured, "
         "recent_requests = excluded.recent_requests, "
-        "recent_answered = excluded.recent_answered, at = excluded.at, warned = excluded.warned",
-        (*key, *total, mute, *recent, clock.isoformat(), warned),
+        "recent_answered = excluded.recent_answered, at = excluded.at, warned = excluded.warned, "
+        "seal = excluded.seal",
+        (*values.values(), fallback_seal(values)),
     )
 
 

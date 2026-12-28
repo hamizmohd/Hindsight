@@ -16,7 +16,7 @@ def people(tmp_path):
     path = tmp_path / "a.db"
     store = Store(path)
     keys = {
-        name: create_key(store, name, role, "cli")["secret"]
+        name: create_key(store, name, role, "cli", "person")["secret"]
         for name, role in (
             ("ana", "submitter"),
             ("ben", "submitter"),

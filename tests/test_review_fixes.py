@@ -12,9 +12,10 @@ import test_rollout_api
 from fastapi.testclient import TestClient
 from test_rollout_api import BASE, PLAN, app, approved, arm, observation, start
 
-from hindsight import api, service
+from hindsight import api, approvals, following, service
 from hindsight.api import create_app
 from hindsight.auth import create_key
+from hindsight.bounds import SAFE
 from hindsight.config import parse_policy
 from hindsight.data import log_fingerprint
 from hindsight.database import _TABLES
@@ -222,6 +223,19 @@ EDITS = {
     "rollout plan": "UPDATE rollouts SET plan = replace(plan, '100', '2')",
     "rollout limits": "UPDATE rollouts SET metrics = replace(metrics, '-0.01', '-0.5')",
     "rollout totals": "UPDATE rollouts SET totals = replace(totals, '200', '201')",
+    "key secret": "UPDATE keys SET secret_sha256 = 'x' WHERE name = 'ana'",
+    "key kind": "UPDATE keys SET kind = 'person' WHERE name = 'ci'",
+    "bounds": "UPDATE projects SET rollout_bounds = replace(rollout_bounds, '500', '2')",
+    "bounds of an approval": "UPDATE approvals SET bounds = NULL",
+    "observation gone": "DELETE FROM observations",
+    "observation changed": "UPDATE observations SET body_sha256 = 'x'",
+    "observation added": "INSERT INTO observations (rollout_id, key, body_sha256, at) "
+    "SELECT id, 'b', 'x', '' FROM rollouts",
+    "fallbacks at 0": "UPDATE fallbacks SET answered = 0, recent_answered = 0",
+    "recent fallbacks at 0": "UPDATE fallbacks SET recent_answered = 0",
+    "fallbacks gone": "DELETE FROM fallbacks",
+    "rollout name": "UPDATE rollouts SET name = 'x'",
+    "evaluation time": "UPDATE evaluations SET created_at = '2020-01-01T00:00:00+00:00'",
 }
 
 
@@ -229,8 +243,15 @@ EDITS = {
 def test_verify_notices_edited_state(app, edit):
     client, store = app
     made = start(client, store)
+    said = following.Report("a" * 32, "running", 0.2, 100, 40, 0, 60.0, fallbacks=2)
+    service.report_router(store, made["id"], said, "edge")
     sent = client.post(f"/api/rollouts/{made['id']}/observations", json=observation("a"))
     assert sent.status_code == 200
+    for name, kind in (("ana", "person"), ("ben", "person"), ("ci", "service")):
+        create_key(store, name, "submitter", "x", kind)
+    store.set_approvals("default", 1, "x")
+    store.set_bounds("default", SAFE, "x")
+    approvals.approve(store, approved(store, name="waiting"), "ana")
     client.post(f"/api/rollouts/{made['id']}/advance")
     approved(store, "block", name="blocked")
     store.add_project("web", "Web", "x")

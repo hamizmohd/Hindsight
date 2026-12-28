@@ -8,6 +8,12 @@ account: `local`, `cli` and the shared token are open to several people. For the
 model submitted under one of those names needs one approval more, since one of the approvers may
 have submitted it.
 
+Keys of programs, such as a CI job, count like those names: several people can use such a key. An
+older key counts so too, until an admin has said whose it is.
+
+An approver agrees to a rollout within the bounds of the project (see bounds.py). They are kept
+with the approval, so nobody can widen them afterwards without asking again.
+
 A re-check has two submitters: who submitted the model at first, and who sent the newer log together
 with the model's probabilities. Often that is a job with a key of its own.
 """
@@ -18,9 +24,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .audit import finished_event, migrated_rows, verdict_problem
+from .bounds import Bounds, of, read
 from .database import Database, Row
-from .store import RESERVED_NAMES, Conflict, NotFound, Store, add_event, now
+from .rollout import RolloutPlan
+from .store import RESERVED_NAMES, Conflict, NotFound, Store, add_event, canonical, now
 
+_PERSON = "(SELECT name FROM keys WHERE kind = 'person' UNION SELECT name FROM people)"  # ever
+_STILL = (
+    "(SELECT name FROM keys WHERE kind = 'person' AND revoked_at IS NULL "
+    "UNION SELECT name FROM people WHERE blocked_at IS NULL)"
+)
 WAITING = timedelta(days=30)  # older ones are no longer brought to anyone's attention
 
 
@@ -34,7 +47,12 @@ def _submitters(db: Database, evaluation: Row) -> set[str] | None:
             (evaluation["recheck_id"],),
         ).fetchone()
         names.add(first["actor"] if first else None)
-    return None if any(not n or n in RESERVED_NAMES for n in names) else names
+    return names if all(n and _is_person(db, n) for n in names) else None
+
+
+def _is_person(db: Database, name: str) -> bool:
+    found = db.execute(f"SELECT 1 FROM {_PERSON} AS p WHERE name = ?", (name,))  # noqa: S608
+    return found.fetchone() is not None
 
 
 def standing(db: Database, evaluation: Row) -> dict[str, Any]:
@@ -47,18 +65,19 @@ def standing(db: Database, evaluation: Row) -> dict[str, Any]:
     submitters = _submitters(db, evaluation)
     unknown = submitters is None
     given = db.execute(
-        "SELECT a.actor, a.at FROM approvals a WHERE a.evaluation_id = ? AND a.actor IN "
-        "(SELECT name FROM keys WHERE revoked_at IS NULL "
-        "UNION SELECT name FROM people WHERE blocked_at IS NULL) ORDER BY a.at, a.rowid",
+        "SELECT a.actor, a.at FROM approvals a WHERE a.evaluation_id = ? "  # noqa: S608
+        f"AND a.actor IN {_STILL} ORDER BY a.at, a.rowid",
         (evaluation["id"],),
     ).fetchall()
     given = [r for r in given if r["actor"] not in (submitters or ())]
     total = needed + unknown if needed else 0
+    allowed = of(db, evaluation["project"]) if total else None
     return {
         "needed": total,
         "submitter_unknown": bool(needed and unknown),
         "given": [{"by": r["actor"], "at": r["at"]} for r in given],
         "ready": len(given) >= total,
+        "bounds": allowed.to_dict() if allowed else None,
     }
 
 
@@ -70,6 +89,11 @@ def _refusal(db: Database, evaluation: Row, state: dict[str, Any], actor: str) -
         return (
             "Approve with your own access key or company account, so that the record says who did"
         )
+    if not _is_person(db, actor):
+        kind = db.execute("SELECT kind FROM keys WHERE name = ?", (actor,)).fetchone()
+        if kind and kind["kind"] == "service":
+            return "This key belongs to a program. Approve with a key or account of your own"
+        return "An admin has to say first, under Settings, that this key belongs to a person"
     if actor in (_submitters(db, evaluation) or ()):
         return "You submitted this model, so other people must approve it"
     if any(g["by"] == actor for g in state["given"]):
@@ -115,8 +139,14 @@ def approve(store: Store, run: str, actor: str) -> dict[str, Any]:
         row = _open(db, run)
         if refusal := _refusal(db, row, standing(db, row), actor):
             raise Conflict(refusal)
-        db.execute("INSERT INTO approvals VALUES (?, ?, ?)", (run, actor, now()))
-        add_event(db, actor, "release.approved", run, {"report_of": row["name"]})
+        allowed = of(db, row["project"])
+        shown = allowed.to_dict() if allowed else None
+        db.execute(
+            "INSERT INTO approvals (evaluation_id, actor, at, bounds) VALUES (?, ?, ?, ?)",
+            (run, actor, now(), canonical(shown) if shown else None),
+        )
+        detail = {"report_of": row["name"], "bounds": shown}
+        add_event(db, actor, "release.approved", run, detail)
         return standing(db, row)
 
 
@@ -157,8 +187,28 @@ def waiting(store: Store, actor: str, limit: int = 50) -> list[dict[str, Any]]:
         return found
 
 
-def require(db: Database, evaluation: Row) -> list[str]:
-    """Refuse a rollout that lacks approvals. Returns who approved, for the record."""
+def _within(db: Database, evaluation: Row, plan: RolloutPlan, approvers: list[str]) -> None:
+    """Refuse a plan that is bolder than the project allows, now or when it was approved."""
+    if evaluation["origin"] == "demo":
+        return
+    allowed = of(db, evaluation["project"])
+    if allowed and (broken := allowed.broken_by(plan)):
+        raise Conflict(f"This project allows {'; '.join(broken)}. An admin can change that.")
+    for row in db.execute(
+        "SELECT actor, bounds FROM approvals WHERE evaluation_id = ? ORDER BY actor",
+        (evaluation["id"],),
+    ).fetchall():
+        agreed: Bounds | None = read(row["bounds"])
+        if row["actor"] in approvers and agreed and (broken := agreed.broken_by(plan)):
+            raise Conflict(
+                f"When {row['actor']} approved this model, the project allowed "
+                f"{'; '.join(broken)}. For this plan, that approval has to be given again."
+            )
+
+
+def require(db: Database, evaluation: Row, plan: RolloutPlan) -> list[str]:
+    """Refuse a rollout that lacks approvals, or is bolder than was agreed. Returns who approved,
+    for the record."""
     state = standing(db, evaluation)
     given = [g["by"] for g in state["given"]]
     if not state["ready"]:
@@ -170,4 +220,6 @@ def require(db: Database, evaluation: Row) -> list[str]:
         raise Conflict(
             f"This model has {len(given)} of the {state['needed']} approvals it needs.{why}"
         )
-    return given if state["needed"] else []
+    approvers = given if state["needed"] else []
+    _within(db, evaluation, plan, approvers)
+    return approvers

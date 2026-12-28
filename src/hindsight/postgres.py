@@ -75,6 +75,14 @@ _V13 = (
     f"ALTER TABLE rollouts ADD COLUMN starts {_T} NOT NULL DEFAULT '[]'",
     _FALLBACKS,
 )
+_V14 = (
+    f"ALTER TABLE keys ADD COLUMN kind {_T} NOT NULL DEFAULT 'unknown' "
+    "CHECK (kind IN ('person', 'service', 'unknown'))",
+    "UPDATE keys SET kind = 'service' WHERE role = 'router'",
+    f"ALTER TABLE projects ADD COLUMN rollout_bounds {_T}",
+    f"ALTER TABLE approvals ADD COLUMN bounds {_T}",
+    f"ALTER TABLE fallbacks ADD COLUMN seal {_T}",
+)
 
 # A new database gets all tables in their latest form, and an older one gets the steps after it.
 _SCHEMA = (
@@ -246,6 +254,7 @@ END $$""",
     "INSERT INTO hindsight_version (id, version) VALUES (1, 0)",
     *_V12,
     _FALLBACKS,
+    *_V14,
 )
 
 
@@ -503,7 +512,7 @@ class Postgres:
     def statements(self, version: int) -> tuple[str, ...]:
         if version < 1:
             return _SCHEMA
-        steps = ((12, _V12), (13, _V13))
+        steps = ((12, _V12), (13, _V13), (14, _V14))
         return tuple(s for made, step in steps if version < made for s in step)
 
     def highest_event(self, db: Database) -> int:

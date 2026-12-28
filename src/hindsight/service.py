@@ -36,6 +36,7 @@ from .gate import PASSED, Report, evaluate
 from .improve import improve
 from .limits import never_missed, never_missed_in, refusal
 from .rollout import (
+    MIN_ARM_UNITS,
     Action,
     ArmTotals,
     Decision,
@@ -511,12 +512,13 @@ def start_rollout(
                 "This model was rolled back on live traffic after this log was first judged. "
                 "Evaluate it on a newer log, or evaluate a better model."
             )
-        approvers = approvals.require(db, evaluation)
+        approvers = approvals.require(db, evaluation, parsed)
         report = json.loads(evaluation["report"])
         scales = scales_of(report)
         if found := never_missed_in(report, scales):  # approved before 2.9.0
             raise Conflict(f"{refusal(found)} Evaluate the model again with another limit.")
         factor = _decisions_per_unit(plan, report)
+        said = factor if (plan or {}).get("decisions_per_unit") is not None else None
         events = _events_per_unit(factor, report)
         # From the saved report only, so a client can say what a unit is but not set the limits.
         metrics = [
@@ -525,12 +527,16 @@ def start_rollout(
                 "direction": m["direction"],
                 "min_improvement": m["min_improvement"] * factor,
                 "min_improvement_per_decision": m["min_improvement"],
-                # A yes/no outcome can happen at most once per decision, or position of a list.
-                **({"events_per_unit": events} if scales.get(m["name"]) == "rate" else {}),
+                # A yes/no outcome can happen at most once per decision.
+                **(
+                    {"events_per_unit": events, "once": said == events == 1}
+                    if scales.get(m["name"]) == "rate"
+                    else {}
+                ),
             }
             for m in report["metrics"]
         ]
-        settings = {**asdict(parsed), "decisions_per_unit": factor}
+        settings = {**asdict(parsed), "decisions_per_unit": said}
         zero = {
             "count": 0,
             "total": [0.0] * len(metrics),
@@ -593,6 +599,48 @@ def _arm(value: Mapping[str, Any], metrics: int, name: str) -> dict[str, Any]:
                 "squared, so total squared cannot exceed count times total_squares"
             )
     return {"count": count, **sums}
+
+
+def _possible(row: Row, increment: Mapping[str, Mapping[str, Any]]) -> None:
+    """Refuse sums of yes/no results that no group of users can have."""
+    metrics = json.loads(row["metrics"])
+    # Before 2.10 a plan had the number 1 also if nobody had said it, which took limits of 0.
+    said = any(m["min_improvement"] for m in metrics)
+    each = json.loads(row["plan"]).get("decisions_per_unit")
+    for j, metric in enumerate(metrics):
+        # Everybody who is reported decided at least once, so an average of 1 means exactly once.
+        once = metric.get("once", said and each == 1)
+        if metric.get("events_per_unit") is None:
+            continue
+        for name in ARMS:
+            arm = increment[name]
+            n, total, squares = arm["count"], arm["total"][j], arm["total_squares"][j]
+            if total < 0 or total % 1 or squares % 1 or squares < total:
+                problem = "They are counted, so total is a whole number from 0, and total_squares "
+                problem += "is at least as large"
+            elif once and (total > n or squares != total):
+                problem = "With one decision for each user, total is at most count, and "
+                problem += "total_squares is the same as total"
+            else:
+                continue
+            raise ContractError(
+                f"{name}: {n} users cannot have a total of {total:g} and total_squares of "
+                f"{squares:g} for {metric['name']}, whose results are yes/no. {problem}."
+            )
+
+
+def _plausible(row: Row, stage: Mapping[str, Any]) -> None:
+    """The same for averages, which chance moves a little: judged on all results together."""
+    for j, metric in enumerate(json.loads(row["metrics"])):
+        most = 4 * (metric.get("events_per_unit") or math.inf)
+        for name in ARMS:
+            n, total = stage[name]["count"], stage[name]["total"][j]
+            if n >= MIN_ARM_UNITS and total > most * n:
+                raise ContractError(
+                    f"{name}: {total:g} yes/no results of {metric['name']} from {n} users is more "
+                    "than four times what the plan says one user can have. Check the numbers, or "
+                    "decisions_per_unit."
+                )
 
 
 def _both(saved: Mapping[str, Any]) -> tuple[ArmTotals, ArmTotals]:
@@ -688,7 +736,8 @@ def _judge(
     seal = decision_digest(stage, stages[-1]["share"], text)
     kept = canonical(starts)
     seals = {"decision_sha256": seal, "starts_sha256": text_digest(kept)}
-    add_event(db, actor, action, row["id"], {**detail, **seals})
+    known = following.recorded(db, row["id"], stage)
+    add_event(db, actor, action, row["id"], {**detail, **known, **seals})
     db.execute(
         "UPDATE rollouts SET state = ?, stage = ?, decision = ?, totals = ?, updated_at = ?, "
         "watching = ?, starts = ? WHERE id = ?",
@@ -758,6 +807,7 @@ def _watch(
     key: str,
     actor: str,
     source: str,
+    digest: str | None = None,
 ) -> None:
     """Add results that came after the end, and say whether the model has aged."""
     plan = _parse_plan(json.loads(row["plan"]))
@@ -767,7 +817,11 @@ def _watch(
     health = aging.watch(plan, _live(row), judged, plan.holdback)
     text = canonical(health.to_dict())
     before = json.loads(row["health"])["word"] if row["health"] else None
+    if source == "reported":
+        _plausible(row, increment)
+        _plausible(row, periods[-1])
     detail = {"key": key, "period": len(periods) - 1, "source": source, **increment}
+    detail |= {"body_sha256": digest} if digest else {}
     add_event(
         db, actor, "rollout.watched", row["id"], {**detail, "health_sha256": text_digest(text)}
     )
@@ -787,6 +841,7 @@ def _add_increment(
     key: str,
     actor: str,
     source: str,
+    digest: str | None = None,
 ) -> None:
     stages = json.loads(row["totals"])
     current = stages[-1]
@@ -799,7 +854,11 @@ def _add_increment(
                 for f in ("total", "total_squares")
             },
         }
+    if source == "reported":
+        _plausible(row, increment)
+        _plausible(row, current)
     detail = {"key": key, "stage": len(stages) - 1, "source": source, **increment}
+    detail |= {"body_sha256": digest} if digest else {}
     starts = _add_start(json.loads(row["starts"]), stages, _parse_plan(json.loads(row["plan"])))
     _judge(db, row, stages, starts, actor, "rollout.observed", detail)
 
@@ -823,6 +882,7 @@ def observe(
             "candidate": _arm(candidate, metrics, "candidate"),
             "control": _arm(control, metrics, "control"),
         }
+        _possible(row, increment)
         body = canonical({**increment, "stage": stage})
         digest = hashlib.sha256(body.encode()).hexdigest()
         seen = db.execute(
@@ -848,7 +908,7 @@ def observe(
                 raise Conflict(f"The rollout is at stage {row['stage']}, not {stage}")
         db.execute("INSERT INTO observations VALUES (?, ?, ?, ?)", (rollout_id, key, digest, now()))
         save = _watch if row["watching"] else _add_increment
-        save(db, row, increment, key, actor, "reported")
+        save(db, row, increment, key, actor, "reported", digest)
         return _view(db, _row(db, rollout_id))
 
 

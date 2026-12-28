@@ -18,8 +18,19 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .audit import primary_of, state_problem, text_digest
-from .database import VERSION, Database, DatabaseInUse, Engine, Lock, Presence, by_seq, engine_of
+from . import bounds
+from .audit import fallback_seal, primary_of, seal_older, state_problem, text_digest
+from .database import (
+    VERSION,
+    Database,
+    DatabaseInUse,
+    Engine,
+    Lock,
+    Presence,
+    Row,
+    by_seq,
+    engine_of,
+)
 from .errors import ContractError
 
 SERVED = ("api", "demo")  # origins of the runs that a server judges
@@ -31,6 +42,7 @@ SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 KEY_NAME = re.compile(r"[^\x00-\x1f\x7f]{1,100}")
 RESERVED_NAMES = frozenset({"local", "bootstrap", "cli", "system"})
 _GENESIS = ""
+_WHOSE = {"person": "person", "service": "program"}
 
 
 class NotFound(ContractError):
@@ -53,6 +65,11 @@ def canonical(value: Any) -> str:
 
 def _chain(previous: str, event: dict[str, Any]) -> str:
     return hashlib.sha256((previous + canonical(event)).encode()).hexdigest()
+
+
+def _check_kind(kind: str) -> None:
+    if kind not in _WHOSE:
+        raise ContractError("A key is for a person or service. Say 'person' or 'service'.")
 
 
 def add_event(db: Database, actor: str, action: str, subject: str, detail: dict[str, Any]) -> None:
@@ -170,6 +187,11 @@ class Store:
                 )
             for statement in self.engine.statements(version):
                 db.execute(statement)
+            for row in db.execute("SELECT * FROM fallbacks WHERE seal IS NULL").fetchall():
+                db.execute(
+                    "UPDATE fallbacks SET seal = ? WHERE rollout_id = ? AND stage = ?",
+                    (fallback_seal(row), row["rollout_id"], row["stage"]),
+                )
             runs = self._summarise(db)
             if version < 2:
                 db.execute(
@@ -181,6 +203,8 @@ class Store:
                     last = db.execute("SELECT MAX(seq) FROM evaluations").fetchone()[0]
                     detail = {"evaluations": runs, "last_seq": last}
                     add_event(db, "system", "database.migrated", "database", detail)
+            if version < 14 and (sealed := seal_older(db)):
+                add_event(db, "system", "database.sealed", "database", sealed)
             self.engine.set_version(db)
 
     @staticmethod
@@ -237,14 +261,14 @@ class Store:
             if not db.execute("SELECT 1 FROM projects WHERE slug = ?", (project,)).fetchone():
                 raise NotFound(f"No project '{project}'. Create it first or use 'default'.")
             self._fail_abandoned(db)
-            fingerprint = self._origin(db, fingerprint)
+            fingerprint, created = self._origin(db, fingerprint), now()
             db.execute(
                 "INSERT INTO evaluations (id, created_at, origin, name, logs_sha256, "
                 "logs_fingerprint, candidate_sha256, policy_toml, rules_id, status, project, "
                 "actor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)",
                 (
                     run,
-                    now(),
+                    created,
                     origin,
                     name,
                     logs_sha,
@@ -286,6 +310,7 @@ class Store:
                     "policy_sha256": text_digest(policy_toml),
                     "candidate_sha256": candidate_sha,
                     "rules_id": rules,
+                    "created_at": created,
                     **series,
                 },
             )
@@ -477,6 +502,7 @@ class Store:
         with self.read() as db:
             rows = db.execute(
                 "SELECT p.slug, p.name, p.created_at, p.approvals_needed, "
+                "p.rollout_bounds, "
                 "COUNT(e.id) AS evaluations, "
                 "COUNT(CASE WHEN e.verdict = 'approve' THEN 1 END) AS approved, "
                 "COUNT(CASE WHEN e.verdict = 'block' THEN 1 END) AS blocked, "
@@ -484,7 +510,12 @@ class Store:
                 "FROM projects p LEFT JOIN evaluations e ON e.project = p.slug "
                 "GROUP BY p.slug ORDER BY p.slug != 'default', p.slug"
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [{**dict(r), "rollout_bounds": self._shown(r)} for r in rows]
+
+    @staticmethod
+    def _shown(row: Row) -> dict[str, Any] | None:
+        found = bounds.in_force(row["rollout_bounds"], row["approvals_needed"])
+        return found.to_dict() if found else None
 
     def add_project(self, slug: str, name: str, actor: str) -> dict[str, Any]:
         name = name.strip()
@@ -504,7 +535,7 @@ class Store:
         counts = dict.fromkeys(
             ("evaluations", "approved", "blocked", "refused", "approvals_needed"), 0
         )
-        return {"slug": slug, "name": name, "created_at": created, **counts}
+        return {"slug": slug, "name": name, "created_at": created, "rollout_bounds": None, **counts}
 
     def set_approvals(self, slug: str, needed: int, actor: str) -> None:
         """How many people besides the submitter must approve a model of this project."""
@@ -520,22 +551,48 @@ class Store:
                 return
             people = db.execute(
                 "SELECT (SELECT COUNT(*) FROM keys WHERE role IN ('submitter', 'admin') "
-                "AND revoked_at IS NULL) + (SELECT COUNT(*) FROM people WHERE blocked_at IS NULL)"
+                "AND kind = 'person' AND revoked_at IS NULL) "
+                "+ (SELECT COUNT(*) FROM people WHERE blocked_at IS NULL)"
             ).fetchone()[0]
             if needed and people <= needed:  # nobody could ever start a rollout
                 raise Conflict(
-                    f"This needs at least {needed + 1} access keys with the submitter or admin "
-                    "role, one for each person, or people who have signed in with a company "
-                    f"account. There are {people}."
+                    f"This needs at least {needed + 1} access keys of persons with the submitter "
+                    "or admin role, or people who have signed in with a company account. "
+                    f"There are {people}."
                 )
             db.execute("UPDATE projects SET approvals_needed = ? WHERE slug = ?", (needed, slug))
             detail = {"approvals_needed": needed, "before": row["approvals_needed"]}
             add_event(db, actor, "project.approvals_changed", slug, detail)
 
+    def set_bounds(self, slug: str, wanted: bounds.Bounds | None, actor: str) -> None:
+        """How bold the plan of a rollout may be. None goes back to the default."""
+        text = canonical(wanted.to_dict()) if wanted else None
+        with self.write() as db:
+            row = db.execute(
+                "SELECT rollout_bounds FROM projects WHERE slug = ?", (slug,)
+            ).fetchone()
+            if not row:
+                raise NotFound(f"No project '{slug}'")
+            before = row["rollout_bounds"]
+            if before == text:
+                return
+            db.execute("UPDATE projects SET rollout_bounds = ? WHERE slug = ?", (text, slug))
+            detail = {
+                "bounds": wanted.to_dict() if wanted else None,
+                "before": json.loads(before) if before else None,
+            }
+            add_event(db, actor, "project.bounds_changed", slug, detail)
+
     # Keys
 
     def add_key(
-        self, key_id: str, name: str, role: str, secret_sha256: str, actor: str
+        self,
+        key_id: str,
+        name: str,
+        role: str,
+        secret_sha256: str,
+        actor: str,
+        kind: str = "service",
     ) -> dict[str, str | None]:
         name = name.strip()
         if not KEY_NAME.fullmatch(name) or name.lower() in RESERVED_NAMES:
@@ -545,6 +602,9 @@ class Store:
             )
         if role not in ("viewer", "router", "submitter", "admin"):
             raise ContractError("Role must be viewer, router, submitter or admin")
+        _check_kind(kind)
+        if role == "router" and kind != "service":
+            raise ContractError("A key with the router role belongs to a program, not a person")
         created = now()
         with self.write() as db:
             # Revoked names stay taken, so a name in the audit trail always means one key.
@@ -553,23 +613,44 @@ class Store:
             if db.execute("SELECT 1 FROM people WHERE name = ?", (name,)).fetchone():
                 raise Conflict(f"'{name}' signs in with a company account. Choose another name.")
             db.execute(
-                "INSERT INTO keys (id, name, role, secret_sha256, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (key_id, name, role, secret_sha256, created),
+                "INSERT INTO keys (id, name, role, secret_sha256, created_at, kind) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (key_id, name, role, secret_sha256, created, kind),
             )
-            add_event(db, actor, "key.created", key_id, {"name": name, "role": role})
+            # The secret is stored as a digest. The trail gets a digest of that, to notice a change.
+            mark = text_digest(secret_sha256)
+            detail = {"name": name, "role": role, "kind": kind, "secret_mark": mark}
+            add_event(db, actor, "key.created", key_id, detail)
         return {
             "id": key_id,
             "name": name,
             "role": role,
+            "kind": kind,
             "created_at": created,
             "revoked_at": None,
         }
 
+    def set_kind(self, key_id: str, kind: str, actor: str) -> None:
+        """Say whose an older key is. Once only: what it submitted would change its meaning."""
+        _check_kind(kind)
+        with self.write() as db:
+            row = db.execute("SELECT * FROM keys WHERE id = ?", (key_id,)).fetchone()
+            if not row:
+                raise NotFound("No such key. List keys to find its id.")
+            if row["kind"] == kind:
+                return
+            if row["kind"] != "unknown":
+                raise Conflict(
+                    f"This key was made for a {_WHOSE[row['kind']]}, and that cannot change. "
+                    "Create a new key instead."
+                )
+            db.execute("UPDATE keys SET kind = ? WHERE id = ?", (kind, key_id))
+            add_event(db, actor, "key.kind_set", key_id, {"name": row["name"], "kind": kind})
+
     def list_keys(self) -> list[dict[str, Any]]:
         with self.read() as db:
             rows = db.execute(
-                "SELECT id, name, role, created_at, revoked_at FROM keys ORDER BY rowid"
+                "SELECT id, name, role, kind, created_at, revoked_at FROM keys ORDER BY rowid"
             ).fetchall()
         return [dict(r) for r in rows]
 

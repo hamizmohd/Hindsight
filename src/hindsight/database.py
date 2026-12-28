@@ -15,7 +15,8 @@ from typing import Any, Protocol
 
 from .errors import ContractError
 
-VERSION = 13
+VERSION = 14
+PATIENCE = 10.0  # seconds to wait for a file that another program has locked
 
 
 class DatabaseInUse(RuntimeError):
@@ -23,6 +24,10 @@ class DatabaseInUse(RuntimeError):
 
 
 class DatabaseUnavailable(RuntimeError):
+    pass
+
+
+class DatabaseLocked(DatabaseUnavailable):
     pass
 
 
@@ -380,6 +385,17 @@ _V13 = (
 )""",
 )
 
+# Whether a key belongs to a person, how bold the rollouts of a project may be, and what a check of
+# the fallbacks needs. Nobody knows whose an older key is, until an admin says so.
+_V14 = (
+    "ALTER TABLE keys ADD COLUMN kind TEXT NOT NULL DEFAULT 'unknown' "
+    "CHECK (kind IN ('person', 'service', 'unknown'))",
+    "UPDATE keys SET kind = 'service' WHERE role = 'router'",
+    "ALTER TABLE projects ADD COLUMN rollout_bounds TEXT",
+    "ALTER TABLE approvals ADD COLUMN bounds TEXT",
+    "ALTER TABLE fallbacks ADD COLUMN seal TEXT",
+)
+
 
 class _OnlyServer:
     """The OS drops the lock even if the process crashes."""
@@ -407,6 +423,9 @@ class _OnlyServer:
         self._lock.close()
 
 
+_LOCKED = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
 class Sqlite:
     """One file. Nothing to install, and enough for a team on one server."""
 
@@ -429,10 +448,17 @@ class Sqlite:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        db = sqlite3.connect(self.path, timeout=PATIENCE, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
             yield db
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorcode", 0) & 0xFF not in _LOCKED:
+                raise
+            raise DatabaseLocked(
+                f"{self.name} is locked by another program, such as a backup. Nothing was saved. "
+                "Try again shortly."
+            ) from exc
         finally:
             db.close()  # closing rolls back anything left uncommitted
 
@@ -479,6 +505,7 @@ class Sqlite:
             (11, _V11),
             (12, _V12),
             (13, _V13),
+            (14, _V14),
         )
         return tuple(s for made, step in steps if version < made for s in step)
 

@@ -24,7 +24,7 @@ SERVER = os.environ.get("HINDSIGHT_TEST_POSTGRES")
 def fill(store):
     """Something in every table."""
     for name in ("zoe", "ana", "bob"):
-        create_key(store, name, "submitter", "x")
+        create_key(store, name, "submitter", "x", "person")
     key = create_key(store, "gone", "viewer", "x")
     store.revoke_key(key["id"], "x", bootstrap=True)
     people.sign_in(store, Identity("i", "s", "eve", "viewer"), 9999)

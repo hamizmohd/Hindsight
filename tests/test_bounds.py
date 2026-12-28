@@ -1,0 +1,122 @@
+"""What a project allows in the plan of a rollout. Whoever approves a model sees it."""
+
+import pytest
+from test_approvals import store, submitted
+from test_rollout_api import approved
+
+from hindsight import approvals, service
+from hindsight.bounds import SAFE, Bounds
+from hindsight.cli import main
+from hindsight.errors import ContractError
+from hindsight.store import Conflict
+
+__all__ = ["store"]
+
+PLAN = {"decisions_per_unit": 1}
+
+
+def ready(store):
+    run = submitted(store)
+    approvals.approve(store, run, "ben")
+    return run
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ({"stages": [0.9999]}, r"first step.*at most 5%.*99\.99%"),
+        ({"stages": [0.06, 0.5]}, "first step"),
+        ({"min_units_per_stage": 2}, "at least 500"),
+        ({"alpha": 0.25}, "alpha of at most 0.05"),
+        ({"max_fallback_share": 0.5}, "at most 5%"),
+    ],
+)
+def test_an_approved_model_cannot_start_with_a_reckless_plan(store, change, said):
+    run = ready(store)
+    with pytest.raises(Conflict, match=said):
+        service.start_rollout(store, run, {**PLAN, **change}, "ana")
+    assert service.start_rollout(store, run, PLAN, "ana")["state"] == "running"
+
+
+def test_every_broken_bound_is_named(store):
+    plan = {**PLAN, "stages": [0.5], "min_units_per_stage": 10, "alpha": 0.2}
+    with pytest.raises(Conflict, match=r"first step.*500.*alpha"):
+        service.start_rollout(store, ready(store), plan, "ana")
+
+
+def test_an_admin_sets_other_bounds_and_the_approver_sees_them(store):
+    run = submitted(store)
+    assert approvals.view(store, run, "ben")["bounds"] == SAFE.to_dict()
+    wide = Bounds(0.2, 100, 0.1, 0.1)
+    store.set_bounds("default", wide, "cy")
+    assert approvals.view(store, run, "ben")["bounds"] == wide.to_dict()
+    approvals.approve(store, run, "ben")
+    plan = {**PLAN, "stages": [0.2, 0.5], "min_units_per_stage": 100, "alpha": 0.1}
+    assert service.start_rollout(store, run, plan, "ana")["state"] == "running"
+    (event,) = [e for e in store.events() if e["action"] == "project.bounds_changed"]
+    assert event["actor"] == "cy" and event["detail"]["bounds"] == wide.to_dict()
+    assert store.verify_events()["ok"], store.verify_events()
+
+
+def test_bounds_widened_after_an_approval_need_a_new_one(store):
+    run = ready(store)
+    store.set_bounds("default", Bounds(max_first_share=0.9), "cy")
+    plan = {**PLAN, "stages": [0.9]}
+    with pytest.raises(Conflict, match=r"ben approved.*5%"):
+        service.start_rollout(store, run, plan, "ana")
+    approvals.withdraw(store, run, "ben")
+    approvals.approve(store, run, "ben")
+    service.start_rollout(store, run, plan, "ana")
+
+
+def test_bounds_narrowed_after_an_approval_count_at_once(store):
+    store.set_bounds("default", Bounds(max_first_share=0.9), "cy")
+    run = ready(store)
+    store.set_bounds("default", None, "cy")
+    with pytest.raises(Conflict, match="first step"):
+        service.start_rollout(store, run, {**PLAN, "stages": [0.9]}, "ana")
+
+
+def test_without_approvals_only_bounds_that_an_admin_set_count(store):
+    store.set_approvals("default", 0, "cy")
+    plan = {**PLAN, "stages": [0.5]}
+    service.start_rollout(store, approved(store, name="one"), plan, "ana")
+    store.set_bounds("default", SAFE, "cy")
+    with pytest.raises(Conflict, match="first step"):
+        service.start_rollout(store, approved(store, name="two"), plan, "ana")
+
+
+def test_a_demo_has_no_bounds(store):
+    run = submitted(store, origin="demo")
+    service.start_rollout(store, run, {**PLAN, "stages": [0.5]}, "ana")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"max_first_share": 0},
+        {"max_first_share": 1},
+        {"max_first_share": True},
+        {"min_units_per_stage": 1},
+        {"min_units_per_stage": 10.5},
+        {"max_alpha": 0.3},
+        {"max_alpha": float("nan")},
+        {"max_fallback_share": 0.6},
+    ],
+)
+def test_bounds_that_make_no_sense_are_refused(bad):
+    with pytest.raises(ContractError):
+        Bounds(**bad)
+
+
+def test_bounds_on_the_command_line(store, capsys):
+    db = str(store.target)
+    set_them = ["project", "bounds", "default", "--first-step", "0.1", "--db", db]
+    assert main(set_them) == 0
+    assert "at most 10%" in capsys.readouterr().out
+    assert store.projects()[0]["rollout_bounds"] == Bounds(max_first_share=0.1).to_dict()
+    assert main(["project", "bounds", "default", "--alpha", "0.01", "--db", db]) == 0
+    both = Bounds(max_first_share=0.1, max_alpha=0.01).to_dict()
+    assert store.projects()[0]["rollout_bounds"] == both
+    assert main(["project", "bounds", "default", "--reset", "--db", db]) == 0
+    assert store.projects()[0]["rollout_bounds"] == SAFE.to_dict()  # approvals are needed here
