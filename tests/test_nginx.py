@@ -31,6 +31,22 @@ SETTINGS = Path(__file__).parents[1] / "kits" / "nginx" / "hindsight.conf"
 TEMPORARY = ("client_body", "proxy", "fastcgi", "uwsgi", "scgi")
 
 
+def end(process, seconds=20):
+    """Ask until it has ended. Without a master process, nginx looks for a stop signal only after an
+    event, so one that comes just before it waits for the next event goes unseen."""
+    limit = time.monotonic() + seconds
+    while time.monotonic() < limit:
+        process.terminate()
+        try:
+            process.wait(0.5)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+    process.kill()
+    process.wait(10)
+    raise AssertionError(f"nginx did not stop within {seconds} seconds and was killed")
+
+
 @contextmanager
 def nginx(folder, old, new, decides):
     """The settings as we ship them. Only the addresses change."""
@@ -66,8 +82,7 @@ def nginx(folder, old, new, decides):
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as visitor:
             yield visitor
     finally:
-        process.terminate()
-        process.wait(20)
+        end(process)
 
 
 @pytest.fixture
@@ -337,6 +352,34 @@ def test_nginx_follows_a_real_rollout(tmp_path):
         assert set(met().values()) == {b"old", b"new"}
         service.abort(store, rollout, "complaints", "ana")
         assert until(lambda: set(met().values()) == {b"old"}, 10)
+
+
+class Deaf:
+    """A program that misses the first signals to stop."""
+
+    def __init__(self, misses):
+        self.misses, self.asked, self.ended, self.killed = misses, 0, False, False
+
+    def terminate(self):
+        self.asked += 1
+        self.ended = self.asked > self.misses
+
+    def kill(self):
+        self.ended = self.killed = True
+
+    def wait(self, seconds):
+        if not self.ended:
+            time.sleep(0.01)
+            raise subprocess.TimeoutExpired("nginx", seconds)
+
+
+def test_a_stop_signal_that_was_missed_is_sent_again():
+    late, never = Deaf(misses=2), Deaf(misses=10**9)
+    end(late)
+    assert (late.asked, late.killed) == (3, False)
+    with pytest.raises(AssertionError, match="did not stop"):
+        end(never, seconds=0.1)
+    assert never.killed
 
 
 def test_the_decider_answers_any_path_and_names_the_model():
