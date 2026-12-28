@@ -27,6 +27,10 @@ MIN_BUCKETS = 30  # a jackknife over fewer occupied buckets is not trustworthy
 MIN_EFFECTIVE_SAMPLE = 100.0
 MIN_HARM_EVENTS = 5  # to call a group harmed; calling it fine needs evidence.min_events
 BALANCE_Z = 4.0
+# How many standard errors beyond its limit an unproven group may look before that withholds an
+# approval. Among many sound groups some are a little beyond by luck: with 0, a sound model lost up
+# to 25 points of its approvals in benchmarks/group_rule.py, and with 0.5 up to 7.
+SUSPECT = 0.5
 MAX_CELLS = 8_000_000  # buckets x groups x (metrics + 2) float64 values (64 MB)
 
 
@@ -38,6 +42,8 @@ class GroupMetric:
     high: float | None
     limit: float | None
     outcome: str  # pass | fail | uncertain | not_judged
+    se: float | None = None
+    suspect: bool = False  # uncertain, and it looks clearly worse than its limit
 
 
 @dataclass(frozen=True)
@@ -194,12 +200,13 @@ class SegmentStats:
             results = []
             for m, metric in enumerate(policy.metrics):
                 point = float(metric.sign * total[m] / n)
-                low = high = None
+                low = high = error = None
                 if buckets > 1:
                     critical = -t_ppf(alpha, freedom(count, float(skew.together[m])))
                     below, above = skew.slopes(weights, float(n), metric.sign, m, alpha)
-                    low = point - margin(critical, float(se[m]), below)
-                    high = point + margin(critical, float(se[m]), above)
+                    error = float(se[m])
+                    low = point - margin(critical, error, below)
+                    high = point + margin(critical, error, above)
                 limit = metric.segment_min_improvement
                 outcome = "not_judged"
                 if judged[g, m] and limit is not None and low is not None and high is not None:
@@ -207,7 +214,10 @@ class SegmentStats:
                         outcome = "fail"
                     elif events[g, m] >= policy.evidence.min_events:
                         outcome = "pass" if low > limit else "uncertain"
-                results.append(GroupMetric(metric.name, point, low, high, limit, outcome))
+                suspect = outcome == "uncertain" and point < (limit or 0.0) - SUSPECT * (error or 0)
+                results.append(
+                    GroupMetric(metric.name, point, low, high, limit, outcome, error, suspect)
+                )
             weight_sq = self._weight_sq[g]
             effective = float(self._weight[:, g].sum() ** 2 / weight_sq) if weight_sq > 0 else 0.0
             out.append(Group(column, value, int(n), effective, tuple(results)))

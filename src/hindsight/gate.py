@@ -228,12 +228,9 @@ def _group_note(policy: ReleasePolicy, est: Estimates) -> str:
 
 
 def _look_harmed(est: Estimates) -> list[str]:
-    """Judged groups whose own estimate is beyond their limit, although that is not proven."""
+    """Judged groups that look clearly worse than their limit, although that is not proven."""
     return [
-        f"{g.column}={g.value} ({m.name})"
-        for g in est.segments
-        for m in g.metrics
-        if m.outcome == "uncertain" and m.limit is not None and m.estimate < m.limit
+        f"{g.column}={g.value} ({m.name})" for g in est.segments for m in g.metrics if m.suspect
     ]
 
 
@@ -300,7 +297,7 @@ def evaluate(
     elif doubtful := _look_harmed(est):
         verdict = Verdict.INSUFFICIENT
         summary = (
-            "It passed on average, but some groups look worse than their limit allows: "
+            "It passed on average, but some groups look clearly worse than their limit allows: "
             f"{', '.join(doubtful)}. This is not proven, and it cannot be ruled out."
         )
     else:

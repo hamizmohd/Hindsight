@@ -114,6 +114,7 @@ def test_group_estimates_match_a_direct_calculation():
             half = stats.t.ppf(1 - critical_alpha, values) * se
             got = group.metrics[m]
             assert got.estimate == pytest.approx(gain[inside].mean())
+            assert got.se == pytest.approx(se)
             # Each end is where the estimate is `critical` standard errors away, if the squared
             # error grows by `slope` for each unit it is further off (see skew.py).
             y, z = sign * d.outcomes[:, m], half / se
@@ -225,12 +226,12 @@ def test_uncertain_groups_never_block_but_are_counted():
     assert "2 of 2 judged groups are unproven" in report.summary
 
 
-def slightly_harmed(seed):
+def one_harmed(seed, then=0.6235):
     """The average gains, and one group in ten loses 15 points where 6 are allowed."""
     rng = np.random.default_rng(seed)
     n = 6_000
     codes, action = (rng.random(n) < 0.1).astype(int), (rng.random(n) < 0.15).astype(int)
-    rate = np.where(action == 0, 0.8, np.where(codes == 1, 0.6235, 0.85))
+    rate = np.where(action == 0, 0.8, np.where(codes == 1, then, 0.85))
     data = Batch(
         np.column_stack([codes, rng.normal(size=n)]).astype(float),
         action,
@@ -253,20 +254,24 @@ def slightly_harmed(seed):
     return evaluate(ArraySource(data), policy)
 
 
-def test_no_approval_while_a_judged_group_looks_worse_than_its_limit():
-    # The harm is not proven, so it cannot block. Versions up to 2.9.0 approved such logs.
-    unclear = 0
-    for seed in range(60):
-        report = slightly_harmed(seed)
+def test_no_approval_while_a_judged_group_looks_clearly_worse_than_its_limit():
+    """Not proven, so it cannot block. Versions up to 2.9.0 approved such logs.
+
+    Clearly is half a standard error. Among many sound groups, some are a little beyond by luck.
+    """
+    unclear = slightly = 0
+    for seed in range(80):  # the second half loses just what is allowed
+        report = one_harmed(seed) if seed < 50 else one_harmed(seed, 0.73)
         small = report.estimates.segments[1].metrics[0]
         if report.metric_outcomes == ("pass",) and small.outcome == "uncertain":
-            if small.estimate < small.limit:
+            slightly += small.limit - small.se / 2 < small.estimate < small.limit
+            if small.estimate < small.limit - small.se / 2:
                 unclear += 1
                 assert report.verdict is Verdict.INSUFFICIENT
                 assert "g=b (solved)" in report.summary and "g=a" not in report.summary
             else:
                 assert report.verdict is Verdict.APPROVE
-    assert unclear >= 5
+    assert unclear >= 5 and slightly >= 3
 
 
 def test_every_unproven_group_is_named():
@@ -283,8 +288,9 @@ def test_every_unproven_group_is_named():
 
 @needs_node
 def test_the_page_names_every_unproven_group_and_says_what_to_do(tmp_path):
-    def group(value, outcome, estimate, limit=-0.06):
-        metric = {"name": "solved", "outcome": outcome, "estimate": estimate, "limit": limit}
+    def group(value, outcome, estimate, suspect=False):
+        metric = {"name": "solved", "outcome": outcome, "estimate": estimate, "limit": -0.06}
+        metric["suspect"] = suspect
         return {"column": "tier", "value": value, "metrics": [metric]}
 
     many = [group(f"t{i}", "uncertain", 0.0) for i in range(12)]
@@ -292,7 +298,11 @@ def test_the_page_names_every_unproven_group_and_says_what_to_do(tmp_path):
         "verdict": "insufficient_evidence",
         "checks": [{"passed": True}],
         "metrics": [{"name": "solved", "outcome": "pass"}],
-        "segments": [*many, group("pro", "pass", 0.0), group("big", "uncertain", -0.08)],
+        "segments": [
+            *many,
+            group("near", "uncertain", -0.061),
+            group("big", "uncertain", -0.08, True),
+        ],
     }
     program = tmp_path / "say.mjs"
     program.write_text(
@@ -303,9 +313,9 @@ def test_the_page_names_every_unproven_group_and_says_what_to_do(tmp_path):
         encoding="utf-8",
     )
     named, steps = json.loads(node(program))
-    assert named == [*(f"tier: t{i}" for i in range(12)), "tier: big"]
+    assert named == [*(f"tier: t{i}" for i in range(12)), "tier: near", "tier: big"]
     assert len(steps) == 1
-    assert "tier: big" in steps[0] and "t0" not in steps[0] and "limit that can" not in steps[0]
+    assert "tier: big" in steps[0] and "near" not in steps[0] and "limit that can" not in steps[0]
     assert "unprovenGroups(r)" in (STATIC / "view-report.js").read_text(encoding="utf-8")
 
 

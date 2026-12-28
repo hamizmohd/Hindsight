@@ -60,7 +60,7 @@ export function nextSteps(item) {
   }
   const doubtful = doubtfulGroups(r);
   if (doubtful.length && r.metrics.every((m) => m.outcome === "pass")) {
-    return [`These groups look worse than their limit allows: ${doubtful.join(", ")}. Log more decisions of them until ` +
+    return [`These groups look clearly worse than their limit allows: ${doubtful.join(", ")}. Log more decisions of them until ` +
       "that is clear, or keep today's model for them and judge the changed model."];
   }
   if (r.metrics.every((m) => m.outcome === "pass")) { // a re-check whose limit protects nothing, see service.judge_job

@@ -22,9 +22,9 @@ const open = (m) => m.outcome === "uncertain" && isNum(m.limit);
 
 /** Judged groups for which neither harm nor safety is proven, by name. */
 export const unprovenGroups = (report) => (report.segments ?? []).filter((g) => g.metrics.some(open)).map(named);
-/** Those of them whose own estimate is beyond their limit. They withhold an approval. */
+/** Those of them that look clearly worse than their limit, see segments.py. They withhold an approval. */
 export const doubtfulGroups = (report) => (report.segments ?? [])
-  .filter((g) => g.metrics.some((m) => open(m) && m.estimate < m.limit)).map(named);
+  .filter((g) => g.metrics.some((m) => m.suspect)).map(named);
 
 export function segmentSection(item) {
   const report = item.report;
