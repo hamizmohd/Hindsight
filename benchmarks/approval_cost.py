@@ -25,13 +25,13 @@ for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import numpy as np
 from saving import save
-from stress import CASES, UP, Lists, Pair, Shop, Single, money, yes
+from stress import CASES, UP, Corner, Customers, Lists, Pair, Shop, Single, money, yes
 
 from hindsight.data import ArraySource
 from hindsight.gate import evaluate
 
 SHARES = (0.5, 0.8, 0.95, 0.99)
-WORLDS: dict[str, Single | Pair | Lists | Shop] = {
+WORLDS: dict[str, Single | Corner | Customers | Pair | Lists | Shop] = {
     "conversions, 20%": Single(10_000, 0.3, yes(0.2), yes(0.2), UP),
     "conversions, 20%, 10 decisions per user": Single(
         10_000, 0.3, yes(0.2), yes(0.2), UP, per_user=10, alike=0.5
@@ -54,6 +54,11 @@ WORLDS: dict[str, Single | Pair | Lists | Shop] = {
     "ranked lists, failures, 1%": Lists(20_000, 0.1, yes(0.01), yes(0.01), changed=1),
     "compare, conversions, 20%": Pair(10_000, (0.06, 0.5), yes(0.2), UP),
     "compare, failures, 1%": Pair(20_000, (0.06, 0.5), yes(0.01)),
+    **{
+        name: world
+        for name, world in CASES.items()
+        if isinstance(world, Customers) or (isinstance(world, Corner) and not world.named)
+    },
 }
 
 
@@ -68,8 +73,8 @@ def room_needed(job: tuple[str, int, int]) -> float:
         listed, _ = world.report(seed)
         sound = all(c["passed"] for c in listed["checks"])
         return -listed["metrics"][0]["dr"]["low"] if sound else np.inf
-    if isinstance(world, Shop):
-        clustered = world.active
+    if isinstance(world, Shop | Corner | Customers):
+        clustered = isinstance(world, Customers) or (isinstance(world, Shop) and world.active)
         batch, policy = world.data(seed)
         chosen = policy.statistics.model_copy(update={"candidate_budget": budget})
         policy = policy.model_copy(update={"statistics": chosen})
@@ -87,6 +92,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--budget", type=int, default=1, help="candidates one log may judge")
     parser.add_argument("--seed", type=int, default=3_000_000)
+    parser.add_argument("--only", default="", help="logs whose name contains this; '|' for or")
     parser.add_argument("--before", type=Path, help="results of the other version")
     parser.add_argument("--json", type=Path, help="save the results here")
     args = parser.parse_args()
@@ -99,7 +105,7 @@ def main() -> None:
     print(f"{'':<44}" + "".join(f"{s:>8.0%}" for s in SHARES) + "   more room for 80%")
     rooms = {row["model"]: row["room"] for row in old["results"]} if old else {}
     with ProcessPoolExecutor(args.workers) as pool:
-        for name in WORLDS:
+        for name in [n for n in WORLDS if any(part in n for part in args.only.split("|"))]:
             if args.budget > 1 and isinstance(WORLDS[name], Pair | Lists):
                 continue
             jobs = [(name, args.budget, args.seed + t) for t in range(args.trials)]
