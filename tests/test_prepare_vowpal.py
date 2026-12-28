@@ -54,6 +54,11 @@ def test_actions_without_a_name_are_counted_from_one(tmp_path):
     assert made[0]["action"] == "2"
 
 
+def test_the_context_does_not_replace_the_label(tmp_path):
+    same = {"reward": 9, "action": "x", "propensity": 0.01, "decision_id": "x", "time": "x"}
+    assert load(tmp_path, line(c={**line()["c"], **same})) == load(tmp_path, line())
+
+
 def test_what_is_left_out_is_counted(tmp_path):
     how = Reading()
     late = {"EventId": "e1", "RewardValue": 1}

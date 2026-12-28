@@ -32,9 +32,9 @@ What was wrong, and who is affected:
 - **Harm that begins late in a rollout showed slowly.** In one simulated case it is now found after 9,000 users
   instead of 40,000. Harm from the start is found slightly later.
 - **A scheduled re-check could lift a block by mistake.** If a re-check blocked a model, and the next one had too
-  little evidence, the older approval counted again and a new rollout could start. Judging the old log again had the
-  same effect. The block now stays until a newer log approves the model. If you use the folder for re-checks, look at
-  models that were blocked there and have a rollout.
+  little evidence, the older approval counted again and a new rollout could start. Judging an old log again had the
+  same effect, also after the re-checks were stopped and started again. The block now stays until a newer log approves
+  the model. If you use the folder for re-checks, look at models that were blocked there and have a rollout.
 - **A model that did harm on live traffic could go live again without new evidence.** After a rollback, judging it on
   the same log once more gave a new approval, and a new rollout could start. It now needs an approval on a log that was
   first judged after the rollback. This also holds for rollbacks from before the upgrade. A rollout that a person
@@ -43,6 +43,7 @@ What was wrong, and who is affected:
   access keys counted, so the rollout could not start.
 - The Java, JavaScript and Go routers could report once more after they were closed. The server then took them for
   alive, and later called them silent.
+- In logs of Vowpal Wabbit, a value in the context called `reward`, `action` or `propensity` replaced the real one.
 - The line that installs the PostgreSQL driver named the wrong package. It is `hindsight-gate[postgres]`.
 
 New or clearer:

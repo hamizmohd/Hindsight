@@ -299,15 +299,20 @@ def _copies(db: Database, evaluation: Row) -> list[Row]:
     ).fetchall()
 
 
-def _same_model(db: Database, evaluation: Row) -> list[str]:
-    """Every evaluation known to be of this model: on the same log, or in a series with it."""
-    found: set[str] = set()
+def _same_model(db: Database, evaluation: Row) -> dict[str, int]:
+    """Every evaluation known to be of this model: on the same log, or in a series with it.
+
+    With each comes the place of the first evaluation of its log. That is how old the log is here,
+    however often it is judged later.
+    """
+    found: dict[str, int] = {}
     waiting = [evaluation]
     while waiting:
-        for row in _copies(db, waiting.pop()):
+        copies = _copies(db, waiting.pop())
+        for row in copies:
             if row["id"] in found:
                 continue
-            found.add(row["id"])
+            found[row["id"]] = copies[0]["seq"]
             waiting += db.execute(
                 "SELECT id, recheck_id, logs_fingerprint, candidate_sha256, origin "
                 "FROM evaluations WHERE verdict IS NOT NULL AND (id IN "
@@ -315,7 +320,7 @@ def _same_model(db: Database, evaluation: Row) -> list[str]:
                 "(SELECT id FROM rechecks WHERE evaluation_id = ?))",
                 (row["recheck_id"], row["id"]),
             ).fetchall()
-    return sorted(found)
+    return found
 
 
 def live_harm(db: Database, evaluation: Row) -> dict[str, Any] | None:
@@ -350,31 +355,22 @@ def live_harm(db: Database, evaluation: Row) -> dict[str, Any] | None:
 def newer_block(db: Database, evaluation: Row) -> dict[str, Any] | None:
     """The re-check that blocked this model on a newer log, unless a later one approved it again.
 
-    A re-check that could not tell does not lift a block. Nor does judging a log once more that the
-    model had already passed: such a copy is as old as the first evaluation of that log.
+    A re-check that could not tell does not lift a block. Nor does judging a log once more that was
+    known before the block, also not in another series: a log is as old as its first evaluation.
     """
-    same = [(r["id"], r["seq"], r["recheck_id"]) for r in _copies(db, evaluation)]
-    models = {
-        r["evaluation_id"]
-        for run, _, series in same
-        for r in db.execute(
-            "SELECT evaluation_id FROM rechecks WHERE evaluation_id = ? OR id = ?", (run, series)
-        )
-    }
-    found = [
-        row
-        for model in models
-        for row in db.execute(
-            "SELECT id, batch, verdict, created_at, seq FROM evaluations "
-            "WHERE verdict IN ('approve', 'block') AND seq > ? AND recheck_id IN "
-            "(SELECT id FROM rechecks WHERE evaluation_id = ?) ORDER BY seq DESC LIMIT 1",
-            (min(seq for _, seq, _ in same), model),
-        )
-    ]
-    newest = max(found, key=lambda row: row["seq"], default=None)
-    if newest is None or newest["verdict"] != "block":
+    known = _same_model(db, evaluation)
+    newest: tuple[int, bool, Row] | None = None
+    for run, first in known.items():
+        row = db.execute(
+            "SELECT id, batch, verdict, created_at FROM evaluations "
+            "WHERE id = ? AND recheck_id IS NOT NULL AND verdict IN ('approve', 'block')",
+            (run,),
+        ).fetchone()
+        if row and (newest is None or (first, row["verdict"] == "block") > newest[:2]):
+            newest = first, row["verdict"] == "block", row
+    if newest is None or not newest[1] or newest[0] < known[evaluation["id"]]:
         return None
-    return {k: newest[k] for k in ("id", "batch", "verdict", "created_at")}
+    return {k: newest[2][k] for k in ("id", "batch", "verdict", "created_at")}
 
 
 def about(store: Store, run: str) -> dict[str, Any] | None:

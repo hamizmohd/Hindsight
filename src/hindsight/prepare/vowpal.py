@@ -61,13 +61,17 @@ def _decision(line: Mapping[str, Any]) -> dict[str, Any]:
     chosen = int(line.get("_label_Action", order[0]))
     if any(not 1 <= int(a) <= len(names) for a in (chosen, *order)):
         raise ValueError("it names an action that was not offered")
-    return {
+    label = {
         "decision_id": str(line["EventId"]),
         "time": line.get("Timestamp"),
         "action": names[chosen - 1],
         "propensity": float(line["_label_probability"]),
         "reward": -float(line["_label_cost"]),
+    }
+    return {
+        **label,
         **_shared(context),
+        **label,  # the context may hold a value called "reward", which is not the result
         **{f"{LIVE}.{names[int(a) - 1]}": float(p) for a, p in zip(order, chances, strict=True)},
     }
 

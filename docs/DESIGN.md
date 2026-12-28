@@ -333,7 +333,11 @@ also holds for copies of an evaluation and for the logs of its re-checks. A roll
 as harm. Moving up a stage always needs a person or your own automation to ask for it.
 
 This is a guard, not a lock. Hindsight knows when it first judged a log, not when the log was collected. A log with
-some rows removed, or an old one that it has never seen, counts as newer.
+some rows removed, or an old one that it has never seen, counts as newer. It takes two evaluations for the same model
+only if a series of re-checks links them, or if their logs hold the same decisions and their candidate files are the
+same byte for byte. So the same probabilities, exported again to another format, count as another model, and so does
+the model that was judged by hand on another log. Another rollout of the same model that already runs goes on by its
+own results.
 
 ## After the rollout
 
