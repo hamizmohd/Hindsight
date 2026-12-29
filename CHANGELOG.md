@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.10.1 (29 December 2026)
+## 2.10.1 (30 December 2026)
 
 The database stays the same, so 2.10.0 can still open it.
 
