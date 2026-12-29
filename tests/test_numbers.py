@@ -232,3 +232,56 @@ def test_the_design_guide_gives_the_measured_rollouts_with_repeated_failures():
     assert f"half of them within {half}" in design
     assert f"half of the sound ones needed {half} users, where 68,000 were enough" in changes
     assert next(r["median_looks"] for r in before if r["case"] == busy) == 68
+
+
+def test_the_design_guide_gives_the_measured_small_groups_and_large_customers():
+    design, changes = page("docs/DESIGN.md"), page("CHANGELOG.md")
+    rows = {
+        "stress-corner": {
+            "corner, logged 2%": "Harm in 1% of the traffic, action logged there at 2%",
+            "corner, logged 1%": "the same, logged at 1%",
+            "corner, logged 5%": "the same, logged at 5%",
+            "corner, no feature shows it": "the same at 2%, and no feature shows the group",
+            "corner, harm in every second decision": "**the same at 2%, harm in every second "
+            "decision**",
+            "corner, sales rise there": "the same at 2%, but sales rise there",
+        },
+        "stress-costs": {
+            "corner, costs": "Costs instead of failures, logged at 2%",
+            "corner, costs, a few huge": "the same, a few huge",
+            "corner, costs, logged 5%": "Costs, logged at 5%",
+        },
+        "stress-large": {
+            "large customers, one makes a quarter": "300 customers, the largest makes a quarter",
+            "large customers, each likes other models": "the same, and each likes other models",
+            "large customers, same action each time": "the same, and each gets the same action "
+            "every time",
+            "large customers, other tastes, same action each time": "300 customers, the largest "
+            "a quarter, other tastes, same action every time",
+            "large customers, one makes 40%": "300 customers, the largest makes 40%",
+            "large customers, one makes 40%, other tastes, same action": "the same, other "
+            "tastes, same action every time",
+            "large customers, one makes 9%": "300 customers, the largest makes 9%",
+            "large customers, 3,000 of them": "3,000 customers, a few very large",
+            "large customers, three of 16% who gain or lose 10 points": "**Three of 16% with "
+            "opposite tastes**",
+        },
+    }
+    worst = {}
+    for name, told in rows.items():
+        old, new = (
+            {r["case"]: r for r in measured(f"{name}{end}")["results"]} for end in ("-before", "")
+        )
+        assert set(old) == set(new) == set(told)
+        for case, row in told.items():
+            shares = [f"{d[case][w]:.1%}" for w in ("approved", "blocked") for d in (old, new)]
+            assert f"| {row} | {' | '.join(shares)} |" in design
+        worst[name] = [
+            max(r["approved"] for case, r in d.items() if "three of 16%" not in case)
+            for d in (old, new)
+        ]
+    before, now = worst["stress-large"]
+    assert f"up to {before:.1%} of the models at the limit were approved" in changes
+    assert f"Now it is at most {now:.1%}, with one exception" in changes
+    before, now = (max(worst["stress-corner"][i], worst["stress-costs"][i]) for i in (0, 1))
+    assert f"up to {before:.1%} were approved before, and at most {now:.1%} now" in changes

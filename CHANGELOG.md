@@ -39,9 +39,9 @@ What was wrong, and is repaired:
   models still complete as before. **A rollout takes much longer if a few users are far more active than the rest**: with
   2% who make 50 decisions, half of the sound ones needed 155,000 users, where 68,000 were enough before.
 - **Very large customers made verdicts too sure.** If a few customers make most of the decisions, up to 12.2% of the
-  models at the limit were approved. Now it is at most 5.0%. Logs with users of similar size lose nothing. **One
-  case is not repaired**: with three equally large customers who make half of the decisions, and like opposite models,
-  10.6% are still approved. With very large customers, sound models lose up to 14 points.
+  models at the limit were approved. Now it is at most 4.3%, with one exception. Logs with users of similar size lose
+  nothing. **One case is not repaired**: with three equally large customers who make half of the decisions, and like
+  opposite models, 10.6% are still approved. With very large customers, sound models lose up to 27 points.
 - **After an approval, the submitter could send nearly everyone to the new model at once.** Admins can now limit a
   rollout for each project: the largest first step, the fewest users per step, the largest alpha and the largest share
   of failed calls. Projects that ask for approvals have safe limits from the start (5%, 500 users, 0.05 and 5%), and

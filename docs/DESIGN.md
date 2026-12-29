@@ -162,16 +162,19 @@ logs per row for 2.9.0 and 3,000 for now):
 | Costs instead of failures, logged at 2% | 16.2% | 0.0% | 2.8% | 2.7% |
 | the same, a few huge | 1.2% | 0.0% | 0.6% | 0.5% |
 | Costs, logged at 5% | 7.0% | 0.0% | 2.0% | 1.4% |
-| 300 customers, the largest makes a quarter | 6.3% | 3.2% | 4.8% | 2.8% |
-| the same, and each likes other models | 8.7% | 4.3% | 3.5% | 1.4% |
-| the same, and each gets the same action every time | 8.2% | 3.8% | 6.7% | 3.4% |
-| 300 customers, the largest makes 40% | 7.1% | 3.4% | 4.9% | 2.9% |
-| 300 customers, the largest makes 9% | 5.6% | 5.0% | 5.2% | 4.6% |
-| 3,000 customers, a few very large | 6.2% | 2.9% | 5.5% | 3.3% |
+| 300 customers, the largest makes a quarter | 5.1% | 2.9% | 5.6% | 3.3% |
+| the same, and each likes other models | 5.6% | 2.9% | 6.8% | 2.9% |
+| the same, and each gets the same action every time | 7.5% | 1.7% | 6.2% | 1.3% |
+| 300 customers, the largest a quarter, other tastes, same action every time | 10.2% | 2.2% | 10.7% | 2.7% |
+| 300 customers, the largest makes 40% | 6.3% | 3.5% | 6.6% | 3.5% |
+| the same, other tastes, same action every time | 12.2% | 2.2% | 12.3% | 2.7% |
+| 300 customers, the largest makes 9% | 4.2% | 4.3% | 4.7% | 4.1% |
+| 3,000 customers, a few very large | 6.0% | 3.0% | 5.9% | 3.5% |
+| **Three of 16% with opposite tastes** | 11.5% | 10.6% | 12.3% | 10.5% |
 
-The row in bold still blocks somewhat too often. What the two corrections cost, for models that 2.9.0 approved in exactly
-50%, 80%, 95% and 99% of 1,000 logs (`python benchmarks/approval_cost.py`, budget of 1). In the last row, no gain was
-large enough for 99% with 2.9.0:
+The two rows in bold are still wrong too often. What the two corrections cost, for models that 2.9.0 approved in exactly
+50%, 80%, 95% and 99% of 1,000 logs (`python benchmarks/approval_cost.py`, budget of 1). "Not reached" means
+that 2.9.0 did not approve so often however good the model was:
 
 | Log | 50% | 80% | 95% | 99% |
 |---|---|---|---|---|
@@ -185,11 +188,17 @@ large enough for 99% with 2.9.0:
 | Costs, a few very active users | 43.6% | 76.1% | 94.3% | 98.8% |
 | Revenue, a few huge orders | 48.4% | 77.0% | 92.7% | 98.4% |
 | Harm in 1% of the traffic, action logged there at 2% | 18.0% | 48.8% | 75.9% | 95.3% |
-| 300 customers, the largest makes a quarter | 40.8% | 70.6% | 90.5% | 98.4% |
-| 300 customers, the largest makes 40% | 36.3% | 67.3% | 89.6% | not reached |
+| 300 customers, the largest makes a quarter | 40.3% | 70.1% | 90.0% | 98.3% |
+| the same, and each gets the same action every time | 25.0% | 62.3% | not reached | not reached |
+| 300 customers, the largest makes 40% | 35.8% | 66.9% | 89.3% | not reached |
+| the same, other tastes, same action every time | 22.9% | 64.0% | not reached | not reached |
+| 300 customers, the largest makes 9% | 48.6% | 79.0% | 94.7% | 98.8% |
+| 3,000 customers, a few very large | 37.3% | 71.1% | 90.1% | 97.6% |
 
-Ordinary logs pay little, except the one in bold: costs with a few huge amounts. The correction could be left out for
-costs, but then 16.2% of the models that raise the costs of a small group to exactly the limit would be approved.
+Ordinary logs pay little, except the one in bold: costs with a few huge amounts. **With a few very large customers, a
+sound model needs a much longer log or a clearer gain**, above all if each always gets the same action. Then each of them
+is a single draw, and a log with few draws proves little. For costs, the correction could be left out,
+but then 16.2% of the models that raise the costs of a small group to exactly the limit would be approved.
 
 The rare failures that 2.8.0 already handled stay handled (`python benchmarks/rare_harm.py --trials 2000`):
 

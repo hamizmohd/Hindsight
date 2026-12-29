@@ -104,8 +104,12 @@ def main() -> None:
     print(f"{args.trials} logs per row, budget {args.budget}. Approved, where the first run has")
     print(f"{'':<44}" + "".join(f"{s:>8.0%}" for s in SHARES) + "   more room for 80%")
     rooms = {row["model"]: row["room"] for row in old["results"]} if old else {}
+    names = [n for n in WORLDS if any(part in n for part in args.only.split("|"))]
+    if missing := [n for n in names if old and n not in rooms]:
+        names = [n for n in names if n in rooms]
+        print("Left out, because the first run does not have them: " + ", ".join(missing))
     with ProcessPoolExecutor(args.workers) as pool:
-        for name in [n for n in WORLDS if any(part in n for part in args.only.split("|"))]:
+        for name in names:
             if args.budget > 1 and isinstance(WORLDS[name], Pair | Lists):
                 continue
             jobs = [(name, args.budget, args.seed + t) for t in range(args.trials)]

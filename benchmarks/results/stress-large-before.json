@@ -3,56 +3,80 @@
  "version": "2.9.0",
  "code": "5712334f04bd",
  "trials": 1000,
- "seed": 41000000,
+ "seed": 900000,
  "alpha": 0.05,
  "results": [
   {
    "case": "large customers, one makes a quarter",
-   "log_accepted": 0.993,
-   "approved": 0.063,
-   "blocked": 0.048,
-   "error": 0.015059000285543528,
+   "log_accepted": 0.995,
+   "approved": 0.051,
+   "blocked": 0.056,
+   "error": 0.014250696207554212,
    "above": false
   },
   {
    "case": "large customers, each likes other models",
-   "log_accepted": 0.992,
-   "approved": 0.087,
-   "blocked": 0.035,
-   "error": 0.017468317881238597,
+   "log_accepted": 0.995,
+   "approved": 0.056,
+   "blocked": 0.068,
+   "error": 0.015603372763604668,
    "above": true
   },
   {
    "case": "large customers, same action each time",
-   "log_accepted": 0.946,
-   "approved": 0.082,
-   "blocked": 0.067,
-   "error": 0.01700530157333295,
+   "log_accepted": 0.937,
+   "approved": 0.075,
+   "blocked": 0.062,
+   "error": 0.016325164623978528,
+   "above": true
+  },
+  {
+   "case": "large customers, other tastes, same action each time",
+   "log_accepted": 0.937,
+   "approved": 0.102,
+   "blocked": 0.107,
+   "error": 0.01915903759587104,
+   "above": true
+  },
+  {
+   "case": "large customers, one makes 40%, other tastes, same action",
+   "log_accepted": 0.875,
+   "approved": 0.122,
+   "blocked": 0.123,
+   "error": 0.02035674909213158,
    "above": true
   },
   {
    "case": "large customers, 3,000 of them",
-   "log_accepted": 0.987,
-   "approved": 0.062,
-   "blocked": 0.055,
-   "error": 0.014946975934950854,
+   "log_accepted": 0.995,
+   "approved": 0.06,
+   "blocked": 0.059,
+   "error": 0.014719586950726572,
    "above": false
   },
   {
    "case": "large customers, one makes 40%",
    "log_accepted": 0.989,
-   "approved": 0.071,
-   "blocked": 0.049,
-   "error": 0.015918168688640034,
+   "approved": 0.063,
+   "blocked": 0.066,
+   "error": 0.015388683842356369,
    "above": true
   },
   {
    "case": "large customers, one makes 9%",
-   "log_accepted": 0.996,
-   "approved": 0.056,
-   "blocked": 0.052,
-   "error": 0.014250696207554212,
+   "log_accepted": 0.998,
+   "approved": 0.042,
+   "blocked": 0.047,
+   "error": 0.013117511410324748,
    "above": false
+  },
+  {
+   "case": "large customers, three of 16% who gain or lose 10 points",
+   "log_accepted": 0.992,
+   "approved": 0.115,
+   "blocked": 0.123,
+   "error": 0.02035674909213158,
+   "above": true
   }
  ]
 }
