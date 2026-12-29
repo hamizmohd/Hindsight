@@ -2,6 +2,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -26,16 +27,6 @@ def approved(
     store, verdict="approve", origin="api", name="Offer model", project="default", cluster=None
 ):
     """A finished evaluation without paying for a real one."""
-    run = store.begin(
-        origin=origin,
-        name=name,
-        logs_sha="s",
-        fingerprint=name,
-        candidate_sha="c",
-        policy_toml='name = "x"',
-        rules="r",
-        project=project,
-    )[0]
     metrics = [
         {
             "name": n,
@@ -51,7 +42,19 @@ def approved(
     report = {"verdict": verdict, "name": name, "metrics": metrics}
     report["policy"] = {"columns": {"cluster": cluster}}
     report["diagnostics"] = {"decisions": 5000, "independent_units": 1000}
-    store.finish(run, report)
+    # This run looks like one of a server, which would hold it. Otherwise a real one closes it.
+    with patch("hindsight.database._OnlyServer.alive", return_value=True):
+        run = store.begin(
+            origin=origin,
+            name=name,
+            logs_sha="s",
+            fingerprint=name,
+            candidate_sha="c",
+            policy_toml='name = "x"',
+            rules="r",
+            project=project,
+        )[0]
+        store.finish(run, report)
     return run
 
 
@@ -84,6 +87,14 @@ def start(client, store, **kw):
     response = client.post("/api/rollouts", json=body)
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def test_a_server_that_looks_for_lost_runs_leaves_those_of_these_tests_alone(tmp_path, monkeypatch):
+    # It looks every 5 seconds, and now and then that was just between the two halves of `approved`.
+    monkeypatch.setattr("hindsight.api.WATCH_SECONDS", 0.001)
+    with TestClient(create_app(tmp_path / "r.db"), base_url=BASE):
+        for each in range(30):
+            approved(Store(tmp_path / "r.db"), name=f"m{each}")
 
 
 def test_only_an_approval_starts_one_rollout(app):
