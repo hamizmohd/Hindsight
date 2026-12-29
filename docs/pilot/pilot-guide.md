@@ -52,14 +52,13 @@ where you work.
 
 ## Week 1: check the log
 
-**Install.** Use version 2.10.0. Older versions [approve too often](../DESIGN.md#uncertainty) in hard cases, also with
-yes/no results. 2.10.0 repairs those that we know, except for some with costs or revenue, and one with
-yes/no results that is blocked in 6.8% of the logs instead of 5%. You need Python 3.11 or
-newer. In a new, empty folder:
+**Install.** Use version 2.10.1. Versions before 2.10.0 [approve too often](../DESIGN.md#uncertainty) in hard cases,
+also with yes/no results. 2.10.0 repairs those that we know, except for some with costs or revenue, and one with yes/no
+results that is blocked in 6.8% of the logs instead of 5%. You need Python 3.11 or newer. In a new, empty folder:
 
 ```
 python -m venv hindsight-env
-hindsight-env\Scripts\python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/tags/v2.10.0.zip
+hindsight-env\Scripts\python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/tags/v2.10.1.zip
 hindsight-env\Scripts\hindsight --version
 ```
 

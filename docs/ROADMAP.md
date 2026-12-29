@@ -1,7 +1,7 @@
 # Roadmap
 
 Version 1 answered one question well: may this model go live? The work since removes the reasons why a team
-could not use it. Version 2.10.0 has everything that is ticked below. Each milestone
+could not use it. Version 2.10.1 has everything that is ticked below. Each milestone
 closes a gap named in [COMPARISON.md](COMPARISON.md) or found while preparing real logs.
 
 **No new extras for now.** Until a real team uses the core, work goes into the core: that its verdicts are right, and that
