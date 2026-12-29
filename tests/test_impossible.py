@@ -173,3 +173,15 @@ def test_a_repeated_report_succeeds_whatever_the_rules_are_now(app, monkeypatch)
         service.observe(store, rollout, "a", odd, arm(1200), "x")
     again = service.observe(store, rollout, "a", odd, arm(1200), "x")
     assert again["units"]["candidate"] == 300
+
+
+def test_a_few_busy_users_do_not_excuse_everybody(app, monkeypatch):
+    """The log had one user with very many decisions, but the average is about all of them."""
+    _, store = app
+    monkeypatch.setattr(service, "scales_of", lambda report: {"converted": "rate"})
+    monkeypatch.setattr(service, "_events_per_unit", lambda factor, report: 236.0)
+    run = approved(store, cluster="user_id")
+    rollout = service.start_rollout(store, run, {**PLAN, "decisions_per_unit": 2}, "x")["id"]
+    body = {"count": 300, "total": [9000, 0], "total_squares": [270_000, 0]}
+    with pytest.raises(ContractError, match="four times"):
+        service.observe(store, rollout, "a", body, arm(1200), "x")

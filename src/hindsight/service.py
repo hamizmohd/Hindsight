@@ -454,9 +454,12 @@ def _events_per_unit(factor: float, report: Mapping[str, Any]) -> float:
     busy = float(report["diagnostics"].get("busy_unit") or logged)  # None before 2.10
     if not report["policy"]["columns"].get("cluster") or busy < 1.3 * logged:  # that much is luck
         busy = logged
-    # In a ranked list, every position can have a result of its own.
-    results = float(report["diagnostics"].get("results_per_decision") or 1.0)
-    return max(factor, busy, busy * factor / logged) * results
+    return max(factor, busy, busy * factor / logged) * _results_per_decision(report)
+
+
+def _results_per_decision(report: Mapping[str, Any]) -> float:
+    """In a ranked list, every position can have a result of its own."""
+    return float(report["diagnostics"].get("results_per_decision") or 1.0)
 
 
 def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any]) -> float:
@@ -553,9 +556,13 @@ def start_rollout(
                 "min_improvement": m["min_improvement"]
                 * (loss if m["min_improvement"] < 0 else gain),
                 "min_improvement_per_decision": m["min_improvement"],
-                # A yes/no outcome can happen at most once per decision.
+                # A yes/no outcome can happen at most once per decision, or position of a list.
                 **(
-                    {"events_per_unit": events, "once": said == 1 and events < 1.5}
+                    {
+                        "events_per_unit": events,
+                        "usual_events": max(factor, logged) * _results_per_decision(report),
+                        "once": said == 1 and events < 1.5,
+                    }
                     if scales.get(m["name"]) == "rate"
                     else {}
                 ),
@@ -660,7 +667,7 @@ def _plausible(row: Row, increment: Mapping[str, Any], together: Mapping[str, An
         if "once" not in metric:  # not yes/no, or from before 2.10, when the plan did not matter
             continue
         times = 2 if metric["once"] else 4
-        most = times * metric["events_per_unit"]
+        most = times * metric["usual_events"]
         for name in ARMS:
             if (name, metric["direction"]) == ("candidate", "decrease"):
                 continue
