@@ -33,7 +33,8 @@ router.Close()                      // when the service ends
 ```
 
 - Many goroutines can share each of these. Make one of each when the service starts.
-- `Flush` waits for the server. After an error, call it again: nothing is lost.
+- `Flush` waits for the server. After an error, call it again. Only results that the server refused as
+  impossible are lost, and count as discarded.
 - `ChooseFrom` draws only from the actions that your business rules allow. With none allowed it returns an error.
 - The router writes one line per change with `log/slog`, unless you set `Warn`.
 

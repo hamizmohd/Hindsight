@@ -6,6 +6,7 @@ An engine opens connections, takes the write lock, and knows its own tables and 
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 import uuid
 from collections.abc import Iterable, Iterator, Sequence
@@ -16,7 +17,8 @@ from typing import Any, Protocol
 from .errors import ContractError
 
 VERSION = 14
-PATIENCE = 10.0  # seconds to wait for a file that another program has locked
+# Seconds to wait for a file that another program has locked. The reporters wait 10 for an answer.
+PATIENCE = 7.0
 
 
 class DatabaseInUse(RuntimeError):
@@ -89,8 +91,12 @@ class Engine(Protocol):
     def prepare(self) -> None:
         """Once, before anything else."""
 
-    def writing(self) -> AbstractContextManager[Database]:
-        """One change, saved as a whole or not at all, while nobody else writes."""
+    def queue(self, turn: threading.Lock) -> AbstractContextManager[None]:
+        """Wait for the other threads of this program that want to write."""
+
+    def writing(self, began: float | None = None) -> AbstractContextManager[Database]:
+        """One change, saved as a whole or not at all, while nobody else writes. What was waited
+        since `began` counts as a part of the patience."""
 
     def reading(self) -> AbstractContextManager[Database]:
         """One consistent snapshot across several queries."""
@@ -457,16 +463,29 @@ class Sqlite:
         except sqlite3.OperationalError as exc:
             if getattr(exc, "sqlite_errorcode", 0) & 0xFF not in _LOCKED:
                 raise
-            raise DatabaseLocked(
-                f"{self.name} is locked by another program, such as a backup. Nothing was saved. "
-                "Try again shortly."
-            ) from exc
+            raise self._locked() from exc
         finally:
             db.close()  # closing rolls back anything left uncommitted
 
+    def _locked(self) -> DatabaseLocked:
+        return DatabaseLocked(
+            f"{self.name} is locked by another program, such as a backup. Nothing was saved. "
+            "Try again shortly."
+        )
+
     @contextmanager
-    def writing(self) -> Iterator[Database]:
-        with self._connect() as db:
+    def queue(self, turn: threading.Lock) -> Iterator[None]:
+        if not turn.acquire(timeout=PATIENCE):
+            raise self._locked()
+        try:
+            yield
+        finally:
+            turn.release()
+
+    @contextmanager
+    def writing(self, began: float | None = None) -> Iterator[Database]:
+        waited = time.monotonic() - began if began is not None else 0.0
+        with self._connect(max(PATIENCE - waited, 0.0)) as db:
             db.execute("BEGIN IMMEDIATE")  # takes the write lock before anything is read
             yield db
             db.execute("COMMIT")

@@ -24,7 +24,9 @@ ENDINGS = {
 def verdict_problem(row: Row, finished: dict[str, Any] | None) -> str | None:
     """Compare an evaluation with its 'evaluation.finished' event."""
     if finished is None:
-        return "has a verdict that was never recorded" if row["verdict"] else None
+        if row["verdict"]:
+            return "has a verdict that was never recorded"
+        return "was closed without a record" if row["status"] == "done" else None
     if row["verdict"] != finished.get("verdict") or row["status"] != "done":
         return "shows a different verdict from the one recorded"
     digest = hashlib.sha256((row["report"] or "").encode()).hexdigest()
@@ -117,7 +119,7 @@ def seal_older(db: Database) -> dict[str, Any] | None:
     """What events did not say before 2.10, as the upgrade finds it. None for a new database."""
     keys = {r["id"]: text_digest(r["secret_sha256"]) for r in db.execute("SELECT * FROM keys")}
     last = db.execute("SELECT MAX(seq) FROM evaluations").fetchone()[0]
-    if not keys and last is None:
+    if not keys and last is None and not db.execute("SELECT 1 FROM sessions").fetchone():
         return None
     fallbacks = [
         {"rollout": r["rollout_id"], "stage": r["stage"], **counted(r)}
@@ -170,7 +172,8 @@ class _Rollout:
             self.seals.append(detail.get("decision_sha256"))
             self.starts = detail.get("starts_sha256")
             if "fallbacks" in detail:
-                self.fallbacks[len(self.stages) - 1] = detail["fallbacks"]
+                step = len(self.stages) - (action != "rollout.advanced")  # those of the new step
+                self.fallbacks[step] = detail["fallbacks"]
         if action in ("rollout.observed", "rollout.watched") and detail["source"] == "reported":
             self.observed[detail["key"]] = detail.get("body_sha256")  # None: from before 2.10
         if action == "rollout.observed":

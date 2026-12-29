@@ -460,7 +460,12 @@ class Postgres:
             db.raw.execute("ROLLBACK")
 
     @contextmanager
-    def writing(self) -> Iterator[Database]:
+    def queue(self, turn: threading.Lock) -> Iterator[None]:
+        with turn:
+            yield
+
+    @contextmanager
+    def writing(self, began: float | None = None) -> Iterator[Database]:
         # Each statement sees what was committed before it began, so everything after the lock is
         # up to date.
         with self._transaction("BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE") as db:

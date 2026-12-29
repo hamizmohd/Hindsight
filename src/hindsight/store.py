@@ -12,7 +12,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -224,7 +224,8 @@ class Store:
     def write(self) -> Iterator[Database]:
         """One atomic change. The write lock is taken first, so what is read stays true."""
         # Threads queue here in turn. SQLite's own waiting is a sleep that can starve a writer.
-        with self._writing, self.engine.writing() as db:
+        began = time.monotonic()
+        with self.engine.queue(self._writing), self.engine.writing(began) as db:
             yield db
 
     @contextmanager
@@ -543,7 +544,7 @@ class Store:
 
     def set_bounds(self, slug: str, wanted: bounds.Bounds | None, actor: str) -> None:
         """How bold the plan of a rollout may be. None goes back to the default."""
-        self.set_rules(slug, actor, limits=(wanted,))
+        self.set_rules(slug, actor, limits=wanted.to_dict() if wanted else None, reset=not wanted)
 
     def set_rules(
         self,
@@ -551,14 +552,20 @@ class Store:
         actor: str,
         *,
         approvals: int | None = None,
-        limits: tuple[bounds.Bounds | None] | None = None,
+        limits: Mapping[str, Any] | None = None,
+        reset: bool = False,
     ) -> None:
-        """Change either or both. If one is refused or the file is locked, neither is saved."""
+        """Change either or both. If one is refused or the file is locked, neither is saved.
+
+        Bounds that `limits` leaves out stay as they are. `reset` goes back to the default.
+        """
         with self.write() as db:
             if approvals is not None:
                 self._set_approvals(db, slug, approvals, actor)
-            if limits is not None:
-                self._set_bounds(db, slug, limits[0], actor)
+            if limits is not None or reset:
+                now_allowed = {} if reset else (bounds.of(db, slug) or bounds.SAFE).to_dict()
+                wanted = None if reset else bounds.Bounds(**{**now_allowed, **(limits or {})})
+                self._set_bounds(db, slug, wanted, actor)
 
     @staticmethod
     def _set_approvals(db: Database, slug: str, needed: int, actor: str) -> None:

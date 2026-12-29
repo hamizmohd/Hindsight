@@ -281,9 +281,10 @@ type Flushed struct {
 	Discarded     int // units dropped: the stage or state changed, or the server refused their sums
 }
 
-// Flush sends units whose window has closed. It is safe to call again after any failure, and then
-// nothing is lost or counted twice. Call it once at start too. A *ReportError means that the server
-// could not be reached or refused.
+// Flush sends units whose window has closed. It is safe to call again after any failure: nothing is
+// counted twice, and what the server did not get is sent again. Only sums that it refused as wrong
+// are dropped and count as discarded. Call it once at start too. A *ReportError means that the
+// server could not be reached or refused.
 func (r *RolloutReporter) Flush(ctx context.Context) (Flushed, error) {
 	r.flushing.Lock()
 	defer r.flushing.Unlock()

@@ -1,6 +1,7 @@
 """What a project allows in the plan of a rollout. Whoever approves a model sees it."""
 
 import pytest
+import test_rollout_api
 from fastapi.testclient import TestClient
 from test_approvals import store, submitted
 from test_rollout_api import BASE, approved
@@ -154,3 +155,60 @@ def test_a_refused_change_leaves_the_bounds_as_they_were(store):
     change = {"approvals_needed": 5, "rollout_bounds": {"max_first_share": 0.5}}  # too few people
     assert client.patch("/api/projects/default", json=change).status_code == 409
     assert store.projects()[0] == before
+
+
+def gaining(store, monkeypatch, logged=5.0):
+    """An approved model that must gain 2 points per decision, from a log with 5 for each user."""
+    metrics = [("converted", "primary", "increase", 0.02, 0.05)]
+    monkeypatch.setattr(test_rollout_api, "METRICS", metrics)
+    monkeypatch.setattr(service, "_logged_per_unit", lambda report: logged)
+    return ready(store)
+
+
+def test_a_submitter_cannot_lower_the_gain_that_was_approved(store, monkeypatch):
+    run = gaining(store, monkeypatch)
+    with pytest.raises(Conflict, match=r"gain.*5 decisions"):
+        service.start_rollout(store, run, {"decisions_per_unit": 1}, "ana")
+    made = service.start_rollout(store, run, {"decisions_per_unit": 4.9}, "ana")
+    assert made["metrics"][0]["min_improvement"] == pytest.approx(0.1)
+
+
+def test_more_decisions_than_logged_ask_for_a_larger_gain(store, monkeypatch):
+    run = gaining(store, monkeypatch)
+    made = service.start_rollout(store, run, {"decisions_per_unit": 10}, "ana")
+    assert made["metrics"][0]["min_improvement"] == pytest.approx(0.2)
+
+
+def test_bounds_that_are_left_out_stay_as_they_are(store):
+    client = TestClient(create_app(store.target), base_url=BASE)
+    store.set_bounds("default", Bounds(0.01, 5000, 0.01, 0.01), "cy")
+    change = {"rollout_bounds": {"max_alpha": 0.02}}
+    said = client.patch("/api/projects/default", json=change)
+    assert said.json()["rollout_bounds"] == Bounds(0.01, 5000, 0.02, 0.01).to_dict()
+
+
+@pytest.mark.parametrize(
+    ("slug", "change", "code"),
+    [
+        ("nowhere", {"approvals_needed": None}, 422),
+        ("default", {"approvals_needed": None}, 422),
+        ("nowhere", {"approvals_needed": 0}, 404),
+    ],
+)
+def test_a_change_of_nothing_is_refused(store, slug, change, code):
+    client = TestClient(create_app(store.target), base_url=BASE)
+    assert client.patch(f"/api/projects/{slug}", json=change).status_code == code
+
+
+def test_an_approval_covers_only_the_bounds_that_were_shown(store):
+    """An admin may widen them while someone reads the report."""
+    run = submitted(store)
+    client = TestClient(create_app(store.target), base_url=BASE)
+    url = f"/api/evaluations/{run}/approval"
+    head = {"Authorization": f"Bearer {store.keys['ben']['secret']}"}
+    seen = client.get(f"/api/evaluations/{run}", headers=head).json()["release"]["bounds"]
+    store.set_bounds("default", Bounds(max_first_share=0.9), "cy")
+    late = client.post(url, json={"bounds": seen}, headers=head)
+    assert late.status_code == 409 and "changed" in late.json()["detail"]
+    now = client.get(f"/api/evaluations/{run}", headers=head).json()["release"]["bounds"]
+    assert client.post(url, json={"bounds": now}, headers=head).status_code == 201

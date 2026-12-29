@@ -1,5 +1,7 @@
 """Totals of yes/no results that no group of users can have."""
 
+import json
+
 import pytest
 from test_rollout_api import PLAN, app, approved, arm
 
@@ -112,3 +114,62 @@ def test_without_a_word_about_decisions_several_events_are_possible(app, monkeyp
     rollout = service.start_rollout(store, approved(store, cluster="user_id"), unsaid, "x")["id"]
     body = {"count": 300, "total": [500], "total_squares": [1500]}
     service.observe(store, rollout, "a", body, body, "x")
+
+
+def test_a_model_that_makes_users_fail_again_and_again_is_rolled_back(app, monkeypatch):
+    """Refusing its results as too many would hide just the harm that a rollout looks for."""
+    _, store = app
+    monkeypatch.setattr(service, "scales_of", lambda report: {"complained": "rate"})
+    rollout = service.start_rollout(store, approved(store), PLAN, "x")["id"]
+    harmed = {"count": 1000, "total": [200, 3000], "total_squares": [200, 9000]}
+    after = service.observe(store, rollout, "a", harmed, arm(4000), "x")
+    assert after["state"] == "rolled_back"
+
+
+def test_the_current_model_cannot_have_too_many_failures(app, monkeypatch):
+    """There they would make a bad new model look good."""
+    _, store = app
+    monkeypatch.setattr(service, "scales_of", lambda report: {"complained": "rate"})
+    rollout = service.start_rollout(store, approved(store), PLAN, "x")["id"]
+    wrong = {"count": 4000, "total": [800, 12000], "total_squares": [800, 36000]}
+    with pytest.raises(ContractError, match="more than twice"):
+        service.observe(store, rollout, "a", arm(1000), wrong, "x")
+
+
+def test_a_rollout_from_before_the_upgrade_goes_on(send, app):
+    """Older rollouts saved 1 event per user if all limits were 0, whatever the log showed."""
+    _, store = app
+    observe = send()
+    with store.write() as db:
+        (row,) = db.execute("SELECT metrics FROM rollouts").fetchall()
+        older = [{k: v for k, v in m.items() if k != "once"} for m in json.loads(row["metrics"])]
+        db.execute("UPDATE rollouts SET metrics = ?", (json.dumps(older),))
+    assert observe(300, 1800, 11600)["units"]["candidate"] == 300
+
+
+def test_one_bot_does_not_block_all_later_reports(send):
+    observe = send()
+    observe(50, 1002, 1_000_004)  # a bot with 1,000 among few users
+    for _ in range(3):
+        observe(300, 90)
+    assert observe(300, 90)["units"]["candidate"] == 1250
+
+
+def test_too_many_results_cannot_hide_in_small_reports(send):
+    observe = send()
+    observe(60, 180, 540)
+    with pytest.raises(ContractError, match="more than twice"):
+        observe(60, 180, 540)
+
+
+def test_a_repeated_report_succeeds_whatever_the_rules_are_now(app, monkeypatch):
+    """The answer to it was lost, and the server has been upgraded since."""
+    _, store = app
+    monkeypatch.setattr(service, "scales_of", lambda report: {"converted": "rate"})
+    rollout = service.start_rollout(store, approved(store), PLAN, "x")["id"]
+    odd = {"count": 300, "total": [90, 0], "total_squares": [91, 0]}
+    with monkeypatch.context() as before:
+        before.setattr(service, "_possible", lambda row, increment: None)
+        service.observe(store, rollout, "a", odd, arm(1200), "x")
+    again = service.observe(store, rollout, "a", odd, arm(1200), "x")
+    assert again["units"]["candidate"] == 300

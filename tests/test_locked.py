@@ -1,7 +1,9 @@
 """Another program holds the database file. The answer comes soon, and says so."""
 
+import inspect
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 import pytest
@@ -12,6 +14,7 @@ from hindsight.api import create_app
 from hindsight.auth import create_key
 from hindsight.cli import main
 from hindsight.demo import write_demo
+from hindsight.sdk import RolloutReporter
 from hindsight.store import Store
 
 pytestmark = pytest.mark.sqlite
@@ -114,6 +117,9 @@ def test_a_verdict_is_saved_although_the_file_was_locked_for_a_moment(tmp_path, 
     other.close()
     (run,) = Store(path).recent()
     assert run["status"] == "done" and len(waited) == 3
+    said = [e["action"] for e in Store(path).events()]
+    assert said.count("evaluation.finished") == 1
+    assert Store(path).verify_events()["ok"]
 
 
 def test_a_project_is_not_changed_by_half(held, monkeypatch):
@@ -124,11 +130,11 @@ def test_a_project_is_not_changed_by_half(held, monkeypatch):
     begun = []
     writing = database.Sqlite.writing
 
-    def one_change_at_a_time(self):
+    def one_change_at_a_time(self, *began):
         begun.append(1)
         if len(begun) == 2:
             other.execute("BEGIN IMMEDIATE")
-        return writing(self)
+        return writing(self, *began)
 
     monkeypatch.setattr(database.Sqlite, "writing", one_change_at_a_time)
     said = client.patch("/api/projects/default", json=change)
@@ -138,3 +144,24 @@ def test_a_project_is_not_changed_by_half(held, monkeypatch):
     (kept,) = client.get("/api/projects").json()
     assert said.status_code == 200
     assert kept["approvals_needed"] == 1 and kept["rollout_bounds"]["max_first_share"] == 0.02
+
+
+def test_many_who_wait_at_once_do_not_wait_one_after_the_other(held):
+    client, other, _, _ = held
+    other.execute("BEGIN IMMEDIATE")
+    began = time.monotonic()
+    with ThreadPoolExecutor(8) as pool:
+        asked = [
+            pool.submit(client.post, "/api/projects", json={"slug": f"w{i}", "name": "W"})
+            for i in range(8)
+        ]
+        codes = {a.result().status_code for a in asked}
+    took = time.monotonic() - began
+    other.execute("ROLLBACK")
+    assert codes == {503}
+    assert took < 8 * 0.2  # one after the other would take at least this long
+
+
+def test_the_answer_comes_before_a_reporter_gives_up():
+    waits = inspect.signature(RolloutReporter).parameters["timeout"].default
+    assert waits - 2 >= database.PATIENCE

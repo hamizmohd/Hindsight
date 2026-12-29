@@ -695,11 +695,11 @@ def _bounds(args: argparse.Namespace, store: Store) -> int:
     given = {k: v for k, v in given.items() if v is not None}
     if args.reset and given:
         raise ContractError("--reset goes back to the default, so it takes no other bounds")
-    before = now()
+    now()  # says so if there is no such project
     if args.reset:
         store.set_bounds(args.project, None, "cli")
     elif given:
-        store.set_bounds(args.project, Bounds(**{**(before or {}), **given}), "cli")
+        store.set_rules(args.project, "cli", limits=given)
     allowed = now()
     says = Bounds(**allowed).says() if allowed else "any plan"
     print(f"Rollouts in '{args.project}' may have {says}")

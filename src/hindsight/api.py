@@ -53,7 +53,7 @@ from . import (
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
-from .bounds import SAFE, Bounds
+from .bounds import SAFE
 from .config import parse_policy
 from .database import DatabaseLocked, DatabaseUnavailable, Presence, is_address
 from .demo import SCENARIOS, write_demo, write_newer
@@ -369,7 +369,10 @@ class Passing(FileResponse):
 
 
 class RolloutBounds(_Body):
-    """What the plan of a rollout may be at most, or at least. See `hindsight.bounds`."""
+    """What the plan of a rollout may be at most, or at least. See `hindsight.bounds`.
+
+    A bound that is left out stays as it is.
+    """
 
     max_first_share: float = Field(SAFE.max_first_share, strict=True)
     min_units_per_stage: int = Field(SAFE.min_units_per_stage, strict=True)
@@ -382,6 +385,12 @@ class ProjectRules(_Body):
 
     approvals_needed: int | None = Field(None, strict=True, ge=0, le=MAX_APPROVALS)
     rollout_bounds: RolloutBounds | None = None
+
+
+class Approval(_Body):
+    """The bounds that the report showed. If they have changed since, nothing is approved."""
+
+    bounds: RolloutBounds | None = None
 
 
 class NewKey(_Body):
@@ -747,15 +756,16 @@ def create_app(
     def change_project(slug: str, body: ProjectRules, who: Admin) -> dict[str, Any]:
         """How many people besides the submitter must approve a model before its rollout, and how
         bold the plan of that rollout may be."""
-        if not body.model_fields_set:
-            raise ContractError("Say what to change: approvals_needed or rollout_bounds")
         given = body.rollout_bounds
-        wanted = Bounds(**given.model_dump()) if given else None
+        reset = given is None and "rollout_bounds" in body.model_fields_set
+        if body.approvals_needed is None and given is None and not reset:
+            raise ContractError("Say what to change: approvals_needed or rollout_bounds")
         store.set_rules(
             slug,
             who.name,
             approvals=body.approvals_needed,
-            limits=(wanted,) if "rollout_bounds" in body.model_fields_set else None,
+            limits=given.model_dump(exclude_unset=True) if given else None,
+            reset=reset,
         )
         return next(p for p in store.projects() if p["slug"] == slug)
 
@@ -791,8 +801,10 @@ def create_app(
         return approvals.waiting(store, who.name)
 
     @app.post("/api/evaluations/{run_id}/approval", status_code=201)
-    def approve(run_id: str, who: Submitter) -> dict[str, Any]:
-        return approvals.approve(store, run_id, who.name)
+    def approve(run_id: str, who: Submitter, body: Approval | None = None) -> dict[str, Any]:
+        shown = body.bounds if body else None
+        seen = shown.model_dump() if shown else None
+        return approvals.approve(store, run_id, who.name, seen)
 
     @app.delete("/api/evaluations/{run_id}/approval")
     def withdraw(run_id: str, who: Submitter) -> dict[str, Any]:

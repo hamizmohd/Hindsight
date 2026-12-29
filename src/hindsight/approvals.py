@@ -20,6 +20,7 @@ with the model's probabilities. Often that is a job with a key of its own.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -134,13 +135,21 @@ def view(store: Store, run: str, actor: str) -> dict[str, Any] | None:
         }
 
 
-def approve(store: Store, run: str, actor: str) -> dict[str, Any]:
+def approve(
+    store: Store, run: str, actor: str, seen: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """`seen` are the bounds that the approver was shown, if known."""
     with store.write() as db:
         row = _open(db, run)
         if refusal := _refusal(db, row, standing(db, row), actor):
             raise Conflict(refusal)
         allowed = of(db, row["project"])
         shown = allowed.to_dict() if allowed else None
+        if seen is not None and seen != shown:
+            raise Conflict(
+                "The limits for the rollout have changed since this page was loaded. Load it "
+                "again, and look at them before you approve."
+            )
         db.execute(
             "INSERT INTO approvals (evaluation_id, actor, at, bounds) VALUES (?, ?, ?, ?)",
             (run, actor, now(), canonical(shown) if shown else None),

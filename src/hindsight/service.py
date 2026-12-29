@@ -535,16 +535,23 @@ def start_rollout(
         factor = _decisions_per_unit(plan, report)
         said = factor if (plan or {}).get("decisions_per_unit") is not None else None
         events = _events_per_unit(factor, report)
-        # Whoever approved saw losses per decision. A larger number than the log shows would allow
-        # more of them to each user than was agreed, so it only widens what is expected.
-        agreed = min(factor, _logged_per_unit(report)) if approvers else factor
+        # Whoever approved saw limits per decision. Naming more decisions than the log shows would
+        # allow each user a larger loss than was agreed, and naming fewer would ask for less gain.
+        logged = _logged_per_unit(report)
+        loss, gain = (min(factor, logged), max(factor, logged)) if approvers else (factor, factor)
+        if gain > 1.1 * factor and any(m["min_improvement"] > 0 for m in report["metrics"]):
+            raise Conflict(
+                "This model was approved because of a gain per decision, and in the log a user "
+                f"made {logged:.3g} decisions. With decisions_per_unit of {factor:g}, less gain "
+                "would be asked for than was approved. Follow each user for as long as in the log."
+            )
         # From the saved report only, so a client can say what a unit is but not set the limits.
         metrics = [
             {
                 "name": m["name"],
                 "direction": m["direction"],
                 "min_improvement": m["min_improvement"]
-                * (agreed if m["min_improvement"] < 0 else factor),
+                * (loss if m["min_improvement"] < 0 else gain),
                 "min_improvement_per_decision": m["min_improvement"],
                 # A yes/no outcome can happen at most once per decision.
                 **(
@@ -642,17 +649,27 @@ def _possible(row: Row, increment: Mapping[str, Mapping[str, Any]]) -> None:
             )
 
 
-def _plausible(row: Row, stage: Mapping[str, Any]) -> None:
-    """Refuse far more yes/no results than the plan expects, also in all reports together.
+def _plausible(row: Row, increment: Mapping[str, Any], together: Mapping[str, Any]) -> None:
+    """Refuse far more yes/no results than the plan expects, also in many small reports.
 
     A plan for one decision per user still allows twice as many: some users always come back.
+    A new model under which users fail again and again is judged and not refused, as that is the
+    harm to look for. A report that is fine by itself is never refused for what others sent.
     """
     for j, metric in enumerate(json.loads(row["metrics"])):
-        times = 2 if metric.get("once") else 4
-        most = times * (metric.get("events_per_unit") or math.inf)
+        if "once" not in metric:  # not yes/no, or from before 2.10, when the plan did not matter
+            continue
+        times = 2 if metric["once"] else 4
+        most = times * metric["events_per_unit"]
         for name in ARMS:
-            n, total = stage[name]["count"], stage[name]["total"][j]
-            if n >= MIN_ARM_UNITS and total > most * n:
+            if (name, metric["direction"]) == ("candidate", "decrease"):
+                continue
+            if increment[name]["total"][j] <= most * increment[name]["count"]:
+                continue
+            for part in (increment, together):  # a few users prove nothing by themselves
+                n, total = part[name]["count"], part[name]["total"][j]
+                if n < MIN_ARM_UNITS or total <= most * n:
+                    continue
                 raise ContractError(
                     f"{name}: {total:g} yes/no results of {metric['name']} from {n} users is more "
                     f"than {'twice' if times == 2 else 'four times'} what the plan says one user "
@@ -836,8 +853,7 @@ def _watch(
     text = canonical(health.to_dict())
     before = json.loads(row["health"])["word"] if row["health"] else None
     if source == "reported":
-        _plausible(row, increment)
-        _plausible(row, periods[-1])
+        _plausible(row, increment, periods[-1])
     detail = {"key": key, "period": len(periods) - 1, "source": source, **increment}
     detail |= {"body_sha256": digest} if digest else {}
     add_event(
@@ -873,8 +889,7 @@ def _add_increment(
             },
         }
     if source == "reported":
-        _plausible(row, increment)
-        _plausible(row, current)
+        _plausible(row, increment, current)
     detail = {"key": key, "stage": len(stages) - 1, "source": source, **increment}
     detail |= {"body_sha256": digest} if digest else {}
     starts = _add_start(json.loads(row["starts"]), stages, _parse_plan(json.loads(row["plan"])))
@@ -900,7 +915,6 @@ def observe(
             "candidate": _arm(candidate, metrics, "candidate"),
             "control": _arm(control, metrics, "control"),
         }
-        _possible(row, increment)
         body = canonical({**increment, "stage": stage})
         digest = hashlib.sha256(body.encode()).hexdigest()
         seen = db.execute(
@@ -913,6 +927,7 @@ def observe(
                     "This key was already used with different numbers. Use a new key for new data."
                 )
             return _view(db, row)
+        _possible(row, increment)
         if row["watching"]:
             # A missing stage could hide users that were split at the last share of the rollout.
             if stage != _report_stage(row):

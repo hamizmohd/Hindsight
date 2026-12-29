@@ -293,7 +293,8 @@ public final class RolloutReporter {
      * Send units whose window has closed. Safe to call again after any failure. Call it once at
      * start too.
      *
-     * @throws ReportError if the server cannot be reached or refuses. Nothing is lost: call it again.
+     * @throws ReportError if the server cannot be reached or refuses. Call it again. Only sums
+     *     that the server refused as wrong are lost, and count as discarded.
      */
     public Flushed flush() {
         synchronized (flushing) {

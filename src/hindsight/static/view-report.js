@@ -259,7 +259,8 @@ function launch(ctx, item) {
   const problem = el("div"), start = el("button", { class: "button primary" }, "Start rollout");
   const form = el("form", { class: "form launch" },
     needed ? el("div", { class: "stack tight" }, field("plan-each", `How many decisions will one ${unit} make while you watch them?`, each,
-      cluster ? `The whole log shows ${logged}. If you watch each ${unit} for a shorter time, enter less: a high number allows more harm.`
+      cluster ? `The whole log shows ${logged}. ${item.release && r.metrics.some((m) => m.min_improvement > 0) ? `Watch each ${unit} for as long as in the log, because a gain per decision was approved.`
+        : `If you watch each ${unit} for a shorter time, enter less: a high number allows more harm.`}`
         : "Usually 1 when each row is a different person."),
     each.value ? null : el("div", {}, el("button", { type: "button", class: "button small", onclick: (e) => {
       each.value = String(logged);
@@ -301,7 +302,7 @@ function approval(ctx, item) {
   const act = (label, method, done, primary) => {
     const button = el("button", { type: "button", class: primary ? "button primary" : "button small" }, label);
     button.addEventListener("click", () => busy(button, problem, async () => {
-      await ctx.api(`/api/evaluations/${id(item.id)}/approval`, { method });
+      await ctx.api(`/api/evaluations/${id(item.id)}/approval`, { method, ...(method === "POST" ? { json: { bounds: state.bounds } } : {}) });
       draw(ctx, await ctx.api(`/api/evaluations/${id(item.id)}`));
       ctx.main.focus({ preventScroll: true });
       toast(done);

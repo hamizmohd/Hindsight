@@ -14,7 +14,7 @@ import test_rollout_api
 from fastapi.testclient import TestClient
 from test_rollout_api import BASE, PLAN, app, approved, arm, observation, start
 
-from hindsight import api, approvals, audit, following, service
+from hindsight import api, approvals, audit, following, people, service
 from hindsight.api import create_app
 from hindsight.auth import create_key
 from hindsight.bounds import SAFE
@@ -26,6 +26,7 @@ from hindsight.errors import ContractError
 from hindsight.majority import Majority
 from hindsight.rollout import ArmTotals, LiveMetric, RolloutPlan, StageTotals, decide
 from hindsight.sdk import write_candidate
+from hindsight.sso import Identity
 from hindsight.store import Conflict, DatabaseInUse, Store, add_event
 
 __all__ = ["app"]
@@ -205,6 +206,7 @@ def test_huge_texts_are_refused(tmp_path):
 EDITS = {
     "fingerprint": "UPDATE evaluations SET logs_fingerprint = 'new'",
     "unfinished run closed": "UPDATE evaluations SET status = 'failed' WHERE status = 'running'",
+    "unfinished run called done": "UPDATE evaluations SET status = 'done' WHERE status = 'running'",
     "origin": "UPDATE evaluations SET origin = 'demo'",
     "policy": "UPDATE evaluations SET policy_toml = 'x'",
     "actor": "UPDATE evaluations SET actor = 'someone'",
@@ -489,3 +491,47 @@ def test_a_csv_candidate_never_holds_a_formula(tmp_path):
     with pytest.raises(ContractError, match="cannot hold safely"):
         write_candidate(tmp_path / "log.parquet", tmp_path / "c.csv", *given, features=["x"])
     write_candidate(tmp_path / "log.parquet", tmp_path / "c.parquet", *given, features=["x"])
+
+
+def test_a_database_with_only_company_sign_ins_is_sealed_too(app):
+    _, store = app
+    people.sign_in(store, Identity("i", "1", "dora", "submitter"), 9999)
+    with store.read() as db:
+        (event,) = db.execute(
+            "SELECT seq, detail FROM events WHERE action = 'session.started'"
+        ).fetchall()
+    older = json.loads(event["detail"])
+    older.pop("secret_mark")  # which 2.9 did not write
+    names = "events_no_change ON events" if is_postgres(store) else "events_no_update"
+    tamper.edit(
+        store,
+        f"DROP TRIGGER {names}",
+        ("UPDATE events SET detail = ? WHERE seq = ?", json.dumps(older), event["seq"]),
+    )
+    with store.write() as db:
+        sealed = audit.seal_older(db)
+        assert sealed
+        add_event(db, "system", "database.sealed", "database", sealed)
+        assert audit.state_problem(db) is None
+
+
+def test_fallbacks_of_a_later_step_are_not_mixed_up(app):
+    """After a backup was restored, routers may still report the share of a later step."""
+    client, store = app
+    made = start(client, store)
+
+    def report(share, asked, failed):
+        said = following.Report("a" * 32, "running", share, asked, 40, 0, 60.0, fallbacks=failed)
+        service.report_router(store, made["id"], said, "edge")
+
+    report(0.5, 5000, 20)
+    report(0.2, 60, 1)
+    url = f"/api/rollouts/{made['id']}"
+    lift = observation("a", arm(4000, 0.3, 0.02), arm(16000))
+    assert client.post(f"{url}/observations", json=lift).status_code == 200
+    for asked in (130, 200, 270):  # the results wait until the router has reported again
+        report(0.2, asked, 2)
+    assert store.verify_events()["ok"], store.verify_events()["message"]
+    said = client.post(f"{url}/advance")
+    assert said.status_code == 200, said.text
+    assert store.verify_events()["ok"], store.verify_events()["message"]
