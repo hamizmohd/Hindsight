@@ -440,7 +440,9 @@ def _events_per_unit(factor: float, report: Mapping[str, Any]) -> float:
     busy = float(report["diagnostics"].get("busy_unit") or logged)  # None before 2.10
     if not report["policy"]["columns"].get("cluster") or busy < 1.3 * logged:  # that much is luck
         busy = logged
-    return max(factor, busy, busy * factor / logged)
+    # In a ranked list, every position can have a result of its own.
+    results = float(report["diagnostics"].get("results_per_decision") or 1.0)
+    return max(factor, busy, busy * factor / logged) * results
 
 
 def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any]) -> float:
@@ -523,7 +525,7 @@ def start_rollout(
                 "direction": m["direction"],
                 "min_improvement": m["min_improvement"] * factor,
                 "min_improvement_per_decision": m["min_improvement"],
-                # A yes/no outcome can happen at most once per decision.
+                # A yes/no outcome can happen at most once per decision, or position of a list.
                 **({"events_per_unit": events} if scales.get(m["name"]) == "rate" else {}),
             }
             for m in report["metrics"]

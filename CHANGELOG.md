@@ -25,7 +25,7 @@ What was wrong, and is repaired:
   and in 6.3% now. Sound models with many groups and a tight limit lose up to 8.4 points of their approvals.
 - **The same for groups that are too small to be judged.** The report only said that they lack the evidence, however
   bad they looked. An approval is now withheld if such a group has at least 200 decisions and looks worse than its
-  limit by more than 1.64 standard errors, also if it is a single customer. A small country that lost 15 points where 5 were allowed was approved in
+  limit by more than 1.64 standard errors, also if it is a single customer. A small country that lost 14 points where 5 were allowed was approved in
   97.6% before and in 0.8% now. Both rules together cost sound models up to 10.1 points. Groups with fewer decisions
   are named, and can still hide harm.
 - **A rollout could complete before anybody met the harm.** If 1 user in 1,000 fails all 20 times, a model exactly at

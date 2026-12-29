@@ -280,8 +280,8 @@ Approved, of 3,000 logs per row (`python benchmarks/group_rule.py --trials 3000 
 | Harmed: smallest of 5 loses 7 points, 5 allowed | 78.2% | 2.0% | 6.3% | 6.3% |
 | Harmed: smallest of 5 loses 9 points, 5 allowed | 7.3% | 0.0% | 0.0% | 0.0% |
 | Harmed: one of 20 small countries loses 10 points, 5 allowed | 98.1% | 88.8% | 95.6% | 42.0% |
-| Harmed: one of 20 small countries loses 15 points, 5 allowed | 97.6% | 88.4% | 95.1% | 0.8% |
-| **Harmed: one of 50 tiny countries loses 25 points, 5 allowed** | 95.1% | 82.3% | 91.3% | 88.6% |
+| Harmed: one of 20 small countries loses 14 points, 5 allowed | 97.6% | 88.4% | 95.1% | 0.8% |
+| **Harmed: one of 50 tiny countries loses 21 points, 5 allowed** | 95.1% | 82.3% | 91.3% | 88.6% |
 
 So a group that can be judged, or has at least 200 decisions, rarely hides harm well beyond its limit. **A tiny group
 still does**, as the last row shows. Sound models lose up to ten points of their approvals if there are many groups with

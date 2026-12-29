@@ -610,8 +610,14 @@ CASES: dict[str, World] = {
     "corner, costs, logged 5%": Corner(0.05, spread=1.0),
     # A few customers make most of the decisions.
     "large customers, one makes a quarter": Customers(1.2, effect=0.05),
-    "large customers, each likes other models": Customers(1.2, effect=0.15),
+    "large customers, each likes other models": Customers(1.2, effect=0.15, rate=0.5),
     "large customers, same action each time": Customers(1.2, same=True),
+    "large customers, other tastes, same action each time": Customers(
+        1.2, effect=0.15, same=True, rate=0.5
+    ),
+    "large customers, one makes 40%, other tastes, same action": Customers(
+        1.5, effect=0.15, same=True, rate=0.5
+    ),
     "large customers, 3,000 of them": Customers(1.2, effect=0.05, number=3000, n=30_000),
     "large customers, one makes 40%": Customers(1.5, effect=0.05),
     "large customers, one makes 9%": Customers(0.8, effect=0.05),

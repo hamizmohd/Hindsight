@@ -122,8 +122,8 @@ HARMED: dict[str, Groups | Corner] = {
     "smallest of 5 loses 13 points, 5 allowed": Groups(5, 8_000, 0.05, 0.3, lost=0.13),
     "one of 20 small loses 5 points, all that is allowed": Groups(20, 20_000, 0.05, 0.2, lost=0.05),
     "one of 20 small loses 10 points, 5 allowed": Groups(20, 20_000, 0.05, 0.2, lost=0.10),
-    "one of 20 small loses 15 points, 5 allowed": Groups(20, 20_000, 0.05, 0.2, lost=0.15),
-    "one of 50 tiny loses 25 points, 5 allowed": Groups(50, 20_000, 0.05, 0.3, lost=0.25),
+    "one of 20 small loses 14 points, 5 allowed": Groups(20, 20_000, 0.05, 0.2, lost=0.14),
+    "one of 50 tiny loses 21 points, 5 allowed": Groups(50, 20_000, 0.05, 0.3, lost=0.21),
     "a group that almost never got the new action, at its limit": Corner(
         0.02, share=0.05, named=True
     ),

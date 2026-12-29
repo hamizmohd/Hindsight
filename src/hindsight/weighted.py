@@ -73,6 +73,7 @@ class Accumulator:
         self.policy = policy
         self.count = np.zeros(g)
         self.present = np.zeros((g, parts))
+        self.present_square = 0.0  # of the parts that a decision has
         self.weight = np.zeros((g, parts))
         self.weighted = np.zeros((g, parts, m))
         self.reward = np.zeros((g, m))
@@ -129,6 +130,7 @@ class Accumulator:
             for part in np.flatnonzero(here.any(axis=0)):
                 rows_here = here[:, part]
                 self.table[:, :, part] += powers(w[rows_here, part], y[rows_here, part] - center)
+        self.present_square += float((here.sum(axis=1) ** 2).sum())
         per_decision = y.sum(axis=1)
         for j in range(y.shape[2]):
             self.reward[:, j] += total(per_decision[:, j])
@@ -247,6 +249,7 @@ class Accumulator:
                     miscalibrated_actions=(),
                     weight_histogram=tuple(int(v) for v in self.histogram),
                     busy_unit=busy(self.count),
+                    results_per_decision=self.present_square / max(float(present.sum()), 1.0),
                 ),
             ),
             balance,

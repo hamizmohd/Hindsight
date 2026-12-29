@@ -258,7 +258,7 @@
    "all": 0.42033333333333334
   },
   {
-   "case": "one of 20 small loses 15 points, 5 allowed",
+   "case": "one of 20 small loses 14 points, 5 allowed",
    "sound": false,
    "never": 0.976,
    "approved": {
@@ -272,7 +272,7 @@
    "all": 0.008
   },
   {
-   "case": "one of 50 tiny loses 25 points, 5 allowed",
+   "case": "one of 50 tiny loses 21 points, 5 allowed",
    "sound": false,
    "never": 0.9513333333333334,
    "approved": {

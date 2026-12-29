@@ -77,6 +77,7 @@ class Diagnostics:
     miscalibrated_actions: tuple[tuple[str, float], ...]  # action, observed/expected frequency
     weight_histogram: tuple[int, ...]
     busy_unit: float  # decisions of the unit behind an average decision, see skew.py
+    results_per_decision: float = 1.0  # positions of the list behind an average position
 
 
 @dataclass(frozen=True)

@@ -380,6 +380,22 @@ def test_a_user_who_fails_every_time_may_not_have_been_seen_yet():
     assert decide(PLAN, failed, history).action is Action.COMPLETE
 
 
+def test_the_reason_says_why_a_rollout_with_good_results_still_waits():
+    """`Keep collecting` alone would leave people guessing, for weeks if a few users are busy."""
+    history, new, old = [], 0, 0  # cumulative
+    for share in PLAN.stages:
+        new += round(60_000 * share)
+        old += 60_000 - round(60_000 * share)
+        history.append(StageTotals(share, arm(new, new // 100), arm(old, old // 100)))
+    calm = (LiveMetric("failed", -1.0, -0.02, 1.0),)
+    assert decide(PLAN, calm, history).action is Action.COMPLETE
+    busy = decide(PLAN, (LiveMetric("failed", -1.0, -0.02, 200.0),), history)
+    assert busy.action is Action.HOLD
+    assert "Not met yet: one user can have about 200 results of failed" in busy.reason
+    unproven = decide(PLAN, (LiveMetric("failed", -1.0, -0.0001, 200.0),), history)
+    assert unproven.action is Action.HOLD and "Not met yet" not in unproven.reason
+
+
 def test_a_user_who_loses_every_success_may_not_have_been_seen_yet():
     # Nearly all of 20 decisions succeed. With the new model 1 user in 1,000 loses all of them,
     # which is just the limit. At a last step of 5%, 2,700 users of the new model may show none.

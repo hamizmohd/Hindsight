@@ -88,6 +88,7 @@ AT_LIMIT = {
     "1 user in 1,000 fails 40 times, 20 on average": World(20, 0.001, 40, 0.004),
     "1 user in 1,000 fails 20 times, 5% of all once": World(20, 0.001, 20, 0.05),
     "one decision per user, 1 user in 1,000 fails": World(1, 0.001, 1, 0.004),
+    "lists of 10, 1 user in 1,000 fails at every position": World(10, 0.001, 10, 0.004),
     "1 user in 1,000 loses 20 of 20 successes": World(20, 0.001, 20, 0.004, rises=True),
     "the same, last step 25%": World(20, 0.001, 20, 0.004, rises=True, plan=SHORT),
     "the same, last step 5%": World(20, 0.001, 20, 0.004, rises=True, plan=SHORTEST),

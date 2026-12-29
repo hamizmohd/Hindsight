@@ -114,7 +114,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from enum import StrEnum
 from typing import Any
 
@@ -658,9 +658,20 @@ def decide(
         return result(
             Action.COMPLETE, "Complete: every metric is confidently better than its limit."
         )
+    # What would count if nobody could have more than one result.
+    calm = judge_metrics(
+        [replace(m, events_per_unit=m.events_per_unit and 1.0) for m in metrics],
+        *(counts, totals, squares, _tuning(plan), plan.alpha, whole_alpha(plan.alpha)),
+    )
+    unmet = "".join(
+        f" Not met yet: one user can have about {m.events_per_unit:.3g} results of {m.name}, and "
+        "too few users were seen to know that none of them fails every time."
+        for m, s, c in zip(metrics, statuses, calm, strict=True)
+        if s.outcome != "pass" and c.outcome == "pass"
+    )
     return result(
         Action.HOLD,
         f"Hold: not yet proven for {', '.join(unproven)}. Keep collecting data (a verdict also "
         f"needs {MIN_ARM_UNITS} units in each arm, and yes/no metrics about {MIN_EVENTS:.0f} "
-        "events).",
+        f"events).{unmet}",
     )

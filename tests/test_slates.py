@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 
 from choices_calibration import Slates, policy, slates_run
 
-from hindsight import slates
+from hindsight import service, slates
 from hindsight.data import hash_ints
 from hindsight.errors import ContractError
 from hindsight.slates import SlateBatch, evaluate_slates, judge_slates, log_fingerprint
@@ -207,3 +207,25 @@ def test_cluster_must_not_change_inside_a_list(tmp_path):
 
     with pytest.raises(ContractError, match="row 5"):
         evaluate_slates(*write(tmp_path, logs, cands, log_header=[*LOG, "user"]), clustered)
+
+
+@pytest.mark.parametrize(("outcomes", "results"), [("position", 10), ("list", 1)])
+def test_a_list_can_fail_at_every_position(outcomes, results):
+    """A rollout must expect as many failures of one user as a list has positions."""
+    rng, n = np.random.default_rng(0), 2000
+    failed = (rng.random((n, 10)) < 0.01).astype(float)
+    report = judge_slates(
+        [
+            SlateBatch(
+                np.ones((n, 10)),
+                failed[:, :, None],
+                np.ones((n, 10), bool),
+                hash_ints(np.arange(n)),
+            )
+        ],
+        policy(),
+        outcomes=outcomes,
+    )
+    assert report["diagnostics"]["results_per_decision"] == results
+    assert service._events_per_unit(1.0, report) == results
+    assert service._events_per_unit(3.0, report) == 3 * results
