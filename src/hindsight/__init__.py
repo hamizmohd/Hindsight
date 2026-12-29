@@ -1,3 +1,3 @@
 """Hindsight: a counterfactual release gate for decision models."""
 
-__version__ = "2.10.0"
+__version__ = "2.10.1"
