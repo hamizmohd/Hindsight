@@ -278,12 +278,13 @@ type Flushed struct {
 	SentCandidate int
 	SentControl   int
 	Pending       int // units still inside their window
-	Discarded     int // units dropped because the stage or state changed under them
+	Discarded     int // units dropped: the stage or state changed, or the server refused their sums
 }
 
-// Flush sends units whose window has closed. It is safe to call again after any failure, and then
-// nothing is lost or counted twice. Call it once at start too. A *ReportError means that the server
-// could not be reached or refused.
+// Flush sends units whose window has closed. It is safe to call again after any failure: nothing is
+// counted twice, and what the server did not get is sent again. Only sums that it refused as wrong
+// are dropped and count as discarded. Call it once at start too. A *ReportError means that the
+// server could not be reached or refused.
 func (r *RolloutReporter) Flush(ctx context.Context) (Flushed, error) {
 	r.flushing.Lock()
 	defer r.flushing.Unlock()
@@ -333,6 +334,12 @@ func (r *RolloutReporter) Flush(ctx context.Context) (Flushed, error) {
 			var problem *ReportError
 			if errors.As(err, &problem) && problem.Status == 409 {
 				r.discard() // the rollout closed or moved on; the next flush reports it
+			} else if problem != nil && slices.Contains([]int{400, 413, 422}, problem.Status) {
+				// Never accepted, and it must not block what comes after it.
+				r.mu.Lock()
+				r.discarded += r.outbox.candidate + r.outbox.control
+				r.mu.Unlock()
+				r.outbox = nil
 			}
 			return Flushed{}, err
 		}

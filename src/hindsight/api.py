@@ -53,8 +53,9 @@ from . import (
 from .alerts import Alerts
 from .audit import scales_of
 from .auth import LOOPBACK, Principal, authenticate, create_key
+from .bounds import SAFE
 from .config import parse_policy
-from .database import DatabaseUnavailable, Presence, is_address
+from .database import DatabaseLocked, DatabaseUnavailable, Presence, is_address
 from .demo import SCENARIOS, write_demo, write_newer
 from .errors import ContractError
 from .export import report_html, report_markdown
@@ -131,6 +132,14 @@ class _TooLarge(Exception):
 
 class _Unfinished(Exception):
     """A new log changed while it was copied."""
+
+
+def _away(exc: DatabaseUnavailable) -> JSONResponse:
+    """The message of a lock names a file of the server, which is for its log only."""
+    text = "The database cannot be reached. Try again shortly."
+    if isinstance(exc, DatabaseLocked):
+        text = "The database is locked by another program. Nothing was saved. Try again shortly."
+    return JSONResponse({"detail": text}, 503, headers={"Retry-After": "5"})
 
 
 class GuardMiddleware:
@@ -226,7 +235,11 @@ class GuardMiddleware:
                 message["headers"] = [*given, *(h for h in extra if h[0] not in named)]
             await send(message)
 
-        refusal = await self._refusal(scope, limit, upload)
+        try:
+            refusal = await self._refusal(scope, limit, upload)
+        except DatabaseUnavailable as exc:  # a key cannot be checked. This is outside the app
+            log.error("%s", exc)
+            refusal = _away(exc)
         if refusal:
             await refusal(scope, receive, secured)
             return
@@ -355,13 +368,39 @@ class Passing(FileResponse):
             await asyncio.to_thread(shutil.rmtree, self.folder, ignore_errors=True)
 
 
+class RolloutBounds(_Body):
+    """What the plan of a rollout may be at most, or at least. See `hindsight.bounds`.
+
+    A bound that is left out stays as it is.
+    """
+
+    max_first_share: float = Field(SAFE.max_first_share, strict=True)
+    min_units_per_stage: int = Field(SAFE.min_units_per_stage, strict=True)
+    max_alpha: float = Field(SAFE.max_alpha, strict=True)
+    max_fallback_share: float = Field(SAFE.max_fallback_share, strict=True)
+
+
 class ProjectRules(_Body):
-    approvals_needed: int = Field(strict=True, ge=0, le=MAX_APPROVALS)
+    """What is left out stays as it is. Bounds of null go back to the default."""
+
+    approvals_needed: int | None = Field(None, strict=True, ge=0, le=MAX_APPROVALS)
+    rollout_bounds: RolloutBounds | None = None
+
+
+class Approval(_Body):
+    """The bounds that the report showed. If they have changed since, nothing is approved."""
+
+    bounds: RolloutBounds | None = None
 
 
 class NewKey(_Body):
     name: str
     role: Literal["viewer", "router", "submitter", "admin"]
+    kind: Literal["person", "service"] = "service"  # only persons can approve
+
+
+class KeyKind(_Body):
+    kind: Literal["person", "service"]
 
 
 class NewRollout(_Body):
@@ -538,7 +577,7 @@ def create_app(
     @app.exception_handler(DatabaseUnavailable)
     async def away(_: Request, exc: DatabaseUnavailable) -> JSONResponse:
         log.error("%s", exc)
-        return JSONResponse({"detail": "The database cannot be reached. Try again shortly."}, 503)
+        return _away(exc)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -715,8 +754,19 @@ def create_app(
 
     @app.patch("/api/projects/{slug}")
     def change_project(slug: str, body: ProjectRules, who: Admin) -> dict[str, Any]:
-        """How many people besides the submitter must approve a model before its rollout."""
-        store.set_approvals(slug, body.approvals_needed, who.name)
+        """How many people besides the submitter must approve a model before its rollout, and how
+        bold the plan of that rollout may be."""
+        given = body.rollout_bounds
+        reset = given is None and "rollout_bounds" in body.model_fields_set
+        if body.approvals_needed is None and given is None and not reset:
+            raise ContractError("Say what to change: approvals_needed or rollout_bounds")
+        store.set_rules(
+            slug,
+            who.name,
+            approvals=body.approvals_needed,
+            limits=given.model_dump(exclude_unset=True) if given else None,
+            reset=reset,
+        )
         return next(p for p in store.projects() if p["slug"] == slug)
 
     @app.get("/api/policies")
@@ -751,8 +801,10 @@ def create_app(
         return approvals.waiting(store, who.name)
 
     @app.post("/api/evaluations/{run_id}/approval", status_code=201)
-    def approve(run_id: str, who: Submitter) -> dict[str, Any]:
-        return approvals.approve(store, run_id, who.name)
+    def approve(run_id: str, who: Submitter, body: Approval | None = None) -> dict[str, Any]:
+        shown = body.bounds if body else None
+        seen = shown.model_dump() if shown else None
+        return approvals.approve(store, run_id, who.name, seen)
 
     @app.delete("/api/evaluations/{run_id}/approval")
     def withdraw(run_id: str, who: Submitter) -> dict[str, Any]:
@@ -1157,7 +1209,13 @@ def create_app(
 
     @app.post("/api/keys", status_code=201)
     def new_key(body: NewKey, who: Admin) -> dict[str, str | None]:
-        return create_key(store, body.name, body.role, who.name)
+        return create_key(store, body.name, body.role, who.name, body.kind)
+
+    @app.post("/api/keys/{key_id}/kind")
+    def key_kind(key_id: str, body: KeyKind, who: Admin) -> dict[str, str]:
+        """Say whether a key from before version 2.10 belongs to a person or a program."""
+        store.set_kind(key_id, body.kind, who.name)
+        return {"id": key_id, "kind": body.kind}
 
     @app.delete("/api/keys/{key_id}")
     def revoke(key_id: str, who: Admin) -> dict[str, str]:

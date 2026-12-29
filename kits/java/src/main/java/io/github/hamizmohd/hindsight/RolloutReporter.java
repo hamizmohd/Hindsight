@@ -27,7 +27,7 @@ public final class RolloutReporter {
      *
      * @param decision hold, advance, rollback or complete; or null, if nothing was decided
      * @param pending units still inside their window
-     * @param discarded units dropped because the stage or state changed under them
+     * @param discarded units dropped: the stage or state changed, or the server refused their sums
      */
     public record Flushed(
             State state,
@@ -293,7 +293,8 @@ public final class RolloutReporter {
      * Send units whose window has closed. Safe to call again after any failure. Call it once at
      * start too.
      *
-     * @throws ReportError if the server cannot be reached or refuses. Nothing is lost: call it again.
+     * @throws ReportError if the server cannot be reached or refuses. Call it again. Only sums
+     *     that the server refused as wrong are lost, and count as discarded.
      */
     public Flushed flush() {
         synchronized (flushing) {
@@ -329,6 +330,12 @@ public final class RolloutReporter {
                 } catch (ReportError e) {
                     if (e.status() == 409) { // the rollout closed or moved on; the next flush reports it
                         discard();
+                    } else if (List.of(400, 413, 422).contains(e.status())) {
+                        // Never accepted, and it must not block what comes after it.
+                        synchronized (this) {
+                            discarded += outbox.candidate + outbox.control;
+                        }
+                        outbox = null;
                     }
                     throw e;
                 }

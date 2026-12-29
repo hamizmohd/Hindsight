@@ -5,7 +5,7 @@ import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, lo
   status, table, tabs, toast, verdictTone, verdictWord, when } from "./dom.js";
 import { count, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
 import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection, smallGroups, unprovenGroups } from "./report-parts.js";
-import { approvalCount, EFFECT, effect, modelHref, policyHref, results, rolloutHref } from "./shared.js";
+import { approvalCount, boundsText, EFFECT, effect, modelHref, policyHref, results, rolloutHref } from "./shared.js";
 import { recheckNotes, strictness } from "./rechecks.js";
 import { saveForm } from "./view-policy.js";
 
@@ -239,7 +239,8 @@ function launch(ctx, item) {
   const each = el("input", { type: "number", value: loose.length && logged > 1.5 ? "" : String(logged), min: "1", step: "any", required: true });
   const effect = el("p", { class: "sub", role: "status" });
   const explain = () => {
-    const times = Number(each.value);
+    // Where people approve, they agreed to losses per decision. More decisions than in the log do not raise them.
+    const times = item.release ? Math.min(Number(each.value), Math.max(1, d.decisions / Math.max(1, cluster ? d.independent_units : d.decisions))) : Number(each.value);
     effect.textContent = times >= 1 ? loose.map((m) => {
       const scale = item.scales?.[m.name], per = scale === "rate" ? ` per 100 ${plural(unit)}` : ` per ${unit}`;
       return `${m.name} ${reader({ ...m, scale, min_improvement: m.min_improvement * times }, [], per).need()}.`;
@@ -258,7 +259,8 @@ function launch(ctx, item) {
   const problem = el("div"), start = el("button", { class: "button primary" }, "Start rollout");
   const form = el("form", { class: "form launch" },
     needed ? el("div", { class: "stack tight" }, field("plan-each", `How many decisions will one ${unit} make while you watch them?`, each,
-      cluster ? `The whole log shows ${logged}. If you watch each ${unit} for a shorter time, enter less: a high number allows more harm.`
+      cluster ? `The whole log shows ${logged}. ${item.release && r.metrics.some((m) => m.min_improvement > 0) ? `Watch each ${unit} for as long as in the log, because a gain per decision was approved.`
+        : `If you watch each ${unit} for a shorter time, enter less: a high number allows more harm.`}`
         : "Usually 1 when each row is a different person."),
     each.value ? null : el("div", {}, el("button", { type: "button", class: "button small", onclick: (e) => {
       each.value = String(logged);
@@ -300,7 +302,7 @@ function approval(ctx, item) {
   const act = (label, method, done, primary) => {
     const button = el("button", { type: "button", class: primary ? "button primary" : "button small" }, label);
     button.addEventListener("click", () => busy(button, problem, async () => {
-      await ctx.api(`/api/evaluations/${id(item.id)}/approval`, { method });
+      await ctx.api(`/api/evaluations/${id(item.id)}/approval`, { method, ...(method === "POST" ? { json: { bounds: state.bounds } } : {}) });
       draw(ctx, await ctx.api(`/api/evaluations/${id(item.id)}`));
       ctx.main.focus({ preventScroll: true });
       toast(done);
@@ -311,6 +313,7 @@ function approval(ctx, item) {
   return el("div", { class: "stack tight" },
     status(state.ready ? "good" : "warn", `${state.ready ? "Approved for rollout" : "Waiting for approval"}: ${approvalCount(state)}`),
     state.given.length ? el("p", { class: "sub" }, "Approved by ", state.given.map((g, i) => [i ? ", " : "", g.by, " ", when(g.at)]).flat(), ".") : null,
+    state.bounds ? el("p", { class: "sub" }, `Whoever approves agrees to a rollout with ${boundsText(state.bounds)}.`) : null,
     state.submitter_unknown ? el("p", { class: "sub" }, "One more than usual is needed, because it is not known who submitted this model.") : null,
     state.mine ? el("div", {}, act("Withdraw my approval", "DELETE", "Approval withdrawn."))
       : state.ready ? null

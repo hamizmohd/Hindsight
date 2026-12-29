@@ -1,121 +1,57 @@
 {
  "script": "stress.py",
- "version": "2.8.0",
- "code": "7f6309d3e542",
+ "version": "2.10.0",
+ "code": "8980064e0fb1",
  "trials": 5000,
  "seed": 5000000,
  "alpha": 0.05,
  "results": [
   {
-   "case": "yes/no, common",
-   "log_accepted": 0.9968,
-   "approved": 0.0502,
-   "blocked": 0.0508,
-   "error": 0.006086698503721045,
-   "above": false
-  },
-  {
-   "case": "yes/no, very rare",
-   "log_accepted": 0.9966,
-   "approved": 0.0222,
-   "blocked": 0.02,
-   "error": 0.004083876243374669,
-   "above": false
-  },
-  {
-   "case": "yes/no, rare, unchanged",
-   "log_accepted": 0.996,
-   "approved": 0.0292,
-   "blocked": 0.0236,
-   "error": 0.004666888003284415,
-   "above": false
-  },
-  {
-   "case": "yes/no, weak overlap",
-   "log_accepted": 0.9956,
-   "approved": 0.0348,
-   "blocked": 0.0258,
-   "error": 0.0050800659195723045,
-   "above": false
-  },
-  {
-   "case": "users, same action, luck apart",
-   "log_accepted": 0.9968,
-   "approved": 0.0442,
-   "blocked": 0.0372,
-   "error": 0.005697255770561824,
-   "above": false
-  },
-  {
-   "case": "money, cost, mild",
-   "log_accepted": 0.9964,
-   "approved": 0.031,
-   "blocked": 0.0314,
-   "error": 0.004834016467990154,
-   "above": false
-  },
-  {
-   "case": "money, revenue, mild",
-   "log_accepted": 0.9964,
-   "approved": 0.0328,
-   "blocked": 0.0302,
-   "error": 0.004937034191820024,
-   "above": false
-  },
-  {
-   "case": "money, cost of every decision, wide",
-   "log_accepted": 0.9964,
-   "approved": 0.0388,
-   "blocked": 0.0356,
-   "error": 0.00535295771879435,
-   "above": false
-  },
-  {
    "case": "unseen, larger costs with the new action",
    "log_accepted": 0.9976,
-   "approved": 0.1072,
+   "approved": 0.101,
    "blocked": 0.0072,
-   "error": 0.00857522556503326,
+   "error": 0.008352406101238134,
    "above": true
   },
   {
    "case": "unseen, larger costs, part moves",
    "log_accepted": 0.995,
-   "approved": 0.1996,
+   "approved": 0.1956,
    "blocked": 0.0018,
-   "error": 0.011079110084695431,
+   "error": 0.010994906117143521,
    "above": true
   },
   {
    "case": "unseen, wider costs, 360 seen",
    "log_accepted": 0.997,
-   "approved": 0.1118,
+   "approved": 0.0932,
    "blocked": 0.008,
-   "error": 0.00873468716802153,
+   "error": 0.008058139492662063,
    "above": true
   },
   {
    "case": "unseen, wider costs, 60 seen",
    "log_accepted": 0.9976,
-   "approved": 0.1252,
+   "approved": 0.12,
    "blocked": 0.0036,
-   "error": 0.009173342753173457,
+   "error": 0.009007474229771628,
    "above": true
   },
   {
    "case": "unseen, wider revenue",
    "log_accepted": 0.9976,
    "approved": 0.0006,
-   "blocked": 0.1644,
-   "error": 0.010273565435855265,
+   "blocked": 0.1568,
+   "error": 0.010078813227915278,
    "above": true
   },
   {
    "case": "unseen, more and wider revenue, part moves",
    "log_accepted": 0.9942,
    "approved": 0.0034,
-   "blocked": 0.1128,
-   "error": 0.008768723695681144,
+   "blocked": 0.1118,
+   "error": 0.00873468716802153,
    "above": true
   },
   {
@@ -129,122 +65,10 @@
   {
    "case": "unseen, shop, huge costs 6 times larger",
    "log_accepted": 0.9972,
-   "approved": 0.1052,
+   "approved": 0.0796,
    "blocked": 0.004,
-   "error": 0.008504365692231257,
+   "error": 0.007502671094270359,
    "above": true
-  },
-  {
-   "case": "shop, costs 4 times larger, some customers",
-   "log_accepted": 0.995,
-   "approved": 0.0302,
-   "blocked": 0.0052,
-   "error": 0.004743682686183805,
-   "above": false
-  },
-  {
-   "case": "shop, costs 4 times larger, everyone",
-   "log_accepted": 0.9946,
-   "approved": 0.035,
-   "blocked": 0.0066,
-   "error": 0.005094115035999874,
-   "above": false
-  },
-  {
-   "case": "shop, costs 8 times larger, some customers",
-   "log_accepted": 0.995,
-   "approved": 0.0268,
-   "blocked": 0.005,
-   "error": 0.004476509560271261,
-   "above": false
-  },
-  {
-   "case": "shop, costs 3 times larger, longer log",
-   "log_accepted": 0.9962,
-   "approved": 0.033,
-   "blocked": 0.0094,
-   "error": 0.004951551223606599,
-   "above": false
-  },
-  {
-   "case": "shop, common conversions",
-   "log_accepted": 0.9928,
-   "approved": 0.0398,
-   "blocked": 0.0334,
-   "error": 0.0054186793951294075,
-   "above": false
-  },
-  {
-   "case": "pair, rare",
-   "log_accepted": 0.9934,
-   "wrong_winner": 0.02,
-   "rarely_logged_wins": 0.0106,
-   "error": 0.003880602015151773,
-   "above": false
-  },
-  {
-   "case": "pair, rarer",
-   "log_accepted": 0.9936,
-   "wrong_winner": 0.022,
-   "rarely_logged_wins": 0.0138,
-   "error": 0.004065854537486554,
-   "above": false
-  },
-  {
-   "case": "pair, rare conversion",
-   "log_accepted": 0.9936,
-   "wrong_winner": 0.022,
-   "rarely_logged_wins": 0.0082,
-   "error": 0.004065854537486554,
-   "above": false
-  },
-  {
-   "case": "pair, equally logged",
-   "log_accepted": 0.9954,
-   "wrong_winner": 0.0524,
-   "rarely_logged_wins": 0.0274,
-   "error": 0.006176596609525346,
-   "above": false
-  },
-  {
-   "case": "pair, common",
-   "log_accepted": 0.9934,
-   "wrong_winner": 0.0458,
-   "rarely_logged_wins": 0.0234,
-   "error": 0.005794600696786621,
-   "above": false
-  },
-  {
-   "case": "lists, rare, one position",
-   "log_accepted": 0.9982,
-   "approved": 0.034,
-   "blocked": 0.0282,
-   "error": 0.005023415379997956,
-   "above": false
-  },
-  {
-   "case": "lists, rare, part moves",
-   "log_accepted": 0.9984,
-   "approved": 0.0312,
-   "blocked": 0.0176,
-   "error": 0.0048190943733444356,
-   "above": false
-  },
-  {
-   "case": "lists, whole, rare",
-   "log_accepted": 0.998,
-   "approved": 0.0394,
-   "blocked": 0.0326,
-   "error": 0.005392503942029157,
-   "above": false
-  },
-  {
-   "case": "lists, whole, two changes",
-   "log_accepted": 0.9954,
-   "approved": 0.0358,
-   "blocked": 0.0368,
-   "error": 0.005218590453676165,
-   "above": false
   }
  ]
 }

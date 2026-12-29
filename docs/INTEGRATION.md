@@ -189,7 +189,7 @@ looking. A log allows three candidates by default, so do not spend them on exper
     path: hindsight.db
     key: hindsight-${{ github.run_id }}-${{ github.run_attempt }}
     restore-keys: hindsight-
-- uses: hamizmohd/Hindsight@v2.9.0   # or a path to a checkout of this repository
+- uses: hamizmohd/Hindsight@v2.10.0   # or a path to a checkout of this repository
   with:
     logs: log.parquet
     candidate: candidate.parquet
@@ -215,14 +215,14 @@ server or use a self-hosted runner with a permanent database.
 
 ## 6. Roll out gradually
 
-An approval means "safe enough to start small". Start a rollout from the approved evaluation (web
-interface or `hindsight rollout start <id>`). If any limit is not 0, add `--decisions-per-unit`: how
-many decisions one user will meet inside the reporter's `window`. Limits are per decision and live
-results are per user, so this number converts them. Measure it. Too high makes a tolerated loss larger;
-too low makes a required gain smaller. It must be from 1 to four times what the log shows.
-Then let the router send each user to a model. It reads the share from Hindsight every 10 seconds, so a
-rollback reaches your traffic by itself. A user keeps their model, and a larger share only moves users from
-the current model (`control`) to the new one (`candidate`).
+An approval means "safe enough to start small". Start a rollout from the approved evaluation (web interface or
+`hindsight rollout start <id>`). If any limit is not 0, or the log has no column for users, add `--decisions-per-unit`:
+how many decisions one user will meet inside the reporter's `window`. Limits are per decision and live results are per
+user, so this number converts them. Measure it. Too high makes a tolerated loss larger; too low makes a required gain
+smaller. A project that asks for approvals does not let either happen. It must be from 1 to four times what the log
+shows. Far more yes/no results than it allows are refused. Then let the router send each user to a model. It reads the
+share from Hindsight every 10 seconds, so a rollback reaches your traffic by itself. A user keeps their model, and a
+larger share only moves users from the current model (`control`) to the new one (`candidate`).
 
 **In a Python service:**
 
@@ -376,6 +376,8 @@ reporter.flush()  # every few minutes; safe to repeat after errors
 - `flush` raises `ReportError` when the server is unreachable. Call it again: the
   same numbers go with the same key, so nothing is lost and nothing counts twice. Only when the
   rollout has ended or moved to its next step are those numbers dropped, which the result reports.
+- If the server refuses the numbers themselves, such as impossible totals, `flush` raises `ReportError` too, and drops
+  them so that later users are still reported. Do not ignore that error: those users are missing from the results.
 - When the stage changes, users still inside their window are discarded, because they were split at
   the old share. Advance when most of the stage's data has been sent.
 - The reporter keeps its state in memory. After a restart, users not yet sent are lost, and users

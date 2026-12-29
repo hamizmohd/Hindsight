@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 from test_rollout_api import PLAN, approved, arm, observation
-from test_store import BEFORE_RECHECKS
+from test_store import BEFORE_RECHECKS, KINDS_AS_RECORDED
 
 from hindsight import following, service
 from hindsight.alerts import Alerts
@@ -248,6 +248,8 @@ def test_a_file_from_2_0_is_upgraded_with_its_keys(tmp_path):
             "DROP TABLE k; PRAGMA user_version = 8"
         )
     store = Store(path)
+    with store.write() as db:
+        db.execute(KINDS_AS_RECORDED)
     assert store.active_key(secret.split("_")[1])["role"] == "admin"
     create_key(store, "edge", "router", "cli")
     assert store.verify_events()["ok"] and json.dumps(store.list_keys())

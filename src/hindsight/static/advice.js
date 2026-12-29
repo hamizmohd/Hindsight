@@ -3,14 +3,16 @@
 import { count, reader } from "./format.js";
 import { doubtfulGroups, hurtGroups } from "./report-parts.js";
 
+/** Goes with every advice to judge a changed model: on the log that it was changed to suit, any model looks good. */
+export const FRESH = "Use decisions that it did not learn from. If it learned from this log, or was changed to do better on it, collect a new one.";
+const CLOSER = `Let the live system explore more before logging again, or test a model closer to today's. ${FRESH}`;
+
 /** Reports name each check by its good state. This is what it means when the check fails. */
 const FAILED = {
   "Enough decisions": ["Too few logged decisions", "Keep logging, then evaluate again."],
   "Enough independent units": ["Too few separate users", "Keep logging until more different users are covered."],
-  "Enough overlap": ["Too few past decisions resemble the new model",
-    "Let the live system explore more before logging again, or test a model closer to today's."],
-  "No dominant decision": ["One decision counts for too much",
-    "Let the live system explore more before logging again, or test a model closer to today's."],
+  "Enough overlap": ["Too few past decisions resemble the new model", CLOSER],
+  "No dominant decision": ["One decision counts for too much", CLOSER],
   "Candidate actions were tried": ["The new model picks actions the live system never tried",
     "Let the live system try those actions sometimes, then log again."],
   "Every metric was observed": ["An outcome almost never happened",
@@ -47,7 +49,7 @@ export function nextSteps(item) {
       steps.push(`Do not ship this version as it is. Retrain it for ${names.slice(0, 3).join(", ")}` +
         `${names.length > 3 ? " and others" : ""}, or keep today's model for them.`);
     }
-    return [...steps, "Then evaluate the changed model. Changing the limits will not help: this log keeps its first rules."];
+    return [...steps, `Then evaluate the changed model. ${FRESH} Changing the limits will not help: this log keeps its first rules.`];
   }
   if (r.drift?.over_time?.metrics?.some((m) => m.outcome === "gone")) {
     return ["Collect a recent log and evaluate again."];
@@ -61,7 +63,7 @@ export function nextSteps(item) {
   const doubtful = doubtfulGroups(r);
   if (doubtful.length && r.metrics.every((m) => m.outcome === "pass")) {
     return [`These groups look clearly worse than their limit allows: ${doubtful.join(", ")}. Log more decisions of them until ` +
-      "that is clear, or keep today's model for them and judge the changed model."];
+      `that is clear, or keep today's model for them and judge the changed model. ${FRESH}`];
   }
   if (r.metrics.every((m) => m.outcome === "pass")) { // a re-check whose limit protects nothing, see service.judge_job
     return ["Start a new evaluation with a limit that can be missed. A re-check keeps the rules it began with."];

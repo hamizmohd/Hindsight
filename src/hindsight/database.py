@@ -6,6 +6,7 @@ An engine opens connections, takes the write lock, and knows its own tables and 
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 import uuid
 from collections.abc import Iterable, Iterator, Sequence
@@ -15,7 +16,9 @@ from typing import Any, Protocol
 
 from .errors import ContractError
 
-VERSION = 13
+VERSION = 14
+# Seconds to wait for a file that another program has locked. The reporters wait 10 for an answer.
+PATIENCE = 7.0
 
 
 class DatabaseInUse(RuntimeError):
@@ -23,6 +26,10 @@ class DatabaseInUse(RuntimeError):
 
 
 class DatabaseUnavailable(RuntimeError):
+    pass
+
+
+class DatabaseLocked(DatabaseUnavailable):
     pass
 
 
@@ -84,8 +91,12 @@ class Engine(Protocol):
     def prepare(self) -> None:
         """Once, before anything else."""
 
-    def writing(self) -> AbstractContextManager[Database]:
-        """One change, saved as a whole or not at all, while nobody else writes."""
+    def queue(self, turn: threading.Lock) -> AbstractContextManager[None]:
+        """Wait for the other threads of this program that want to write."""
+
+    def writing(self, began: float | None = None) -> AbstractContextManager[Database]:
+        """One change, saved as a whole or not at all, while nobody else writes. What was waited
+        since `began` counts as a part of the patience."""
 
     def reading(self) -> AbstractContextManager[Database]:
         """One consistent snapshot across several queries."""
@@ -380,6 +391,17 @@ _V13 = (
 )""",
 )
 
+# Whether a key belongs to a person, how bold the rollouts of a project may be, and what a check of
+# the fallbacks needs. Nobody knows whose an older key is, until an admin says so.
+_V14 = (
+    "ALTER TABLE keys ADD COLUMN kind TEXT NOT NULL DEFAULT 'unknown' "
+    "CHECK (kind IN ('person', 'service', 'unknown'))",
+    "UPDATE keys SET kind = 'service' WHERE role = 'router'",
+    "ALTER TABLE projects ADD COLUMN rollout_bounds TEXT",
+    "ALTER TABLE approvals ADD COLUMN bounds TEXT",
+    "ALTER TABLE fallbacks ADD COLUMN seal TEXT",
+)
+
 
 class _OnlyServer:
     """The OS drops the lock even if the process crashes."""
@@ -407,6 +429,9 @@ class _OnlyServer:
         self._lock.close()
 
 
+_LOCKED = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
 class Sqlite:
     """One file. Nothing to install, and enough for a team on one server."""
 
@@ -415,30 +440,52 @@ class Sqlite:
 
     def prepare(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with self._connect(0) as db:
             # Changing the journal mode ignores the busy timeout, so a CLI and a server that start
             # together on a new file need an explicit retry.
-            for attempt in range(100):
+            until = time.monotonic() + PATIENCE
+            while True:
                 try:
                     db.execute("PRAGMA journal_mode = WAL")
                     return
                 except sqlite3.OperationalError:
-                    if attempt == 99:
+                    if time.monotonic() >= until:
                         raise
                     time.sleep(0.05)
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+    def _connect(self, patience: float | None = None) -> Iterator[sqlite3.Connection]:
+        wait = PATIENCE if patience is None else patience
+        db = sqlite3.connect(self.path, timeout=wait, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
             yield db
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorcode", 0) & 0xFF not in _LOCKED:
+                raise
+            raise self._locked() from exc
         finally:
             db.close()  # closing rolls back anything left uncommitted
 
+    def _locked(self) -> DatabaseLocked:
+        return DatabaseLocked(
+            f"{self.name} is locked by another program, such as a backup. Nothing was saved. "
+            "Try again shortly."
+        )
+
     @contextmanager
-    def writing(self) -> Iterator[Database]:
-        with self._connect() as db:
+    def queue(self, turn: threading.Lock) -> Iterator[None]:
+        if not turn.acquire(timeout=PATIENCE):
+            raise self._locked()
+        try:
+            yield
+        finally:
+            turn.release()
+
+    @contextmanager
+    def writing(self, began: float | None = None) -> Iterator[Database]:
+        waited = time.monotonic() - began if began is not None else 0.0
+        with self._connect(max(PATIENCE - waited, 0.0)) as db:
             db.execute("BEGIN IMMEDIATE")  # takes the write lock before anything is read
             yield db
             db.execute("COMMIT")
@@ -479,6 +526,7 @@ class Sqlite:
             (11, _V11),
             (12, _V12),
             (13, _V13),
+            (14, _V14),
         )
         return tuple(s for made, step in steps if version < made for s in step)
 

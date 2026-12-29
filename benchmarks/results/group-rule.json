@@ -1,7 +1,7 @@
 {
  "script": "group_rule.py",
- "version": "2.9.0",
- "code": "721d501de8e7",
+ "version": "2.10.0",
+ "code": "8980064e0fb1",
  "trials": 3000,
  "seed": 44000000,
  "results": [

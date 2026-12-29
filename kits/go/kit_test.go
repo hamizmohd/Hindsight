@@ -596,6 +596,25 @@ func TestAClosedRolloutDropsWhatWasNotSent(t *testing.T) {
 	same(t, 1, len(f.posts()), "sent only once")
 }
 
+func TestARefusedReportDoesNotHoldUpTheNextOne(t *testing.T) {
+	var refused atomic.Bool
+	f := serve(t, func(a asked) any {
+		if a.method == http.MethodPost && !refused.Swap(true) {
+			return 422
+		}
+		return described(0, "a")
+	})
+	reporter := good(NewRolloutReporter(f.URL, "r1", []string{"a"}, 0, ReporterOptions{}))(t)
+	_ = reporter.Expose("x", Candidate)
+	if _, err := reporter.Flush(context.Background()); err == nil {
+		t.Fatal("no error")
+	}
+	_ = reporter.Expose("y", Control)
+	done := good(reporter.Flush(context.Background()))(t)
+	same(t, 1, done.Discarded, "discarded")
+	same(t, 1, done.SentControl, "sent")
+}
+
 func TestManyGoroutinesUseAReporterWhileItSends(t *testing.T) {
 	f := serve(t, func(asked) any { return described(0, "a") })
 	reporter := good(NewRolloutReporter(f.URL, "r1", []string{"a"}, 0, ReporterOptions{}))(t)

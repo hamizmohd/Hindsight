@@ -1,22 +1,22 @@
 {
  "script": "rollout_repeats.py",
  "version": "2.9.0",
- "code": "8cc173f1fb13",
+ "code": "54109c2a57ac",
  "trials": 3000,
- "seed": 43000000,
+ "seed": 700000,
  "results": [
   {
    "case": "1 user in 300 fails 20 of 20 times",
    "sound": false,
-   "completed": 0.0013333333333333333,
-   "rolled_back": 0.001,
-   "median_looks": 80.5
+   "completed": 0.001,
+   "rolled_back": 0.0013333333333333333,
+   "median_looks": 75.0
   },
   {
    "case": "1 user in 1,000 fails 20 of 20 times",
    "sound": false,
    "completed": 0.0,
-   "rolled_back": 0.0,
+   "rolled_back": 0.0006666666666666666,
    "median_looks": null
   },
   {
@@ -30,64 +30,120 @@
    "case": "1 user in 1,000 fails 10 of 20 times",
    "sound": false,
    "completed": 0.0,
-   "rolled_back": 0.0,
+   "rolled_back": 0.0006666666666666666,
    "median_looks": null
   },
   {
    "case": "1 user in 1,000 fails 5 of 5 times",
    "sound": false,
    "completed": 0.0003333333333333333,
-   "rolled_back": 0.0003333333333333333,
-   "median_looks": 134.0
+   "rolled_back": 0.0006666666666666666,
+   "median_looks": 142.0
   },
   {
    "case": "1 user in 1,000 fails 3 of 3 times",
    "sound": false,
-   "completed": 0.0006666666666666666,
-   "rolled_back": 0.001,
-   "median_looks": 129.0
+   "completed": 0.001,
+   "rolled_back": 0.0023333333333333335,
+   "median_looks": 118.0
   },
   {
    "case": "1 user in 1,000 fails 2 of 2 times",
    "sound": false,
-   "completed": 0.0006666666666666666,
-   "rolled_back": 0.002,
-   "median_looks": 127.0
+   "completed": 0.0016666666666666668,
+   "rolled_back": 0.004,
+   "median_looks": 117.0
   },
   {
    "case": "1 user in 1,000 fails 100 of 100 times",
    "sound": false,
    "completed": 0.0,
-   "rolled_back": 0.0,
+   "rolled_back": 0.0003333333333333333,
    "median_looks": null
   },
   {
    "case": "1 user in 1,000 fails 40 times, 20 on average",
    "sound": false,
-   "completed": 0.0033333333333333335,
-   "rolled_back": 0.0,
-   "median_looks": 87.0
+   "completed": 0.005,
+   "rolled_back": 0.0006666666666666666,
+   "median_looks": 78.0
   },
   {
    "case": "1 user in 1,000 fails 20 times, 5% of all once",
    "sound": false,
    "completed": 0.001,
    "rolled_back": 0.0,
-   "median_looks": 118.0
+   "median_looks": 138.0
+  },
+  {
+   "case": "lists of 10, 1 user in 1,000 fails at every position",
+   "sound": false,
+   "completed": 0.0,
+   "rolled_back": 0.0006666666666666666,
+   "median_looks": null
+  },
+  {
+   "case": "1 user in 1,000 loses 20 of 20 successes",
+   "sound": false,
+   "completed": 0.0,
+   "rolled_back": 0.0006666666666666666,
+   "median_looks": null
+  },
+  {
+   "case": "the same, last step 25%",
+   "sound": false,
+   "completed": 0.0016666666666666668,
+   "rolled_back": 0.0006666666666666666,
+   "median_looks": 140.0
+  },
+  {
+   "case": "the same, last step 5%",
+   "sound": false,
+   "completed": 0.0,
+   "rolled_back": 0.0,
+   "median_looks": null
+  },
+  {
+   "case": "1 user in 3,000 loses 20 of 20, last step 5%",
+   "sound": false,
+   "completed": 0.0,
+   "rolled_back": 0.0,
+   "median_looks": null
+  },
+  {
+   "case": "5% have 20 decisions, 1 user in 1,000 fails always",
+   "sound": false,
+   "completed": 0.0036666666666666666,
+   "rolled_back": 0.001,
+   "median_looks": 81.0
+  },
+  {
+   "case": "2% have 50 decisions, 1 user in 1,000 fails always",
+   "sound": false,
+   "completed": 0.0033333333333333335,
+   "rolled_back": 0.001,
+   "median_looks": 75.5
+  },
+  {
+   "case": "1% have 200 decisions, 1 user in 1,000 fails always",
+   "sound": false,
+   "completed": 0.0,
+   "rolled_back": 0.0003333333333333333,
+   "median_looks": null
   },
   {
    "case": "one decision per user, 1 user in 1,000 fails",
    "sound": false,
-   "completed": 0.014,
-   "rolled_back": 0.004333333333333333,
-   "median_looks": 86.0
+   "completed": 0.012333333333333333,
+   "rolled_back": 0.008,
+   "median_looks": 74.0
   },
   {
    "case": "one decision, 1% fail, limit 0.5 points",
    "sound": true,
    "completed": 1.0,
    "rolled_back": 0.0,
-   "median_looks": 71.0
+   "median_looks": 70.0
   },
   {
    "case": "3 decisions, 5% fail, limit 1 point",
@@ -109,6 +165,27 @@
    "completed": 1.0,
    "rolled_back": 0.0,
    "median_looks": 65.0
+  },
+  {
+   "case": "3 decisions, 20% buy, limit 2 points",
+   "sound": true,
+   "completed": 1.0,
+   "rolled_back": 0.0,
+   "median_looks": 66.0
+  },
+  {
+   "case": "20 decisions, 99% succeed, limit 0.5 points",
+   "sound": true,
+   "completed": 1.0,
+   "rolled_back": 0.0,
+   "median_looks": 66.0
+  },
+  {
+   "case": "2% have 50 decisions, 1% fail, limit 0.5 points",
+   "sound": true,
+   "completed": 0.35,
+   "rolled_back": 0.0,
+   "median_looks": 145.0
   }
  ]
 }

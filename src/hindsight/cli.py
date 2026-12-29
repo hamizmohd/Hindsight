@@ -17,12 +17,13 @@ from typing import Any
 
 from . import __version__, people, policies, rechecks, service, signing, sso
 from .auth import LOOPBACK, ROLES, create_key
+from .bounds import Bounds
 from .config import parse_policy
 from .data import file_sha256
 from .database import DatabaseInUse, DatabaseUnavailable, engine_of, is_address
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
-from .export import UNSEEN, report_html, report_markdown
+from .export import FRESH, UNSEEN, report_html, report_markdown
 from .limits import better
 from .opinions import METHODS
 from .preflight import check_log
@@ -62,6 +63,8 @@ def _print(report: dict[str, Any]) -> None:
     print(f"{report['summary']}\n")
     if report["verdict"] == "approve":
         print(f"{UNSEEN}\n")
+    elif report["verdict"] == "block":
+        print(f"{FRESH}\n")
     for warning in report.get("warnings") or []:  # reports of older versions have none
         print(f"Few amounts were logged. {warning['finding']}\n")
     print(f"Improvement per decision (positive is better), {report['confidence']:.1%} interval")
@@ -244,6 +247,12 @@ def _parser() -> argparse.ArgumentParser:
     k = leaf(keys, "create", "print a new key once")
     k.add_argument("--name", required=True)
     k.add_argument("--role", choices=ROLES, required=True)
+    k.add_argument(
+        "--kind", choices=KINDS, default="service", help="only the key of a person can approve"
+    )
+    k = leaf(keys, "kind", "say whose a key from before version 2.10 is")
+    k.add_argument("id")
+    k.add_argument("kind", choices=KINDS)
     leaf(keys, "list")
     leaf(keys, "revoke").add_argument("id")
 
@@ -256,6 +265,14 @@ def _parser() -> argparse.ArgumentParser:
     q = leaf(projects, "approvals", "how many other people must approve before a rollout")
     q.add_argument("project")
     q.add_argument("needed", type=int, help="0 turns it off")
+
+    q = leaf(projects, "bounds", "how bold the plan of a rollout may be")
+    q.add_argument("project")
+    q.add_argument("--first-step", type=float, metavar="SHARE", help="largest, such as 0.05")
+    q.add_argument("--users", type=int, metavar="N", help="fewest in each group per step")
+    q.add_argument("--alpha", type=float, help="largest")
+    q.add_argument("--fallbacks", type=float, metavar="SHARE", help="largest")
+    q.add_argument("--reset", action="store_true", help="go back to the default")
 
     saved = group("policy", "release policies as numbered versions")
     q = leaf(saved, "save", "add the next version")
@@ -627,28 +644,65 @@ def _admin(args: argparse.Namespace) -> int:
     if args.command == "audit":
         result = store.verify_events()
         print(result["message"])
+        if result["head"]:
+            print(f"Newest hash: {result['head']}")
         return 0 if result["ok"] else 1
     if args.command == "policy":
         return _policy(args, store)
     if args.command == "recheck":
         return _recheck(args, store)
     if args.command == "project":
+        if args.action == "bounds":
+            return _bounds(args, store)
         store.set_approvals(args.project, args.needed, "cli")
         print(f"Approvals needed by other people in '{args.project}': {args.needed}")
         return 0
     if args.command == "people":
         return _people(args, store)
     if args.action == "create":
-        made = create_key(store, args.name, args.role, "cli")
+        made = create_key(store, args.name, args.role, "cli", args.kind)
+        if made["kind"] == "service":
+            print("It is for a program, so it cannot approve models. For a person: --kind person")
         print(f"Key {made['id']} ({made['role']}) for {made['name']}. It is shown only once:")
         print(made["secret"])
+    elif args.action == "kind":
+        store.set_kind(args.id, args.kind, "cli")
+        print(f"Key {args.id} belongs to a {'person' if args.kind == 'person' else 'program'}")
     elif args.action == "list":
         for k in store.list_keys():
             state = f"revoked {k['revoked_at']}" if k["revoked_at"] else "active"
-            print(f"{k['id']}  {k['role']:<9}  {state:<34}  {k['name']}")
+            print(f"{k['id']}  {k['role']:<9}  {k['kind']:<7}  {state:<34}  {k['name']}")
     else:
         store.revoke_key(args.id, "cli", bootstrap=bool(os.environ.get("HINDSIGHT_TOKEN")))
         print(f"Revoked {args.id}")
+    return 0
+
+
+def _bounds(args: argparse.Namespace, store: Store) -> int:
+    def now() -> dict[str, Any] | None:
+        for p in store.projects():
+            if p["slug"] == args.project:
+                found: dict[str, Any] | None = p["rollout_bounds"]
+                return found
+        raise ContractError(f"No project '{args.project}'")
+
+    given = {
+        "max_first_share": args.first_step,
+        "min_units_per_stage": args.users,
+        "max_alpha": args.alpha,
+        "max_fallback_share": args.fallbacks,
+    }
+    given = {k: v for k, v in given.items() if v is not None}
+    if args.reset and given:
+        raise ContractError("--reset goes back to the default, so it takes no other bounds")
+    now()  # says so if there is no such project
+    if args.reset:
+        store.set_bounds(args.project, None, "cli")
+    elif given:
+        store.set_rules(args.project, "cli", limits=given)
+    allowed = now()
+    says = Bounds(**allowed).says() if allowed else "any plan"
+    print(f"Rollouts in '{args.project}' may have {says}")
     return 0
 
 
@@ -813,6 +867,9 @@ def _speak_utf8() -> None:
                 stream.reconfigure(errors="replace")
             else:
                 stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+KINDS = ("person", "service")
 
 
 def main(argv: list[str] | None = None) -> int:

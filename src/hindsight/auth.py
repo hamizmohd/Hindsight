@@ -35,10 +35,12 @@ def _digest(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
 
 
-def create_key(store: Store, name: str, role: str, actor: str) -> dict[str, str | None]:
+def create_key(
+    store: Store, name: str, role: str, actor: str, kind: str = "service"
+) -> dict[str, str | None]:
     """Returns the key record with its secret. This is the only time the secret exists here."""
     key_id, secret = secrets.token_hex(8), secrets.token_hex(32)
-    record = store.add_key(key_id, name, role, _digest(secret), actor)
+    record = store.add_key(key_id, name, role, _digest(secret), actor, kind)
     return {**record, "secret": f"hsk_{key_id}_{secret}"}
 
 

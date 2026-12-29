@@ -1,6 +1,8 @@
 """One test per finding of the expert review. Each failed before its fix."""
 
+import json
 import sqlite3
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pyarrow as pa
@@ -12,9 +14,10 @@ import test_rollout_api
 from fastapi.testclient import TestClient
 from test_rollout_api import BASE, PLAN, app, approved, arm, observation, start
 
-from hindsight import api, service
+from hindsight import api, approvals, audit, following, people, service
 from hindsight.api import create_app
 from hindsight.auth import create_key
+from hindsight.bounds import SAFE
 from hindsight.config import parse_policy
 from hindsight.data import log_fingerprint
 from hindsight.database import _TABLES
@@ -23,7 +26,8 @@ from hindsight.errors import ContractError
 from hindsight.majority import Majority
 from hindsight.rollout import ArmTotals, LiveMetric, RolloutPlan, StageTotals, decide
 from hindsight.sdk import write_candidate
-from hindsight.store import Conflict, DatabaseInUse, Store
+from hindsight.sso import Identity
+from hindsight.store import Conflict, DatabaseInUse, Store, add_event
 
 __all__ = ["app"]
 
@@ -201,6 +205,8 @@ def test_huge_texts_are_refused(tmp_path):
 
 EDITS = {
     "fingerprint": "UPDATE evaluations SET logs_fingerprint = 'new'",
+    "unfinished run closed": "UPDATE evaluations SET status = 'failed' WHERE status = 'running'",
+    "unfinished run called done": "UPDATE evaluations SET status = 'done' WHERE status = 'running'",
     "origin": "UPDATE evaluations SET origin = 'demo'",
     "policy": "UPDATE evaluations SET policy_toml = 'x'",
     "actor": "UPDATE evaluations SET actor = 'someone'",
@@ -222,6 +228,19 @@ EDITS = {
     "rollout plan": "UPDATE rollouts SET plan = replace(plan, '100', '2')",
     "rollout limits": "UPDATE rollouts SET metrics = replace(metrics, '-0.01', '-0.5')",
     "rollout totals": "UPDATE rollouts SET totals = replace(totals, '200', '201')",
+    "key secret": "UPDATE keys SET secret_sha256 = 'x' WHERE name = 'ana'",
+    "key kind": "UPDATE keys SET kind = 'person' WHERE name = 'ci'",
+    "bounds": "UPDATE projects SET rollout_bounds = replace(rollout_bounds, '500', '2')",
+    "bounds of an approval": "UPDATE approvals SET bounds = NULL",
+    "observation gone": "DELETE FROM observations",
+    "observation changed": "UPDATE observations SET body_sha256 = 'x'",
+    "observation added": "INSERT INTO observations (rollout_id, key, body_sha256, at) "
+    "SELECT id, 'b', 'x', '' FROM rollouts",
+    "fallbacks at 0": "UPDATE fallbacks SET answered = 0, recent_answered = 0",
+    "recent fallbacks at 0": "UPDATE fallbacks SET recent_answered = 0",
+    "fallbacks gone": "DELETE FROM fallbacks",
+    "rollout name": "UPDATE rollouts SET name = 'x'",
+    "evaluation time": "UPDATE evaluations SET created_at = '2020-01-01T00:00:00+00:00'",
 }
 
 
@@ -229,18 +248,64 @@ EDITS = {
 def test_verify_notices_edited_state(app, edit):
     client, store = app
     made = start(client, store)
+    said = following.Report("a" * 32, "running", 0.2, 100, 40, 0, 60.0, fallbacks=2)
+    service.report_router(store, made["id"], said, "edge")
     sent = client.post(f"/api/rollouts/{made['id']}/observations", json=observation("a"))
     assert sent.status_code == 200
+    for name, kind in (("ana", "person"), ("ben", "person"), ("ci", "service")):
+        create_key(store, name, "submitter", "x", kind)
+    store.set_approvals("default", 1, "x")
+    store.set_bounds("default", SAFE, "x")
+    approvals.approve(store, approved(store, name="waiting"), "ana")
     client.post(f"/api/rollouts/{made['id']}/advance")
     approved(store, "block", name="blocked")
     store.add_project("web", "Web", "x")
     store.derive("part", "whole", "x")
+    store.begin(
+        origin="cli",
+        name="open",
+        logs_sha="s",
+        fingerprint="open",
+        candidate_sha="c",
+        policy_toml="",
+        rules="r",
+    )
     key = create_key(store, "reader", "viewer", "x")
     store.revoke_key(key["id"], "x", bootstrap=True)
     assert store.verify_events()["ok"], store.verify_events()["message"]
     assert tamper.edit(store, EDITS[edit])
     result = store.verify_events()
     assert not result["ok"] and "does not match" in result["message"]
+
+
+def test_what_was_reported_before_the_upgrade_is_sealed_too(app):
+    """Events said only the key of an observation before 2.10, not what it held."""
+    client, store = app
+    made = start(client, store)
+    url = f"/api/rollouts/{made['id']}/observations"
+    assert client.post(url, json=observation("a")).status_code == 200
+    with store.read() as db:
+        (event,) = db.execute(
+            "SELECT seq, detail FROM events WHERE action = 'rollout.observed'"
+        ).fetchall()
+    older = json.loads(event["detail"])
+    older.pop("body_sha256")
+    names = "events_no_change ON events" if is_postgres(store) else "events_no_update"
+    tamper.edit(
+        store,
+        f"DROP TRIGGER {names}",
+        ("UPDATE events SET detail = ? WHERE seq = ?", json.dumps(older), event["seq"]),
+    )
+    with store.write() as db:
+        assert "from before version 2.10" in audit.state_problem(db)
+        add_event(db, "system", "database.sealed", "database", audit.seal_older(db))
+        assert audit.state_problem(db) is None
+        db.execute("UPDATE observations SET body_sha256 = 'x'")
+        assert "altered observation key" in audit.state_problem(db)
+
+
+def is_postgres(store):
+    return type(store.engine).__name__ == "Postgres"
 
 
 def test_an_edited_verdict_cannot_start_a_rollout(app):
@@ -322,11 +387,14 @@ def test_an_abandoned_run_gives_its_budget_slot_back(tmp_path):
     store = Store(tmp_path / "a.db")
     given = {"origin": "cli", "name": "n", "logs_sha": "s", "fingerprint": "f"}
     given |= {"policy_toml": "", "rules": "r"}
-    run = store.begin(candidate_sha="killed", **given)[0]
+    earlier = (datetime.now(UTC) - timedelta(hours=20)).isoformat(timespec="seconds")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("hindsight.store.now", lambda: earlier)
+        run = store.begin(candidate_sha="killed", **given)[0]
     assert store.begin(candidate_sha="b", **given)[1] == 1
-    with store.write() as db:
-        db.execute("UPDATE evaluations SET created_at = '2020' WHERE id = ?", (run,))
-    assert store.begin(candidate_sha="c", **given)[1] == 1  # only "b" still counts
+    with pytest.MonkeyPatch.context() as patch:  # as if some hours had passed
+        patch.setattr("hindsight.store.ABANDONED", timedelta(hours=10))
+        assert store.begin(candidate_sha="c", **given)[1] == 1  # only "b" still counts
     assert store.get(run)["status"] == "failed"
     assert store.verify_events()["ok"]
 
@@ -423,3 +491,47 @@ def test_a_csv_candidate_never_holds_a_formula(tmp_path):
     with pytest.raises(ContractError, match="cannot hold safely"):
         write_candidate(tmp_path / "log.parquet", tmp_path / "c.csv", *given, features=["x"])
     write_candidate(tmp_path / "log.parquet", tmp_path / "c.parquet", *given, features=["x"])
+
+
+def test_a_database_with_only_company_sign_ins_is_sealed_too(app):
+    _, store = app
+    people.sign_in(store, Identity("i", "1", "dora", "submitter"), 9999)
+    with store.read() as db:
+        (event,) = db.execute(
+            "SELECT seq, detail FROM events WHERE action = 'session.started'"
+        ).fetchall()
+    older = json.loads(event["detail"])
+    older.pop("secret_mark")  # which 2.9 did not write
+    names = "events_no_change ON events" if is_postgres(store) else "events_no_update"
+    tamper.edit(
+        store,
+        f"DROP TRIGGER {names}",
+        ("UPDATE events SET detail = ? WHERE seq = ?", json.dumps(older), event["seq"]),
+    )
+    with store.write() as db:
+        sealed = audit.seal_older(db)
+        assert sealed
+        add_event(db, "system", "database.sealed", "database", sealed)
+        assert audit.state_problem(db) is None
+
+
+def test_fallbacks_of_a_later_step_are_not_mixed_up(app):
+    """After a backup was restored, routers may still report the share of a later step."""
+    client, store = app
+    made = start(client, store)
+
+    def report(share, asked, failed):
+        said = following.Report("a" * 32, "running", share, asked, 40, 0, 60.0, fallbacks=failed)
+        service.report_router(store, made["id"], said, "edge")
+
+    report(0.5, 5000, 20)
+    report(0.2, 60, 1)
+    url = f"/api/rollouts/{made['id']}"
+    lift = observation("a", arm(4000, 0.3, 0.02), arm(16000))
+    assert client.post(f"{url}/observations", json=lift).status_code == 200
+    for asked in (130, 200, 270):  # the results wait until the router has reported again
+        report(0.2, asked, 2)
+    assert store.verify_events()["ok"], store.verify_events()["message"]
+    said = client.post(f"{url}/advance")
+    assert said.status_code == 200, said.text
+    assert store.verify_events()["ok"], store.verify_events()["message"]

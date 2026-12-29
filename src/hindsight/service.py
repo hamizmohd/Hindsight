@@ -28,7 +28,7 @@ from .compare import MAX_CANDIDATES, Comparison, compare
 from .config import ReleasePolicy, parse_policy, rules_id
 from .continuous import evaluate_continuous
 from .data import FileSource, file_sha256, log_fingerprint
-from .database import Database, Row
+from .database import Database, DatabaseLocked, Row
 from .drift import check_recent, compare_contexts
 from .errors import ContractError
 from .following import STOPPED
@@ -36,6 +36,7 @@ from .gate import PASSED, Report, evaluate
 from .improve import improve
 from .limits import never_missed, never_missed_in, refusal
 from .rollout import (
+    MIN_ARM_UNITS,
     Action,
     ArmTotals,
     Decision,
@@ -174,20 +175,33 @@ def _recorded(store: Store, job: Job) -> Iterator[None]:
     except ContractError as exc:
         store.fail(job.run, str(exc))
         raise
-    except BaseException:
+    except BaseException as exc:
+        why = "Internal error. See the server log."
+        if isinstance(exc, DatabaseLocked):
+            why = "The database was locked, so the result could not be saved. Submit it again."
         try:
-            store.fail(job.run, "Internal error. See the server log.")
+            store.fail(job.run, why, isinstance(exc, DatabaseLocked))
         except Exception:  # keep the first error; the run is failed later as abandoned
             log.exception("Could not mark run %s as failed", job.run)
         raise
+
+
+SAVING = 4  # attempts to save a verdict while another program has locked the file
 
 
 def _finish(store: Store, job: Job, report: dict[str, Any]) -> None:
     """Record the verdict, signed if a key is set. A verdict that should be signed but cannot be is
     not recorded at all: an unsigned one would look like a forgery."""
     key = signing.configured_key()
-    item = store.get(job.run) if key else None
-    store.finish(job.run, report, signing.sign(item, report, key) if item and key else None)
+    for left in reversed(range(SAVING)):
+        try:
+            item = store.get(job.run) if key else None
+            signature = signing.sign(item, report, key) if item and key else None
+            return store.finish(job.run, report, signature)
+        except DatabaseLocked:  # the work of minutes is worth more than one attempt
+            if not left:
+                raise
+            log.warning("The database is locked. Trying again to save run %s", job.run)
 
 
 def execute(store: Store, job: Job) -> dict[str, Any]:
@@ -440,9 +454,12 @@ def _events_per_unit(factor: float, report: Mapping[str, Any]) -> float:
     busy = float(report["diagnostics"].get("busy_unit") or logged)  # None before 2.10
     if not report["policy"]["columns"].get("cluster") or busy < 1.3 * logged:  # that much is luck
         busy = logged
-    # In a ranked list, every position can have a result of its own.
-    results = float(report["diagnostics"].get("results_per_decision") or 1.0)
-    return max(factor, busy, busy * factor / logged) * results
+    return max(factor, busy, busy * factor / logged) * _results_per_decision(report)
+
+
+def _results_per_decision(report: Mapping[str, Any]) -> float:
+    """In a ranked list, every position can have a result of its own."""
+    return float(report["diagnostics"].get("results_per_decision") or 1.0)
 
 
 def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any]) -> float:
@@ -504,33 +521,55 @@ def start_rollout(
         if newer := rechecks.newer_block(db, evaluation):
             raise Conflict(
                 f"A newer log says no: the re-check '{newer['batch']}' blocked this model. "
-                "Evaluate a better model, or wait for a re-check that approves it."
+                "Evaluate a better model on decisions that it did not learn from, or wait for a "
+                "re-check that approves it."
             )
         if rechecks.live_harm(db, evaluation):
             raise Conflict(
                 "This model was rolled back on live traffic after this log was first judged. "
-                "Evaluate it on a newer log, or evaluate a better model."
+                "Evaluate it on a newer log, or evaluate a better model on decisions that it "
+                "did not learn from."
             )
-        approvers = approvals.require(db, evaluation)
+        approvers = approvals.require(db, evaluation, parsed)
         report = json.loads(evaluation["report"])
         scales = scales_of(report)
         if found := never_missed_in(report, scales):  # approved before 2.9.0
             raise Conflict(f"{refusal(found)} Evaluate the model again with another limit.")
         factor = _decisions_per_unit(plan, report)
+        said = factor if (plan or {}).get("decisions_per_unit") is not None else None
         events = _events_per_unit(factor, report)
+        # Whoever approved saw limits per decision. Naming more decisions than the log shows would
+        # allow each user a larger loss than was agreed, and naming fewer would ask for less gain.
+        logged = _logged_per_unit(report)
+        loss, gain = (min(factor, logged), max(factor, logged)) if approvers else (factor, factor)
+        if gain > 1.1 * factor and any(m["min_improvement"] > 0 for m in report["metrics"]):
+            raise Conflict(
+                "This model was approved because of a gain per decision, and in the log a user "
+                f"made {logged:.3g} decisions. With decisions_per_unit of {factor:g}, less gain "
+                "would be asked for than was approved. Follow each user for as long as in the log."
+            )
         # From the saved report only, so a client can say what a unit is but not set the limits.
         metrics = [
             {
                 "name": m["name"],
                 "direction": m["direction"],
-                "min_improvement": m["min_improvement"] * factor,
+                "min_improvement": m["min_improvement"]
+                * (loss if m["min_improvement"] < 0 else gain),
                 "min_improvement_per_decision": m["min_improvement"],
                 # A yes/no outcome can happen at most once per decision, or position of a list.
-                **({"events_per_unit": events} if scales.get(m["name"]) == "rate" else {}),
+                **(
+                    {
+                        "events_per_unit": events,
+                        "usual_events": max(factor, logged) * _results_per_decision(report),
+                        "once": said == 1 and events < 1.5,
+                    }
+                    if scales.get(m["name"]) == "rate"
+                    else {}
+                ),
             }
             for m in report["metrics"]
         ]
-        settings = {**asdict(parsed), "decisions_per_unit": factor}
+        settings = {**asdict(parsed), "decisions_per_unit": said}
         zero = {
             "count": 0,
             "total": [0.0] * len(metrics),
@@ -593,6 +632,57 @@ def _arm(value: Mapping[str, Any], metrics: int, name: str) -> dict[str, Any]:
                 "squared, so total squared cannot exceed count times total_squares"
             )
     return {"count": count, **sums}
+
+
+def _possible(row: Row, increment: Mapping[str, Mapping[str, Any]]) -> None:
+    """Refuse sums of yes/no results that no group of users can have."""
+    for j, metric in enumerate(json.loads(row["metrics"])):
+        if metric.get("events_per_unit") is None:
+            continue
+        for name in ARMS:
+            arm = increment[name]
+            n, total, squares = arm["count"], arm["total"][j], arm["total_squares"][j]
+            whole = total >= 0 and not total % 1 and not squares % 1
+            # A user with k events adds k to the one and k^2 to the other, which differ by an even
+            # number. All events with one user is the largest that squares can be.
+            odd = squares < 2**53 and (squares - total) % 2
+            if whole and total <= squares <= total * total and not odd:
+                continue
+            raise ContractError(
+                f"{name}: {n} users cannot have a total of {total:g} and total_squares of "
+                f"{squares:g} for {metric['name']}, whose results are yes/no. They are counted for "
+                "each user: total is the sum of these numbers, and total_squares that of their "
+                "squares."
+            )
+
+
+def _plausible(row: Row, increment: Mapping[str, Any], together: Mapping[str, Any]) -> None:
+    """Refuse far more yes/no results than the plan expects, also in many small reports.
+
+    A plan for one decision per user still allows twice as many: some users always come back.
+    A new model under which users fail again and again is judged and not refused, as that is the
+    harm to look for. A report that is fine by itself is never refused for what others sent.
+    """
+    for j, metric in enumerate(json.loads(row["metrics"])):
+        if "once" not in metric:  # not yes/no, or from before 2.10, when the plan did not matter
+            continue
+        times = 2 if metric["once"] else 4
+        most = times * metric["usual_events"]
+        for name in ARMS:
+            if (name, metric["direction"]) == ("candidate", "decrease"):
+                continue
+            if increment[name]["total"][j] <= most * increment[name]["count"]:
+                continue
+            for part in (increment, together):  # a few users prove nothing by themselves
+                n, total = part[name]["count"], part[name]["total"][j]
+                if n < MIN_ARM_UNITS or total <= most * n:
+                    continue
+                raise ContractError(
+                    f"{name}: {total:g} yes/no results of {metric['name']} from {n} users is more "
+                    f"than {'twice' if times == 2 else 'four times'} what the plan says one user "
+                    "can have. Check the numbers. If they are right, stop this rollout: it was "
+                    "planned with the wrong decisions_per_unit."
+                )
 
 
 def _both(saved: Mapping[str, Any]) -> tuple[ArmTotals, ArmTotals]:
@@ -688,7 +778,8 @@ def _judge(
     seal = decision_digest(stage, stages[-1]["share"], text)
     kept = canonical(starts)
     seals = {"decision_sha256": seal, "starts_sha256": text_digest(kept)}
-    add_event(db, actor, action, row["id"], {**detail, **seals})
+    known = following.recorded(db, row["id"], stage)
+    add_event(db, actor, action, row["id"], {**detail, **known, **seals})
     db.execute(
         "UPDATE rollouts SET state = ?, stage = ?, decision = ?, totals = ?, updated_at = ?, "
         "watching = ?, starts = ? WHERE id = ?",
@@ -758,6 +849,7 @@ def _watch(
     key: str,
     actor: str,
     source: str,
+    digest: str | None = None,
 ) -> None:
     """Add results that came after the end, and say whether the model has aged."""
     plan = _parse_plan(json.loads(row["plan"]))
@@ -767,7 +859,10 @@ def _watch(
     health = aging.watch(plan, _live(row), judged, plan.holdback)
     text = canonical(health.to_dict())
     before = json.loads(row["health"])["word"] if row["health"] else None
+    if source == "reported":
+        _plausible(row, increment, periods[-1])
     detail = {"key": key, "period": len(periods) - 1, "source": source, **increment}
+    detail |= {"body_sha256": digest} if digest else {}
     add_event(
         db, actor, "rollout.watched", row["id"], {**detail, "health_sha256": text_digest(text)}
     )
@@ -787,6 +882,7 @@ def _add_increment(
     key: str,
     actor: str,
     source: str,
+    digest: str | None = None,
 ) -> None:
     stages = json.loads(row["totals"])
     current = stages[-1]
@@ -799,7 +895,10 @@ def _add_increment(
                 for f in ("total", "total_squares")
             },
         }
+    if source == "reported":
+        _plausible(row, increment, current)
     detail = {"key": key, "stage": len(stages) - 1, "source": source, **increment}
+    detail |= {"body_sha256": digest} if digest else {}
     starts = _add_start(json.loads(row["starts"]), stages, _parse_plan(json.loads(row["plan"])))
     _judge(db, row, stages, starts, actor, "rollout.observed", detail)
 
@@ -835,6 +934,7 @@ def observe(
                     "This key was already used with different numbers. Use a new key for new data."
                 )
             return _view(db, row)
+        _possible(row, increment)
         if row["watching"]:
             # A missing stage could hide users that were split at the last share of the rollout.
             if stage != _report_stage(row):
@@ -848,7 +948,7 @@ def observe(
                 raise Conflict(f"The rollout is at stage {row['stage']}, not {stage}")
         db.execute("INSERT INTO observations VALUES (?, ?, ?, ?)", (rollout_id, key, digest, now()))
         save = _watch if row["watching"] else _add_increment
-        save(db, row, increment, key, actor, "reported")
+        save(db, row, increment, key, actor, "reported", digest)
         return _view(db, _row(db, rollout_id))
 
 

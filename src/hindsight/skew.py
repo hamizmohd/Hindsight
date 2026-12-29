@@ -65,8 +65,9 @@ def freedom(count: Float, together: float, alike: float = 1.0) -> float:
     that of single decisions, says how much there is of each. For normal sums, Satterthwaite's
     count is `(sum parts)^2 / sum parts^2`. That is too strict here: a customer who decides the
     estimate also decides its error, so their ratio cannot get large. Twice that count, and never
-    more than for decisions with luck of their own, kept 5% and stricter promises in every case of
-    benchmarks/stress.py with large customers. With users of similar size it changes nothing.
+    more than for decisions with luck of their own, kept 5% in every case of benchmarks/stress.py
+    with large customers but one: three equal ones with opposite tastes, about 11%. With users of
+    similar size it changes nothing.
 
     That holds if each decision was drawn anew. If a customer always got the same action, the
     whole customer is a single draw, and only once that count keeps 5%. `alike`, the clumping of

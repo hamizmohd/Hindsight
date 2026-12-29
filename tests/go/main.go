@@ -29,7 +29,11 @@ func main() {
 		return
 	}
 	url, id, metrics, keys := os.Args[2], os.Args[3], os.Args[4:6], os.Args[6:8]
-	router := must(hindsight.StartRouter(url, id, hindsight.RouterOptions{Key: keys[0], Name: "go", Warn: func(string) {}}))
+	options := hindsight.RouterOptions{Key: keys[0], Name: "go", Warn: func(string) {}}
+	if os.Args[1] == "service" { // A busy test computer may answer late. If no answer comes at all, the test shows why.
+		options.Timeout, options.Warn = 30*time.Second, func(m string) { fmt.Fprintln(os.Stderr, m) }
+	}
+	router := must(hindsight.StartRouter(url, id, options))
 	reporter := must(hindsight.NewRolloutReporter(url, id, metrics, 0, hindsight.ReporterOptions{Key: keys[1]}))
 	said := map[string]any{}
 	if os.Args[1] == "service" {

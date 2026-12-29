@@ -1,0 +1,86 @@
+{
+ "script": "rollout_repeats.py",
+ "version": "2.9.0",
+ "code": "5712334f04bd",
+ "trials": 1000,
+ "seed": 700000,
+ "results": [
+  {
+   "case": "lists of 10, 1 user in 1,000 fails at every position",
+   "sound": false,
+   "completed": 0.138,
+   "rolled_back": 0.001,
+   "median_looks": 66.5
+  },
+  {
+   "case": "1 user in 1,000 loses 20 of 20 successes",
+   "sound": false,
+   "completed": 0.154,
+   "rolled_back": 0.001,
+   "median_looks": 66.0
+  },
+  {
+   "case": "the same, last step 25%",
+   "sound": false,
+   "completed": 0.223,
+   "rolled_back": 0.002,
+   "median_looks": 64.0
+  },
+  {
+   "case": "the same, last step 5%",
+   "sound": false,
+   "completed": 0.363,
+   "rolled_back": 0.0,
+   "median_looks": 61.0
+  },
+  {
+   "case": "1 user in 3,000 loses 20 of 20, last step 5%",
+   "sound": false,
+   "completed": 0.662,
+   "rolled_back": 0.0,
+   "median_looks": 62.0
+  },
+  {
+   "case": "5% have 20 decisions, 1 user in 1,000 fails always",
+   "sound": false,
+   "completed": 0.154,
+   "rolled_back": 0.002,
+   "median_looks": 66.0
+  },
+  {
+   "case": "2% have 50 decisions, 1 user in 1,000 fails always",
+   "sound": false,
+   "completed": 0.158,
+   "rolled_back": 0.001,
+   "median_looks": 66.0
+  },
+  {
+   "case": "1% have 200 decisions, 1 user in 1,000 fails always",
+   "sound": false,
+   "completed": 0.163,
+   "rolled_back": 0.001,
+   "median_looks": 66.0
+  },
+  {
+   "case": "3 decisions, 20% buy, limit 2 points",
+   "sound": true,
+   "completed": 1.0,
+   "rolled_back": 0.0,
+   "median_looks": 66.0
+  },
+  {
+   "case": "20 decisions, 99% succeed, limit 0.5 points",
+   "sound": true,
+   "completed": 1.0,
+   "rolled_back": 0.0,
+   "median_looks": 65.0
+  },
+  {
+   "case": "2% have 50 decisions, 1% fail, limit 0.5 points",
+   "sound": true,
+   "completed": 1.0,
+   "rolled_back": 0.0,
+   "median_looks": 68.0
+  }
+ ]
+}

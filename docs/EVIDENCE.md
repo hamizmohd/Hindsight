@@ -6,7 +6,9 @@ for each and has the details, including what went wrong on the way.
 ## On a real shop
 
 ZOZOTOWN, a fashion site, ran two recommendation policies side by side and published the logs. The table is in the
-[README](../README.md#one-example): in all three campaigns the real improvement fell inside the predicted interval.
+[README](../README.md#one-example): in all three campaigns the real improvement fell inside the predicted interval. The
+probabilities of the policy that was judged were rebuilt from its own display log, by the hour before each decision. So
+this shows that the method works, and not that such a rebuilt log is as good as logged probabilities.
 
 In the opposite direction, with up to 12.4 million decisions, the estimates were also within 1.6 standard errors of the
 truth, but the gate gave no verdict: some items were shown 5% to 36% less often than the logged probabilities said.
@@ -27,9 +29,9 @@ range. Emailing nobody: 10.6% predicted, 10.6% happened. Emailing by past purcha
 
 | Situation | Approve | Block | Refuse |
 |---|---|---|---|
-| Exactly on the limit (should approve at most 5%) | 4.8% | 5.1% | 90.1% |
-| Same, 10 decisions per user | 4.0% | 5.1% | 90.9% |
-| Same, policies overlap weakly | 4.2% | 3.6% | 92.2% |
+| Exactly on the limit (should approve at most 5%) | 4.8% | 4.8% | 90.5% |
+| Same, 10 decisions per user | 4.0% | 4.9% | 91.1% |
+| Same, policies overlap weakly | 4.2% | 3.4% | 92.5% |
 | Clearly better | 99.7% | 0% | 0.3% |
 | Clearly worse | 0% | 99.5% | 0.5% |
 | Policies barely overlap | 0% | 0% | 100% |
@@ -41,8 +43,9 @@ these logs, and a clearly better one still in 99.7%.
 Rare failures, a few huge costs, small groups and ranked lists are harder. In all, 98 cases were tried with the model
 exactly on the limit. In 90 of them, wrong approvals were not more frequent than 5%, beyond what chance explains. The
 other eight have costs or revenue that are larger, or differ more, under a rarely logged action than elsewhere: there,
-11% to 20% of the verdicts were wrong. Some sound models need more data, above all when a few costs are huge.
-[DESIGN.md](DESIGN.md#uncertainty) has both sides in numbers, and every result is saved in
+8% to 20% of the verdicts were wrong. Testers later found harder cases with yes/no results, which 2.9.0 approved in up
+to 28.7% of the logs. 2.10.0 repairs nearly all of them. Some sound models need more data, above all when a few costs
+are huge. [DESIGN.md](DESIGN.md#uncertainty) has both sides in numbers, and every result is saved in
 [benchmarks/results/](../benchmarks/results).
 
 ## Against textbook methods
@@ -62,7 +65,8 @@ the usual shortcut, and it becomes overconfident when users return.
 
 On one Windows laptop: 3 million decisions judged in about 14 seconds with up to 650 MB of memory; 40 clients at once
 with no failed request; about 8 minutes of steady traffic with flat memory; the server killed 20 times mid-work with no
-acknowledged result lost and none counted twice.
+acknowledged result lost and none counted twice. These come from single runs of an older version. Your computer will give
+other numbers (`python benchmarks/scale.py size`, `crowd` and `crash`).
 
 ## What this does not show
 

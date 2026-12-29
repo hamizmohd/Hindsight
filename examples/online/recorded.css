@@ -2,6 +2,8 @@
 .example { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px var(--gutter);
   background: var(--brand-tint); border-bottom: 1px solid var(--line); }
 .example p { margin: 0; }
+.example p[hidden] { display: none; }
+.example p:not(:first-child) { flex: 1 0 100%; order: 2; max-width: 100ch; }
 .example p:first-child { flex: 1 1 420px; max-width: 78ch; }
 .example ul { flex: 1 0 100%; order: 3; display: flex; flex-wrap: wrap; gap: 6px 20px; list-style: none; margin: 0; padding: 0; }
 html:not(.first-page) .example .only-first { display: none; }

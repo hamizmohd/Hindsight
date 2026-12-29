@@ -1,7 +1,7 @@
 import { id } from "./api.js";
 import { busy, confirmDialog, el, empty, facts, field, pageHead, section, select, status, table, toast, when } from "./dom.js";
 import { count, dateTime } from "./format.js";
-import { policyHref } from "./shared.js";
+import { boundsText, policyHref } from "./shared.js";
 
 export async function settingsView(ctx) {
   const { me } = ctx;
@@ -71,13 +71,44 @@ function projectSection(ctx, initial, admin) {
     }));
     return pick;
   };
-  const about = "Approvals needed: how many people besides the submitter must agree before a model's rollout can start.";
+  const about = "Approvals needed: how many people besides the submitter must agree before a model's rollout can start. " +
+    "Limits for rollouts: how bold its plan may be. Approvers see them.";
+  const limits = (p) => el("div", { class: "stack tight" }, el("span", { class: "sub" }, p.rollout_bounds ? `At most ${boundsText(p.rollout_bounds).replace(/^a first step of at most /, "a first step of ")}` : "Any plan"),
+    admin ? el("div", {}, el("button", { type: "button", class: "button small", "aria-label": `Change the limits for rollouts in ${p.name}`,
+      onclick: () => editBounds(p) }, "Change")) : null);
+  const editor = el("div");
+  const editBounds = (p) => {
+    const b = p.rollout_bounds ?? { max_first_share: 0.05, min_units_per_stage: 500, max_alpha: 0.05, max_fallback_share: 0.05 };
+    const number = (value, attrs) => el("input", { type: "number", value: String(Number(value.toPrecision(12))), step: "any", required: true, ...attrs });
+    const first = number(b.max_first_share * 100, { max: "99.99" }), users = number(b.min_units_per_stage, { min: "2", step: "1" });
+    const alpha = number(b.max_alpha, { max: "0.25" }), away = number(b.max_fallback_share * 100, { min: "0", max: "50" });
+    const save = el("button", { class: "button primary" }, "Save"), reset = el("button", { type: "button", class: "button" }, "Use the default");
+    const send = (button, rollout_bounds) => busy(button, problem, async () => {
+      await ctx.api(`/api/projects/${id(p.slug)}`, { method: "PATCH", json: { rollout_bounds } });
+      editor.replaceChildren();
+      toast(`Saved for ${p.name}.`);
+      draw(await ctx.api("/api/projects"));
+    });
+    reset.addEventListener("click", () => send(reset, null));
+    const share = (box) => Number((Number(box.value) / 100).toPrecision(12));
+    const form = el("form", { class: "form rule" }, el("h3", {}, `Limits for rollouts in ${p.name}`),
+      field("bound-first", "Largest first step, in percent of users", first), field("bound-users", "Fewest users in each group per step", users),
+      field("bound-alpha", "Largest alpha", alpha, "The risk of stopping a good model, and of completing one that misses its limit."),
+      field("bound-fallbacks", "Largest share of failed calls to the new model, in percent", away),
+      el("div", { class: "actions" }, save, reset, el("button", { type: "button", class: "button", onclick: () => editor.replaceChildren() }, "Cancel")));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      send(save, { max_first_share: share(first), min_units_per_stage: Number(users.value), max_alpha: Number(alpha.value), max_fallback_share: share(away) });
+    });
+    editor.replaceChildren(form);
+    first.focus();
+  };
   const draw = (projects) => list.replaceChildren(table("Projects",
     [{ label: "Project", row: true }, { label: "Short name" }, { label: "Evaluations", num: true },
       { label: "Approved", num: true }, { label: "Blocked", num: true }, { label: "Not enough evidence", num: true },
-      { label: "Approvals needed" }, { label: "Created" }],
+      { label: "Approvals needed" }, { label: "Limits for rollouts" }, { label: "Created" }],
     projects.map((p) => [el("a", { href: `#/evaluations?project=${id(p.slug)}` }, p.name), p.slug,
-      count(p.evaluations), count(p.approved), count(p.blocked), count(p.refused), needed(p), dateTime(p.created_at)]),
+      count(p.evaluations), count(p.approved), count(p.blocked), count(p.refused), needed(p), limits(p), dateTime(p.created_at)]),
     { stack: true }));
   draw(initial);
   if (!admin) return section("Projects", about, list);
@@ -103,7 +134,7 @@ function projectSection(ctx, initial, admin) {
       draw(await ctx.api("/api/projects"));
     });
   });
-  return section("Projects", about, problem, list, form);
+  return section("Projects", about, problem, list, editor, form);
 }
 
 function peopleSection(ctx, initial) {
@@ -135,12 +166,31 @@ function keySection(ctx, initial) {
   const reveal = el("div");
 
   const reload = async () => draw(await ctx.api("/api/keys"));
+  const whose = (k) => {
+    if (k.kind !== "unknown") return k.kind === "person" ? "A person" : "A program";
+    const say = (kind, label) => {
+      const button = el("button", { type: "button", class: "button small", "aria-label": `${k.name} belongs to a ${label.toLowerCase()}` }, label);
+      button.addEventListener("click", async () => {
+        const answer = await confirmDialog({ title: `${k.name} belongs to a ${label.toLowerCase()}?`, confirm: `Yes, a ${label.toLowerCase()}`,
+          body: kind === "person" ? "Its owner can then approve models, and counts as the submitter of what was sent with it. This cannot change later."
+            : "It cannot approve models then, and what was sent with it needs one more approval. This cannot change later." });
+        if (answer == null) return;
+        await busy(button, problem, async () => {
+          await ctx.api(`/api/keys/${id(k.id)}/kind`, { method: "POST", json: { kind } });
+          await reload();
+          nameBox.focus();
+        });
+      });
+      return button;
+    };
+    return el("div", { class: "stack tight" }, status("warn", "Not known"), el("div", { class: "actions" }, say("person", "Person"), say("service", "Program")));
+  };
   const draw = (keys) => {
     list.replaceChildren(keys.length
-      ? table("Access keys", [{ label: "Name", row: true }, { label: "Key id" }, { label: "Role" },
+      ? table("Access keys", [{ label: "Name", row: true }, { label: "Key id" }, { label: "Role" }, { label: "Belongs to" },
         { label: "Created" }, { label: "State" }],
       keys.map((k) => {
-        if (k.revoked_at || k.revoked) return [k.name, k.id, k.role, dateTime(k.created_at), status("neutral", "Revoked")];
+        if (k.revoked_at || k.revoked) return [k.name, k.id, k.role, whose(k), dateTime(k.created_at), status("neutral", "Revoked")];
         const revoke = el("button", { type: "button", class: "button small",
           "aria-label": `Revoke key ${k.name}` }, "Revoke");
         revoke.addEventListener("click", async () => {
@@ -155,22 +205,29 @@ function keySection(ctx, initial) {
             nameBox.focus();
           });
         });
-        return [k.name, k.id, k.role, dateTime(k.created_at), revoke];
+        return [k.name, k.id, k.role, whose(k), dateTime(k.created_at), revoke];
       }), { stack: true })
       : empty("No access keys", "Create one for each person or pipeline that needs access."));
   };
 
   const nameBox = el("input", { type: "text", required: true, maxlength: 100, autocomplete: "off" });
   const role = select([["viewer", "Viewer"], ["router", "Router"], ["submitter", "Submitter"], ["admin", "Admin"]], "viewer");
+  const kind = select([["person", "A person"], ["service", "A program"]], "person");
+  const suit = () => { // a router is always a program
+    kind.disabled = role.value === "router";
+    if (kind.disabled) kind.value = "service";
+  };
+  role.addEventListener("change", suit);
   const create = el("button", { class: "button" }, "Create key");
   const form = el("form", { class: "filters wrap rule" },
-    field("key-name", "Key name", nameBox), field("key-role", "Role", role), create);
+    field("key-name", "Key name", nameBox), field("key-role", "Role", role), field("key-kind", "Belongs to", kind), create);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     busy(create, problem, async () => {
       const made = await ctx.api("/api/keys", { method: "POST",
-        json: { name: nameBox.value.trim(), role: role.value } });
+        json: { name: nameBox.value.trim(), role: role.value, kind: kind.value } });
       form.reset();
+      suit();
       showSecret(made.secret);
       await reload();
     });
@@ -199,5 +256,5 @@ function keySection(ctx, initial) {
   }
 
   draw(initial);
-  return section("Access keys", null, reveal, list, form, problem);
+  return section("Access keys", "Only the key of a person can approve a model. What a program submits needs one more approval, because nobody knows who sent it.", reveal, list, form, problem);
 }

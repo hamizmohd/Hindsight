@@ -53,7 +53,11 @@
       : reply(404, "application/json", { detail: "This recording does not contain that." });
   };
 
-  const first = () => document.documentElement.classList.toggle("first-page", /^#?\/?$/.test(location.hash));
-  addEventListener("hashchange", first);
-  first();
+  const show = () => {
+    document.documentElement.classList.toggle("first-page", /^#?\/?$/.test(location.hash));
+    for (const part of document.querySelectorAll("[data-only]")) part.hidden = location.hash !== part.dataset.only;
+  };
+  addEventListener("hashchange", show);
+  addEventListener("DOMContentLoaded", show);
+  show();
 })();

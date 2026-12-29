@@ -1,0 +1,81 @@
+{
+ "script": "aging_calibration.py",
+ "version": "2.10.0",
+ "code": "8980064e0fb1",
+ "trials": 4000,
+ "seed": 11,
+ "results": [
+  {
+   "world": "new users",
+   "aged": 0.0025,
+   "early": 0.0,
+   "delay": 0.5625,
+   "t_tests": 0.9775,
+   "average": 0.01975,
+   "average_delay": 2.375
+  },
+  {
+   "world": "the same users in every period",
+   "aged": 0.00375,
+   "early": 0.0,
+   "delay": 0.625,
+   "t_tests": 0.839,
+   "average": 0.13525,
+   "average_delay": 9.75
+  },
+  {
+   "world": "to 5 points worse, in period 4",
+   "aged": 1.0,
+   "early": 0.0,
+   "delay": 0.5,
+   "t_tests": 1.0,
+   "average": 1.0,
+   "average_delay": 3.25
+  },
+  {
+   "world": "to 5 points worse, in period 13",
+   "aged": 1.0,
+   "early": 0.0,
+   "delay": 0.625,
+   "t_tests": 1.0,
+   "average": 0.9875,
+   "average_delay": 9.875
+  },
+  {
+   "world": "to 3 points worse, in period 4",
+   "aged": 0.97425,
+   "early": 0.0,
+   "delay": 2.0,
+   "t_tests": 1.0,
+   "average": 1.0,
+   "average_delay": 5.75
+  },
+  {
+   "world": "to 3 points worse, in period 13",
+   "aged": 0.75625,
+   "early": 0.0,
+   "delay": 3.75,
+   "t_tests": 1.0,
+   "average": 0.00075,
+   "average_delay": 11.625
+  },
+  {
+   "world": "to 1 point worse, in period 4",
+   "aged": 0.01875,
+   "early": 0.0,
+   "delay": 3.0,
+   "t_tests": 1.0,
+   "average": 0.367,
+   "average_delay": 17.75
+  },
+  {
+   "world": "the same as row 2, same users",
+   "aged": 1.0,
+   "early": 0.0,
+   "delay": 0.75,
+   "t_tests": 1.0,
+   "average": 0.80425,
+   "average_delay": 9.5
+  }
+ ]
+}

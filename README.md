@@ -1,8 +1,8 @@
 # Hindsight
 
 [![CI](https://github.com/hamizmohd/Hindsight/actions/workflows/ci.yml/badge.svg)](https://github.com/hamizmohd/Hindsight/actions/workflows/ci.yml)
-![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
-[![MIT licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue) [![MIT
+licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
 **Should the new model go live? Hindsight answers from decisions you already logged, before any customer sees it.**
 
@@ -30,7 +30,8 @@ It is free and runs on your own machine, without an account or API key. Your dat
 ## One example
 
 ZOZOTOWN, a fashion site, ran two recommendation policies side by side and published the logs. From the random policy's
-log, Hindsight predicted the click rate of the other:
+log, Hindsight predicted the click rate of the other. That policy kept changing, so its probabilities were rebuilt
+from its own display log.
 
 | Campaign | Random policy | Predicted | What really happened | Verdict |
 |---|---|---|---|---|
@@ -45,7 +46,8 @@ The real improvement always fell inside the predicted interval. Measured with ve
 
 The real dashboard, recorded with simulated customers:
 
-[![A verdict: the cheaper language-model router is approved](docs/images/report.png)](https://hamizmohd.github.io/Hindsight/#/evaluations/2f31ebba488277f9e2cdfc6bc27546be)
+[![A verdict: the cheaper language-model router is
+approved](docs/images/report.png)](https://hamizmohd.github.io/Hindsight/#/evaluations/2f31ebba488277f9e2cdfc6bc27546be)
 
 ## Try it
 
@@ -56,7 +58,7 @@ python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/heads/
 python -m hindsight serve
 ```
 
-Open <http://localhost:8321> and take the tour: five short steps on simulated data. Ctrl+C stops it.
+Open <http://localhost:8321> and take the tour: five steps on simulated data. Ctrl+C stops it.
 Everything is saved in `hindsight.db`, in the folder you started it from. This code may be newer than the
 last [release](https://github.com/hamizmohd/Hindsight/releases). If your system says that its Python is "externally
 managed", use [an environment of its own](docs/GUIDE.md#install).
@@ -79,8 +81,8 @@ One row for each decision, with what was chosen, what came of it, and the propen
 |---|---|---|---|---|---|
 | d1 | u1 | bundle | 0.22 | 0.4 | 1 |
 
-**Propensity** is the probability with which your live system picked the action it took. Log it at the moment of the
-decision. The system must sometimes try other actions, or no method can answer reliably.
+**Propensity** is the probability with which your live system picked its action. Log it with the decision.
+The system must sometimes try other actions, or no method can answer reliably.
 
 You also need the new model's probabilities for the same decisions, and a short policy file that says what it must
 prove. [The guide](docs/GUIDE.md) shows all three.
@@ -96,14 +98,15 @@ python -m hindsight check --logs demo/logs.csv --policy demo/policy.toml
 - **An approval means "safe enough to start a gradual rollout"**, not "skip the A/B test".
 - **It can be wrong.** A model exactly at your limit was approved in 4.8% of 2,000 simulated logs that judged one
   candidate each, and in 1.2% with the default of three. In 90 of 98 harder cases, nearly all with one candidate per
-  log, wrong approvals stayed within 5%. The other 8, all with costs or revenue, gave 11% to 20% wrong verdicts: the
-  amounts were larger, or varied more, under an action that the log rarely showed.
+  log, wrong approvals stayed within 5%. The other 8, all with costs or revenue, gave 8% to 20% wrong verdicts: the
+  amounts were larger, or varied more, under an action that the log rarely showed. Harder yes/no cases found
+  later are nearly all repaired.
 - **Use decisions the model did not learn from.** Otherwise a harmful one can be approved.
 - **It judges only the groups you name.** Harm to a tiny group that the old system never explored can go unnoticed.
 - **It cannot see slow effects**, such as customers tiring of offers.
 - **Prices and ranked lists rest on an assumption** that no log can test. You must accept it in writing.
-- **A log may judge three candidates by default.** This is a guard, not a lock: whoever drops rows, or starts a
-  new database, can try again.
+- **A log may judge three candidates by default.** Dropping rows or starting a new database gets
+  around this.
 - **No company uses it yet.** There is no support contract.
 
 [Every known limit](docs/DESIGN.md#known-limits)
@@ -115,9 +118,9 @@ python -m hindsight check --logs demo/logs.csv --policy demo/policy.toml
 ## Read more
 
 - [Guide](docs/GUIDE.md): your own data, the policy, approvals, signed verdicts
-- [Integration](docs/INTEGRATION.md): logging in a live service, GitHub Actions, rollouts, re-checks
+- [Integration](docs/INTEGRATION.md): live logging, GitHub Actions, rollouts, re-checks
 - [Features](docs/FEATURES.md): everything it can do
-- [Scope](docs/SCOPE.md): what is core or extra, and what support to expect
+- [Scope](docs/SCOPE.md): what support to expect
 - [Pilot](docs/pilot): test or review it
 - [Evidence](docs/EVIDENCE.md) and [case study](docs/CASE-STUDY.md), including what went wrong
 - [Comparison](docs/COMPARISON.md) with other tools, and where they are better

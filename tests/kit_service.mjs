@@ -2,7 +2,8 @@
 import { RolloutReporter, Router } from "../kits/javascript/src/index.js";
 
 const [url, id, metric, other, routerKey, key] = process.argv.slice(2);
-const router = await Router.start(url, id, { key: routerKey, name: "js", warn() {} });
+// A busy test computer may answer late. If no answer comes at all, the test shows why.
+const router = await Router.start(url, id, { key: routerKey, name: "js", timeout: 30, warn: console.error });
 const reporter = new RolloutReporter(url, id, [metric, other], { window: 0, key });
 await reporter.flush();
 const arms = { candidate: 0, control: 0 };

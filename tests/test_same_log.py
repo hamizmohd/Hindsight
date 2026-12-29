@@ -11,7 +11,7 @@ import pytest
 from hindsight import service
 from hindsight.cli import main
 from hindsight.demo import write_demo
-from hindsight.export import UNSEEN
+from hindsight.export import FRESH, UNSEEN
 from hindsight.store import Store
 
 ROOT = Path(__file__).parents[1]
@@ -86,11 +86,14 @@ def test_every_approval_says_it(tmp_path, capsys, kind, said):
     given += ["--db", str(tmp_path / "a.db"), "--report"]
     for name in ("report.md", "report.html"):
         assert main(["evaluate", *given, str(tmp_path / name)]) == (0 if said else 1)
-        assert (UNSEEN in capsys.readouterr().out) is said
+        printed = capsys.readouterr().out
+        assert (UNSEEN in printed) is said and (FRESH in printed) is not said
         text = (tmp_path / name).read_text(encoding="utf-8").replace("\\", "")  # Markdown escapes
-        assert (UNSEEN in text) is said
+        assert (UNSEEN in text) is said and (FRESH in text) is not said
     page = (ROOT / "src/hindsight/static/advice.js").read_text(encoding="utf-8")
     assert UNSEEN in page  # the report page says it in the same words
+    closer = [line for line in page.splitlines() if "test a model closer" in line]
+    assert len(closer) == 1 and "${FRESH}" in closer[0]
 
 
 @pytest.mark.parametrize(

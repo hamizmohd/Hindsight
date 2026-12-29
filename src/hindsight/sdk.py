@@ -746,7 +746,7 @@ class FlushResult:
     sent_candidate: int
     sent_control: int
     pending: int  # units still inside their window
-    discarded: int  # units dropped because the stage or state changed under them
+    discarded: int  # units dropped: the stage or state changed, or the server refused their sums
 
 
 LARGEST_TOTAL = 1e50  # its square must still be a finite number
@@ -1017,6 +1017,9 @@ class RolloutReporter:
                 except ReportError as exc:
                     if exc.status == 409:  # the rollout closed or moved on; this cannot be sent
                         self._discarded += self._discard()  # reported by the next flush
+                    elif exc.status in (400, 413, 422):  # never accepted, and must not block others
+                        self._discarded += self._outbox.candidate + self._outbox.control
+                        self._outbox = None
                     raise
                 sent[0] += self._outbox.candidate
                 sent[1] += self._outbox.control

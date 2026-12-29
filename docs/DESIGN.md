@@ -82,7 +82,8 @@ model either. The same bound decides for groups, ranked lists, numbers, and the 
 **Very large customers.** If one customer makes a quarter of all decisions, the error is measured with a few values only,
 however long the log is. The factor *z* then has to be larger. It comes from a t distribution, and since 2.10.0 its
 degrees of freedom say how evenly the variance is spread over the customers (`freedom` in the same file), where it was
-always 199 before. With users of similar size nothing changes.
+always 199 before. With users of similar size nothing changes. If each customer always gets the same action, the customer
+as a whole is a single draw, and the count is about half as large.
 
 Measured with the model exactly at its limit, where at most 5% may be wrong
 (`python benchmarks/stress.py`, 2,000 logs per row, the same logs for both versions):
@@ -90,23 +91,23 @@ Measured with the model exactly at its limit, where at most 5% may be wrong
 | Situation | Error | 2.8.0 | now |
 |---|---|---|---|
 | Rare failure, only a tenth of the decisions change | approved | 9.1% | 1.9% |
-| the same, towards an action the log rarely shows | approved | 13.2% | 2.9% |
+| the same, towards an action the log rarely shows | approved | 13.2% | 2.8% |
 | Very rare failure, and every weight is another one | approved | 18.8% | 0.0% |
-| Failures of one user come together, 100 decisions each | approved | 10.8% | 1.9% |
+| Failures of one user come together, 100 decisions each | approved | 10.8% | 1.8% |
 | Rare events that are counted | approved | 10.1% | 2.5% |
 | Costs with a few huge values | approved | 19.4% | 0.1% |
 | the same, only some customers get a rare action | approved | 32.6% | 0.0% |
 | Costs, a few very active users | approved | 17.0% | 0.0% |
 | More frequent costs just where the choice changes | approved | 26.8% | 0.1% |
-| Costs four times larger under a new action, 60 seen with it | approved | 18.9% | 2.5% |
-| **Costs that differ more under a new action, 360 seen** | approved | 15.7% | 10.7% |
-| **Costs that are larger and differ more under a new action, 100 seen** | approved | 17.4% | 10.3% |
-| **the same, 10 seen, only a tenth of the decisions change** | approved | 32.8% | 21.8% |
-| **Revenue that differs more under a new action, 20 orders seen** | blocked | 39.8% | 16.4% |
+| Costs four times larger under a new action, 60 seen with it | approved | 18.9% | 1.6% |
+| **Costs that differ more under a new action, 360 seen** | approved | 15.7% | 9.3% |
+| **Costs that are larger and differ more under a new action, 100 seen** | approved | 17.4% | 9.4% |
+| **the same, 10 seen, only a tenth of the decisions change** | approved | 32.8% | 21.2% |
+| **Revenue that differs more under a new action, 20 orders seen** | blocked | 39.8% | 15.8% |
 | Revenue with a few huge values | blocked | 20.2% | 0.1% |
 | 20 groups with rare conversions | blocked | 50.5% | 0.0% |
 | `compare`, rare failures | wrong winner | 6.7% | 1.9% |
-| Ranked lists, rare failure, few lists change | approved | 14.5% | 2.5% |
+| Ranked lists, rare failure, few lists change | approved | 14.5% | 1.4% |
 
 The rows in bold break the promise. They belong to eight of the 98 cases, all of one kind, which is explained under
 [Known limits](#known-limits). In the other 90, no wrong approval was more frequent than 5% beyond chance. Common yes/no
@@ -115,8 +116,9 @@ points that chance allows. The bound is an approximation and not a proof, so its
 Every case and its result, with seed, number of logs and version, is in `benchmarks/results/`.
 
 **What it costs.** A safer bound also withholds approval from some sound models. For each kind of log, models were placed
-so far above their limit that 2.8.0 approved them in exactly 50%, 80%, 95% and 99% of 1,000 logs. Approved now, on the
-same logs (`python benchmarks/approval_cost.py`, budget of 1):
+so far above their limit that 2.8.0 approved them in exactly 50%, 80%, 95% and 99% of 1,000 logs. Approved by
+2.9.0, on the same logs (`python benchmarks/approval_cost.py`, budget of 1). What 2.10.0 costs on top is in a second table
+below:
 
 | Log | 50% | 80% | 95% | 99% | more room needed for 80% |
 |---|---|---|---|---|---|
@@ -160,15 +162,19 @@ logs per row for 2.9.0 and 3,000 for now):
 | Costs instead of failures, logged at 2% | 16.2% | 0.0% | 2.8% | 2.7% |
 | the same, a few huge | 1.2% | 0.0% | 0.6% | 0.5% |
 | Costs, logged at 5% | 7.0% | 0.0% | 2.0% | 1.4% |
-| 300 customers, the largest makes a quarter | 6.3% | 3.2% | 4.8% | 2.8% |
-| the same, and each likes other models | 8.7% | 4.3% | 3.5% | 1.4% |
-| the same, and each gets the same action every time | 8.2% | 3.8% | 6.7% | 3.4% |
-| 300 customers, the largest makes 40% | 7.1% | 3.4% | 4.9% | 2.9% |
-| 300 customers, the largest makes 9% | 5.6% | 5.0% | 5.2% | 4.6% |
-| 3,000 customers, a few very large | 6.2% | 2.9% | 5.5% | 3.3% |
+| 300 customers, the largest makes a quarter | 5.1% | 2.9% | 5.6% | 3.3% |
+| the same, and each likes other models | 5.6% | 2.9% | 6.8% | 2.9% |
+| the same, and each gets the same action every time | 7.5% | 1.7% | 6.2% | 1.3% |
+| 300 customers, the largest a quarter, other tastes, same action every time | 10.2% | 2.2% | 10.7% | 2.7% |
+| 300 customers, the largest makes 40% | 6.3% | 3.5% | 6.6% | 3.5% |
+| the same, other tastes, same action every time | 12.2% | 2.2% | 12.3% | 2.7% |
+| 300 customers, the largest makes 9% | 4.2% | 4.3% | 4.7% | 4.1% |
+| 3,000 customers, a few very large | 6.0% | 3.0% | 5.9% | 3.5% |
+| **Three of 16% with opposite tastes** | 11.5% | 10.6% | 12.3% | 10.5% |
 
-The row in bold still blocks somewhat too often. What the two corrections cost, for models that 2.9.0 approved in exactly
-50%, 80%, 95% and 99% of 1,000 logs (`python benchmarks/approval_cost.py`, budget of 1):
+The two rows in bold are still wrong too often. What the two corrections cost, for models that 2.9.0 approved in exactly
+50%, 80%, 95% and 99% of 1,000 logs (`python benchmarks/approval_cost.py`, budget of 1). "Not reached" means
+that 2.9.0 did not approve so often however good the model was:
 
 | Log | 50% | 80% | 95% | 99% |
 |---|---|---|---|---|
@@ -182,11 +188,17 @@ The row in bold still blocks somewhat too often. What the two corrections cost, 
 | Costs, a few very active users | 43.6% | 76.1% | 94.3% | 98.8% |
 | Revenue, a few huge orders | 48.4% | 77.0% | 92.7% | 98.4% |
 | Harm in 1% of the traffic, action logged there at 2% | 18.0% | 48.8% | 75.9% | 95.3% |
-| 300 customers, the largest makes a quarter | 40.8% | 70.6% | 90.5% | 98.4% |
-| 300 customers, the largest makes 40% | 36.3% | 67.3% | 89.6% | 100.0% |
+| 300 customers, the largest makes a quarter | 40.3% | 70.1% | 90.0% | 98.3% |
+| the same, and each gets the same action every time | 25.0% | 62.3% | not reached | not reached |
+| 300 customers, the largest makes 40% | 35.8% | 66.9% | 89.3% | not reached |
+| the same, other tastes, same action every time | 22.9% | 64.0% | not reached | not reached |
+| 300 customers, the largest makes 9% | 48.6% | 79.0% | 94.7% | 98.8% |
+| 3,000 customers, a few very large | 37.3% | 71.1% | 90.1% | 97.6% |
 
-Ordinary logs pay little, except the one in bold: costs with a few huge amounts. The correction could be left out for
-costs, but then 16.2% of the models that raise the costs of a small group to exactly the limit would be approved.
+Ordinary logs pay little, except the one in bold: costs with a few huge amounts. **With a few very large customers, a
+sound model needs a much longer log or a clearer gain**, above all if each always gets the same action. Then each of them
+is a single draw, and a log with few draws proves little. For costs, the correction could be left out,
+but then 16.2% of the models that raise the costs of a small group to exactly the limit would be approved.
 
 The rare failures that 2.8.0 already handled stay handled (`python benchmarks/rare_harm.py --trials 2000`):
 
@@ -283,9 +295,10 @@ Approved, of 3,000 logs per row (`python benchmarks/group_rule.py --trials 3000 
 | Harmed: one of 20 small countries loses 14 points, 5 allowed | 97.6% | 88.4% | 95.1% | 0.8% |
 | **Harmed: one of 50 tiny countries loses 21 points, 5 allowed** | 95.1% | 82.3% | 91.3% | 88.6% |
 
-So a group that can be judged, or has at least 200 decisions, rarely hides harm well beyond its limit. **A tiny group
-still does**, as the last row shows. Sound models lose up to ten points of their approvals if there are many groups with
-a tight limit. In that case, use a longer log or name fewer groups.
+So harm of nearly three times the limit is rarely hidden in a group with at least 200 decisions. Harm of twice the limit
+still passed in 42% of the logs with small countries. **A tiny group hides much more**, as the last row shows. Sound
+models lose up to ten points of their approvals if there are many groups with a tight limit. In that case, use a longer
+log or name fewer groups.
 
 Every group that is not proven safe is named in the summary, on the command line and in the dashboard.
 
@@ -369,7 +382,11 @@ asymptotic confidence sequence instead: an interval that stays valid however oft
 tests that traffic really is split as planned, with a sequential multinomial test.
 
 Limits in the policy are per decision. Live results are totals per user (or whatever `cluster` names), so
-the plan must state `decisions_per_unit`, and the limits are multiplied by it. Once the split was
+the plan must state `decisions_per_unit`, and the limits are multiplied by it. If the project asks for approvals, a loss
+is multiplied by no more than the log shows, and a required gain by no less. Another number would allow more harm to each
+user, or ask for less gain, than was agreed. A log
+without a column for users cannot show how often one user decides, so for a yes/no metric the plan must then say it even
+if every limit is 0. Once the split was
 wrong, the rollout can no longer advance or complete, because the bad units stay in the totals.
 
 **Quiet metrics.** A yes/no guardrail that nobody has triggered has no variance, so the usual interval does
@@ -384,10 +401,26 @@ For a metric that should rise, that is a user whose successes all vanish. The bo
 How many events one user can have is not the average number of decisions. If 2% of the users make 50 decisions and the
 others one, the average is 2, but every second decision comes from a user with 50. The log tells how many decisions the
 user behind an average decision has (`busy` in `src/hindsight/skew.py`), and the bound allows for that many. A plan for
-twice as many decisions as the log shows doubles it.
+twice as many decisions as the log shows doubles it. In a ranked list with a result for each position, every position
+counts. **One very active user in the log can therefore make a sound rollout wait much longer.** The reason for the hold
+says so. If that user is a robot, take it out of the log and the rollout.
 
-In 3,000 rollouts per case with 1 such user in 300, 1,000 or 3,000, all exactly at the limit, at most 0.3% completed. Of
-four kinds of sound models all rollouts completed (`python benchmarks/rollout_repeats.py --trials 3000`).
+Completed although the model is exactly at its limit, in rollouts of at most 150,000 users
+(`python benchmarks/rollout_repeats.py`, 1,000 rollouts per row with 2.9.0 and 3,000 now):
+
+| Who fails | 2.9.0 | now |
+|---|---|---|
+| 1 user in 300, 20 of 20 times | 6.2% | 0.1% |
+| 1 user in 1,000, 20 of 20 times | 16.2% | 0.0% |
+| 1 user in 3,000, 20 of 20 times | 40.5% | 0.0% |
+| 1 user in 1,000 loses 20 of 20 successes, last step 5% | 36.3% | 0.0% |
+| 1 user in 1,000, at all 10 positions of a list | 13.8% | 0.0% |
+| 1 user in 1,000, and 5% of the users make 20 decisions | 15.4% | 0.4% |
+| 1 user in 1,000, 40 times, 20 on average | 16.4% | 0.5% |
+
+In all 18 cases with repeated failures it was at most 0.5%. Of six kinds of sound models all rollouts still completed.
+**The price is time if a few users are far more active than the rest.** With 2% who make 50 decisions, all sound rollouts
+completed within 150,000 users before, and 35.0% do now. All completed within 600,000 users, half of them within 155,000.
 
 **When it may act.** A verdict needs at least 100 users in each group. To pass, a yes/no metric also needs about ten
 expected events, or the test for quiet metrics above, because silence can look like safety. A rollback needs no
@@ -401,8 +434,8 @@ Measured at the limit, with a look after every 1,000 users and α = 5%, 2,000 ro
 | how often the event happens | false rollback | ordinary tests at every look |
 |---|---|---|
 | 5% | 2.4% | 38.9% |
-| 5%, with a baseline that changes between steps | 2.9% | 43.4% |
-| 0.5% | 0.8% | 24.5% |
+| 5%, with a baseline that changes between steps | 2.9% | 43.5% |
+| 0.5% | 0.8% | 24.6% |
 | 0.1% | 0.4% | 16.6% |
 | 99.9% | 0.3% | 13.3% |
 
@@ -469,7 +502,7 @@ Measured over 24 periods with α = 5%, 4,000 models per row (`python benchmarks/
 
 | | Hindsight | ordinary tests at every look |
 |---|---|---|
-| a model exactly at its limit, called aged | 0.3% | 97.8% |
+| a model exactly at its limit, called aged | 0.2% | 97.8% |
 | the same, with the same users in every period | 0.4% | 83.9% |
 
 | the model was 3 points better and falls to | called aged | median delay | one long average |
@@ -508,7 +541,8 @@ Measured with 24 re-checks of 10,000 decisions each, α = 5%, 1,000 models
 | 0.25 points | 5% | 4 logs |
 
 With rare failures, many decisions per user or rare conversions, at most 1.6% were ever wrongly approved and 1.4% ever
-wrongly blocked (500 models each). As before, a slight decline can stay unseen. Larger logs help most.
+wrongly blocked (500 models each, a single experiment whose script was not kept). As before, a slight decline can stay
+unseen. Larger logs help most.
 
 A newer block stops an older approval from starting a rollout, until a still newer log approves the model. One that cannot
 tell lifts nothing. A log is as old as its first verdict here, whichever model that was about, so judging an old one
@@ -582,7 +616,17 @@ The number of earlier candidates is taken from the record: only the server's aud
 Every event stores a hash of itself and of the event before it. `hindsight audit verify` finds edits,
 insertions and deletions, and also compares saved verdicts, reports, keys and rollouts with what the
 events recorded. Rollout totals are recalculated from the recorded observations. It cannot detect
-someone who rewrites the whole database consistently: for that, copy the latest hash somewhere else.
+someone who rewrites the whole database consistently: for that, copy the newest hash, which it prints, somewhere else.
+
+- **Secrets of keys** are only stored as a digest. The events hold a digest of that digest, so a swapped secret shows.
+  The same holds for the sessions of people who sign in with a company account.
+- **Failed calls to the new model** are reported every few seconds, which is too often for an event each. Every
+  decision of the rollout records their number so far. It can only grow, and a checksum covers what came since then.
+  Whoever knows how that checksum is made can still lower the number to the last recorded one without being noticed.
+- **From an older database**, the upgrade to 2.10.0 records the secrets, the times of evaluations, the reported results
+  and the failed calls as it finds them. It cannot say whether they had been edited before that.
+- **Not covered** is what decides nothing: the error text of a failed evaluation, the times of approvals, keys, projects,
+  policies and history entries, and what each router reported last.
 
 ## Approvals
 
@@ -590,10 +634,14 @@ A verdict says that the numbers are good enough. Whether to act on them can need
 
 - The number is a setting of the project, which only admins change. It applies to every model that has not started
   its rollout yet.
-- Only a personal access key or a company account counts. `local`, `cli` and the shared token are open to several
-  people.
+- Only the access key of a person or a company account counts. `local`, `cli`, the shared token and the key of a program
+  are open to several people. Whose a key is, an admin says when creating it, or once for a key from before 2.10.0.
 - If a model was submitted under one of those names, one more approval is needed, since an approver may have been the
   submitter.
+- An approver agrees to a rollout within the project's limits: the largest first step, the fewest users in each group
+  per step, the largest alpha and the largest share of failed calls. They are kept with the approval. A plan must fit the
+  limits of today and those of every approval that counts. An approval from before 2.10.0 showed no limits, so it covers
+  the default ones. The alarm for a wrong split cannot be made weaker than usual either.
 - A re-check has two submitters: who submitted the model at first, and who sent the newer log. Neither can approve it.
   If one of them is not known, as with logs from the folder, one more approval is needed instead, and all approvals
   count. That makes up for one submitter, not for two: if the known one and the unknown one are different people and both
@@ -601,12 +649,13 @@ A verdict says that the numbers are good enough. Whether to act on them can need
   takes two different people.
 - Approvals of a revoked key or a blocked person do not count. The check, the start of the rollout and its audit event
   are one transaction, and the event names the approvers.
-- The setting is refused if too few people have a key or have signed in to ever meet it. Demos are exempt, as they move
-  no traffic.
+- The setting is refused if too few people have a key of their own or have signed in to ever meet it. Demos are exempt,
+  as they move no traffic.
 
-What it cannot stop: one person who holds two keys, an admin who turns the setting off (the audit trail shows it), a
-model submitted to a project that asks for less, or someone who can write to the database file. On a computer
-without `HINDSIGHT_TOKEN` or company sign-in, every local user is an admin, so set a token first.
+What it cannot stop: one person who holds two keys, an admin who calls the key of a program a person's, an admin who
+turns the setting off (the audit trail shows it), a model submitted to a project that asks for less, or someone who can
+write to the database file. On a computer without `HINDSIGHT_TOKEN` or company sign-in, every local user is an admin, so
+set a token first.
 
 ## Saved policies
 
@@ -658,9 +707,9 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   propensity 1 are always caught. Log honest propensities.
 - **Costs or revenue that are larger, or differ more, under a new action than elsewhere.** If that action was rarely
   logged, a lucky log shows none of its largest amounts, and little hints at them. In the eight cases measured, up to
-  about 360 amounts were seen under the new action, and a model exactly at its limit was judged wrongly in 11% to 20% of
-  5,000 logs instead of 5%: approved for costs, blocked for revenue. Yes/no results showed no such problem. Log such an
-  action more often before you judge it, or set a stricter limit for the metric.
+  about 360 amounts were seen under the new action, and a model exactly at its limit was judged wrongly in 8% to 20% of
+  5,000 logs instead of 5%: approved for costs, blocked for revenue. Log such an action more often before you judge it,
+  or set a stricter limit for the metric.
   The report warns if the actions that the new model prefers have fewer than 500 amounts each and get at least a tenth
   of the changed decisions together (`src/hindsight/amounts.py`). An amount is a result other than 0 and other than the
   metric's most frequent one. In 300 logs of each case, the warning appeared in 100% of the logs of the eight bad
@@ -669,6 +718,10 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   **Above 500 it is no all-clear.** With 1,000 and 2,000 amounts that differ this much, 6% to 11% of the verdicts were
   still wrong. A rule that looks at how uneven the amounts are was tried and dropped: the logs that mislead look even
   (`python benchmarks/rare_amounts.py --trials 300`).
+- **Three equally large customers with opposite tastes.** If each makes 16% of the decisions, and gains or loses 10 points
+  under the new model, a model exactly at its limit is approved in 10.6% of 3,000 logs and blocked in 10.5%, almost as
+  often as with 2.9.0. So few customers cannot show how much customers differ. Look at the largest ones by themselves,
+  for example as named groups.
 - **Harm to every second decision of a small group.** If the log rarely shows it, a model exactly at its limit is blocked
   in 6.8% of the logs instead of 5%. It is not approved more often than it should be.
 - **A named group that is harmed by its limit or somewhat more** can still pass, if the log does not prove the harm, and
@@ -679,7 +732,8 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   amount has no largest value. If 1 user in 1,000 causes a huge cost, a rollout can complete before one was seen.
 - **A model that learned from the log that judges it.** It has fitted the luck of these rows, so they praise it. In 60
   simulated logs, a model that sells to 2.2 fewer customers in 100 was approved 52 times when it had learned from the
-  whole log, and never when it learned from one half of the users and was judged on the other. The evidence checks pass,
+  whole log, and never when it learned from one half of the users and was judged on the other (one log of this kind is in
+  `tests/test_same_log.py`). The evidence checks pass,
   because the log looks the same as for a model that really is good. Judge on decisions that the model did not learn from.
   `improve` does this by itself.
 - **Unlogged causes.** If the old system used information that its propensities do not reflect, all
@@ -711,7 +765,8 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   pass. For costs and for many decisions per user it asks for a little more than needed
   ([measured](#before-there-is-a-model)).
 - **Rows without a user column.** Units then come from the row number, so another order of the same rows moves the
-  interval a little. In 240 shuffled logs exactly at the limit, one verdict changed.
+  interval a little. In 240 shuffled logs exactly at the limit, one verdict changed (also without a kept
+  script).
 - **Memory.** Rows are streamed, but decision ids are held to detect duplicates.
 
 An approval means "safe enough to start a gradual rollout", not "skip the A/B test".

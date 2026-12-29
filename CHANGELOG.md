@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.10.0 (29 December 2026)
+
+**Before you upgrade, stop every server and back up your database.** It moves to version 14 when 2.10.0 first opens it,
+and 2.9.0 cannot open it afterwards. Then do two things: say for each access key whether it belongs to a person or a
+program, and look at the limits for rollouts in every project that asks for approvals.
 
 **Judge a log again** if you approved a model with version 2.9.0 or older and one of these is true:
 
@@ -15,28 +19,64 @@ What was wrong, and is repaired:
 
 - **Harm in a small part of the traffic could stay hidden.** If the old system rarely took the new action just there,
   a model exactly at its limit was approved in 12.2% of the logs instead of 5% if the action was logged there at 2%. In
-  the nine cases of this kind that were measured, up to 28.7% were approved before, and at most 3.1% now. Ordinary logs lose few approvals,
-  except costs with a few huge amounts: a sound model that was approved in 50% of such logs is now approved in 36.7%.
-- **A model could be approved although a named group looked worse than its limit.** In one test, enterprise customers
-  lost 15 points where 6 were allowed, and 24 of 100 logs were approved. An approval is now withheld if a group looks
-  worse than its limit by more than half of its standard error. The verdict is then "not enough evidence". Every group
+  the nine cases of this kind that were measured, up to 28.7% were approved before, and at most 3.1% now. One of them is
+  still blocked too often, in 6.8% instead of 5%. Ordinary logs lose few approvals, except costs with a few huge
+  amounts: a sound model that was approved in 50% of such logs is now approved in 36.7%. **Sound models that change just
+  such a small part of the traffic lose far more**, up to 42 points. They need more data there.
+- **A model could be approved although a named group looked worse than its limit.** An approval is now withheld if
+  such a group is worse by more than half of its standard error. The verdict is then "not enough evidence". Every group
   that is not proven safe is now named in the summary, on the command line and in the dashboard, where only their
   number was given before. In 3,000 logs, a group that lost 7 points where 5 were allowed was approved in 78.2% before
   and in 6.3% now. Sound models with many groups and a tight limit lose up to 8.4 points of their approvals.
-- **The same for groups that are too small to be judged.** The report only said that they lack the evidence, however
-  bad they looked. An approval is now withheld if such a group has at least 200 decisions and looks worse than its
-  limit by more than 1.64 standard errors, also if it is a single customer. A small country that lost 14 points where 5 were allowed was approved in
-  97.6% before and in 0.8% now. Both rules together cost sound models up to 10.1 points. Groups with fewer decisions
-  are named, and can still hide harm.
+- **The same for groups that are too small to be judged.** The report only said that they lack the evidence, however bad
+  they looked. An approval is now withheld if such a group has at least 200 decisions and looks worse than its limit by
+  more than 1.64 standard errors, also if it is a single customer. A small country that lost 14 points where 5 were
+  allowed was approved in 97.6% before and in 0.8% now. Both rules together cost sound models up to 10.1 points. Groups
+  with fewer decisions are named, and can still hide harm.
 - **A rollout could complete before anybody met the harm.** If 1 user in 1,000 fails all 20 times, a model exactly at
   its limit completed in 16.2% of the rollouts instead of 5%, and in 40.5% if it is 1 user in 3,000. Now both are
-  0.0%, and at most 0.3% in the ten cases with repeated failures that were measured. All rollouts of four kinds of
-  sound models still complete.
-- **Very large customers made verdicts too sure.** If a few customers make most of the decisions, up to 8.7% of the
-  models at the limit were approved. Now it is at most 5.0%. Logs with users of similar size lose nothing. With very
-  large customers, sound models lose up to 14 points.
+  0.0%, and at most 0.5% in the 18 cases with repeated failures that were measured. All rollouts of six kinds of sound
+  models still complete as before. **A rollout takes much longer if a few users are far more active than the rest**: with
+  2% who make 50 decisions, half of the sound ones needed 155,000 users, where 68,000 were enough before.
+- **Very large customers made verdicts too sure.** If a few customers make most of the decisions, up to 12.2% of the
+  models at the limit were approved. Now it is at most 4.3%, with one exception. Logs with users of similar size lose
+  nothing. **One case is not repaired**: with three equally large customers who make half of the decisions, and like
+  opposite models, 10.6% are still approved. With very large customers, sound models lose up to 27 points.
+- **After an approval, the submitter could send nearly everyone to the new model at once.** Admins can now limit a
+  rollout for each project: the largest first step, the fewest users per step, the largest alpha and the largest share
+  of failed calls. Projects that ask for approvals have safe limits from the start (5%, 500 users, 0.05 and 5%), and
+  whoever approves sees them. If you start rollouts by script with bolder plans in such a project, they are refused until
+  an admin allows them. Limits that are widened after an approval need a new approval, and an approval from before this
+  version covers the default ones. In such a project, a plan also cannot allow a larger loss per user, or ask for less
+  gain, than the log shows by naming another `decisions_per_unit`, or switch off the alarm for a wrong split.
+- **A program's key could approve a model, or hide who submitted it.** Every key is now a person's or a program's. Keys
+  of programs cannot approve, and what they submit counts as "submitter unknown", so one more approval is needed.
+  **Older keys count as neither until an admin says so**: they work as before, but their approvals do not count, and a
+  model submitted with one needs one more approval. **New keys are for programs** unless you say `--kind person`, or
+  `"kind": "person"` over the API. Change scripts that create keys for people.
+- **Impossible totals were accepted**, such as 900 conversions from 300 users with one decision each, or -90. They are
+  refused now, and nothing is counted from such a report. If the plan says one decision per user, up to twice as many
+  results are still accepted, because some users always come back. Many failures under the new model are never refused
+  for their number: they are the harm that a rollout looks for, and roll it back.
+- **A report that the server refused was sent again and again, and held up all later ones.** The reporters for Python,
+  JavaScript, Go and Java now drop it, raise the error once and count its users as discarded. Update them too.
+- **After a block, the advice left out the most important part:** the changed model needs decisions that it did not learn
+  from. It now says so everywhere.
+- **`hindsight audit verify` missed some changes made directly in the database:** a key's secret, a deleted key of an
+  observation, fallbacks set to 0, the name of a rollout, the time of an evaluation, the secret of a session, and an
+  unfinished evaluation that was marked as failed. It finds them now, and prints the newest hash. Write that hash down
+  somewhere else, to notice if the whole record is replaced.
+- **Restoring an old backup brings a rolled-back rollout to life again.** [TEAM.md](docs/TEAM.md#backup-and-restore) now
+  says how to back up and restore safely.
+- **A locked SQLite file gave error 500 after half a minute.** Now it is error 503 after about 7 seconds, with a clear
+  message and when to try again. An evaluation that finishes while the file is locked tries four times to save its
+  verdict.
+- **The documents claimed too much.** They said that yes/no results showed no such problem, which was wrong. They also
+  now say that the fashion site's probabilities were rebuilt from its own display log, and that the harm in the online
+  example was added on purpose.
 - `hindsight replay` finds other numbers for older verdicts with such logs, because the calculation changed. A rollout
-  that runs during the upgrade keeps its results, and a new step or its completion needs the new, stricter proof.
+  that runs during the upgrade keeps its results, and its completion needs the new, stricter proof. A new step does
+  not: it only asks that nothing looks harmful.
 - **Hindsight now warns when costs or revenue rest on an action with few logged amounts.** Verdicts on such a metric
   can be wrong too often if amounts are larger, or vary more, under that action. The README said so, but the program
   did not. The report, the dashboard and the command line now name the metric, the action and how many amounts were
@@ -62,7 +102,7 @@ What was wrong, and who is affected:
   error looks in a lucky log. Some sound models need more data for an approval, above all when a few costs are huge.
 - **This is not solved for every log with costs or revenue.** In 8 of 98 hard cases, 11% to 20% of the verdicts are
   still wrong, because amounts are larger, or vary more, under an action that the log rarely shows. Log such an action
-  more often before you judge it, or set a stricter limit. No such case was found with yes/no results.
+  more often before you judge it, or set a stricter limit. (Yes/no results have the same problem, see 2.10.0.)
 - **`hindsight compare` could name a lucky model the winner.** With rare failures this happened in about 7% of logs
   between two equal models. It is now 2%.
 - **Sound models were blocked because of rare successes.** With 20 groups and rare conversions, this happened in half

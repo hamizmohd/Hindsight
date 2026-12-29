@@ -11,7 +11,7 @@ mvn -f hindsight/kits/java install
 <dependency>
   <groupId>io.github.hamizmohd</groupId>
   <artifactId>hindsight-kit</artifactId>
-  <version>2.9.0</version>
+  <version>2.10.0</version>
 </dependency>
 ```
 
@@ -40,7 +40,8 @@ router.close(); // when the service ends
 ```
 
 - Many threads can share each of these objects. Make one of each when the service starts.
-- `flush` waits for the server and throws `ReportError` if it cannot be reached. Call it again: nothing is lost.
+- `flush` waits for the server and throws `ReportError` if it cannot be reached. Call it again. Only
+  results that the server refused as impossible are lost, and count as discarded.
 - The router writes one line per change to the system logger `hindsight`. `.warn(...)` sends it somewhere else.
 
 `DecisionLogger` writes the files that the Python kit reads. Join them into a log with
