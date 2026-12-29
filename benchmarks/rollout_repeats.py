@@ -118,13 +118,13 @@ SOUND = {
 }
 
 
-def rollout(world: World, rng: np.random.Generator) -> tuple[str, int]:
+def rollout(world: World, rng: np.random.Generator, looks: int = LOOKS) -> tuple[str, int]:
     """How it ended, and after how many looks."""
     limit = -world.harmed * world.times - world.room
     sign = 1.0 if world.rises else -1.0
     metric = (LiveMetric("result", sign, limit, world.most),)
     arms, history, stage = np.zeros((2, 3)), [], 0
-    for look in range(LOOKS):
+    for look in range(looks):
         new = int(rng.binomial(BATCH, world.plan.stages[stage]))
         arms[0] += world.users(rng, new, new=True)
         arms[1] += world.users(rng, BATCH - new, new=False)
@@ -135,13 +135,13 @@ def rollout(world: World, rng: np.random.Generator) -> tuple[str, int]:
             return action.value, look + 1
         if action is Action.ADVANCE:
             stage += 1
-    return "open", LOOKS
+    return "open", looks
 
 
-def chunk(job: tuple[str, int]) -> list[tuple[str, int]]:
-    name, seed = job
+def chunk(job: tuple[str, int, int]) -> list[tuple[str, int]]:
+    name, seed, looks = job
     rng = np.random.default_rng(seed)
-    return [rollout({**AT_LIMIT, **SOUND}[name], rng) for _ in range(CHUNK)]
+    return [rollout({**AT_LIMIT, **SOUND}[name], rng, looks) for _ in range(CHUNK)]
 
 
 def main() -> None:
@@ -149,15 +149,19 @@ def main() -> None:
     parser.add_argument("--trials", type=int, default=300)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--looks", type=int, default=LOOKS, help="how long a rollout may take")
     parser.add_argument("--only", default="", help="cases whose name contains this; '|' for or")
     parser.add_argument("--json", type=Path, help="save the results here")
     args = parser.parse_args()
     began, rows = time.perf_counter(), list[dict[str, Any]]()
-    print(f"{args.trials} rollouts per case, {LOOKS} looks of {BATCH:,} users, alpha={PLAN.alpha}")
+    print(
+        f"{args.trials} rollouts per case, {args.looks} looks of {BATCH:,} users, "
+        f"alpha={PLAN.alpha}"
+    )
     print(f"{'':50}{'completed':>10}{'rolled back':>13}{'median looks':>14}")
     with ProcessPoolExecutor(args.workers) as pool:
         for name in [n for n in {**AT_LIMIT, **SOUND} if any(p in n for p in args.only.split("|"))]:
-            jobs = [(name, args.seed + i) for i in range(args.trials // CHUNK)]
+            jobs = [(name, args.seed + i, args.looks) for i in range(args.trials // CHUNK)]
             ends = [end for part in pool.map(chunk, jobs) for end in part]
             looks = [n for how, n in ends if how == "complete"]
             rows.append(
@@ -175,7 +179,8 @@ def main() -> None:
                 f"{name:50}{row['completed']:>10.1%}{row['rolled_back']:>13.1%}{wait:>14}",
                 flush=True,
             )
-    save(args.json, "rollout_repeats.py", rows, trials=args.trials, seed=args.seed)
+    about = {"trials": args.trials, "seed": args.seed, "looks": args.looks}
+    save(args.json, "rollout_repeats.py", rows, **about)
     print(f"{time.perf_counter() - began:.0f} s, {args.workers} processes")
 
 

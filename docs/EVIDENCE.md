@@ -29,9 +29,9 @@ range. Emailing nobody: 10.6% predicted, 10.6% happened. Emailing by past purcha
 
 | Situation | Approve | Block | Refuse |
 |---|---|---|---|
-| Exactly on the limit (should approve at most 5%) | 4.8% | 5.1% | 90.1% |
-| Same, 10 decisions per user | 4.0% | 5.1% | 90.9% |
-| Same, policies overlap weakly | 4.2% | 3.6% | 92.2% |
+| Exactly on the limit (should approve at most 5%) | 4.8% | 4.8% | 90.5% |
+| Same, 10 decisions per user | 4.0% | 4.9% | 91.1% |
+| Same, policies overlap weakly | 4.2% | 3.4% | 92.5% |
 | Clearly better | 99.7% | 0% | 0.3% |
 | Clearly worse | 0% | 99.5% | 0.5% |
 | Policies barely overlap | 0% | 0% | 100% |
@@ -65,7 +65,8 @@ the usual shortcut, and it becomes overconfident when users return.
 
 On one Windows laptop: 3 million decisions judged in about 14 seconds with up to 650 MB of memory; 40 clients at once
 with no failed request; about 8 minutes of steady traffic with flat memory; the server killed 20 times mid-work with no
-acknowledged result lost and none counted twice.
+acknowledged result lost and none counted twice. These come from single runs of an older version. Your computer will give
+other numbers (`python benchmarks/scale.py size`, `crowd` and `crash`).
 
 ## What this does not show
 

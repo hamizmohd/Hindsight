@@ -51,8 +51,8 @@ Azure Personalizer, which could also evaluate from past data, was
    often it approves a model that is exactly on the limit: 4.8% in an ordinary log, with 5% allowed. **It is not always
    that good.** In 8 of 98 harder cases, 11% to 20% of the verdicts are wrong, all with costs or revenue that are
    larger, or vary more, under an action that the log rarely showed. Versions up to 2.9.0 were also wrong too often with
-   yes/no results, if the harm was in a small group, and with a few very large customers
-   ([measured](DESIGN.md#uncertainty)).
+   yes/no results, if the harm was in a small group, and with a few very large customers. One case still is: three
+   equally large customers with opposite tastes, 10.6% approved ([measured](DESIGN.md#uncertainty)).
 7. **Your logs stay with you.** Hindsight sends nothing out unless you set up something that needs it: alerts, company
    sign-in, or a database or router on another computer. No account with anyone, no outside key.
 

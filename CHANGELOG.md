@@ -35,11 +35,13 @@ What was wrong, and is repaired:
   with fewer decisions are named, and can still hide harm.
 - **A rollout could complete before anybody met the harm.** If 1 user in 1,000 fails all 20 times, a model exactly at
   its limit completed in 16.2% of the rollouts instead of 5%, and in 40.5% if it is 1 user in 3,000. Now both are
-  0.0%, and at most 0.3% in the ten cases with repeated failures that were measured. All rollouts of four kinds of
-  sound models still complete.
-- **Very large customers made verdicts too sure.** If a few customers make most of the decisions, up to 8.7% of the
-  models at the limit were approved. Now it is at most 5.0%. Logs with users of similar size lose nothing. With very
-  large customers, sound models lose up to 14 points.
+  0.0%, and at most 0.5% in the 18 cases with repeated failures that were measured. All rollouts of six kinds of sound
+  models still complete as before. **A rollout takes much longer if a few users are far more active than the rest**: with
+  2% who make 50 decisions, half of the sound ones needed 155,000 users, where 68,000 were enough before.
+- **Very large customers made verdicts too sure.** If a few customers make most of the decisions, up to 12.2% of the
+  models at the limit were approved. Now it is at most 5.0%. Logs with users of similar size lose nothing. **One
+  case is not repaired**: with three equally large customers who make half of the decisions, and like opposite models,
+  10.6% are still approved. With very large customers, sound models lose up to 14 points.
 - **After an approval, the submitter could send nearly everyone to the new model at once.** Admins can now limit a
   rollout for each project: the largest first step, the fewest users per step, the largest alpha and the largest share
   of failed calls. Projects that ask for approvals have safe limits from the start (5%, 500 users, 0.05 and 5%), and
@@ -62,8 +64,8 @@ What was wrong, and is repaired:
   from. It now says so everywhere.
 - **`hindsight audit verify` missed some changes made directly in the database:** a key's secret, a deleted key of an
   observation, fallbacks set to 0, the name of a rollout, the time of an evaluation, the secret of a session, and an
-  unfinished evaluation that was marked as failed. It finds them now, and prints
-  the newest hash. Write that hash down somewhere else, to notice if the whole record is replaced.
+  unfinished evaluation that was marked as failed. It finds them now, and prints the newest hash. Write that hash down
+  somewhere else, to notice if the whole record is replaced.
 - **Restoring an old backup brings a rolled-back rollout to life again.** [TEAM.md](docs/TEAM.md#backup-and-restore) now
   says how to back up and restore safely.
 - **A locked SQLite file gave error 500 after half a minute.** Now it is error 503 after about 7 seconds, with a clear

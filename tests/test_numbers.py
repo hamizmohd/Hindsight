@@ -149,3 +149,86 @@ def test_the_evidence_page_gives_the_measured_intervals():
     for name in dict.fromkeys(r["data"] for r in results):
         shares = " | ".join(f"{r['coverage']:.1%}" for r in results if r["data"] == name)
         assert f"| {shares} |" in evidence, name
+
+
+def test_the_design_guide_gives_the_measured_rollouts():
+    saved, design = measured("rollout-calibration"), page("docs/DESIGN.md")
+    of = {r["world"]: r for r in saved["results"]}
+    assert f"{saved['trials']:,} rollouts per row" in design
+    for world, row in {
+        "one metric": "5%",
+        "baseline drifts between stages": "5%, with a baseline that changes between steps",
+        "rare events (0.5%)": "0.5%",
+        "very rare events (0.1%)": "0.1%",
+        "nearly always (99.9%)": "99.9%",
+    }.items():
+        told = f"{of[world]['rollback']:.1%} | {of[world]['naive_rollback']:.1%}"
+        assert f"| {row} | {told} |" in design
+    for world, row in {
+        "errors 2% -> 6%, 1.5 allowed": "errors rise from 2% to 6%, 1.5 points allowed, after "
+        "20,000 users of the new model",
+        "5% -> 3%, after 20,000": "conversion falls from 5% to 3%, after 20,000",
+        "5% -> 3%, after 50,000": "the same, after 50,000",
+        "6% -> 4%, after 20,000": "from 1 point better to 1 point worse, after 20,000",
+        "5% -> 4%, after 20,000": "conversion falls from 5% to 4%, after 20,000",
+    }.items():
+        r = of[world]
+        told = f"{r['rollback']:.1%} | {r['median_units']:,.0f} | {r['average_rollback']:.1%}"
+        assert f"| {row} | {told} | {r['average_units']:,.0f} |" in design
+
+
+def test_the_design_guide_gives_the_measured_ageing():
+    saved, design = measured("aging-calibration"), page("docs/DESIGN.md")
+    of = {r["world"]: r for r in saved["results"]}
+    assert f"{saved['trials']:,} models per row" in design
+    for world, row in {
+        "new users": "a model exactly at its limit, called aged",
+        "the same users in every period": "the same, with the same users in every period",
+    }.items():
+        assert f"| {row} | {of[world]['aged']:.1%} | {of[world]['t_tests']:.1%} |" in design
+    for far, period in ((5, 4), (5, 13), (3, 4), (3, 13), (1, 4)):
+        points = "point" if far == 1 else "points"
+        r = of[f"to {far} {points} worse, in period {period}"]
+        told = f"{percent(r['aged']) if r['aged'] == 1 else format(r['aged'], '.0%')}"
+        row = f"| {far} {points} worse, in period {period} | {told} | {r['delay']:.1f} periods |"
+        assert row in design
+
+
+def test_the_design_guide_gives_the_measured_rollouts_with_repeated_failures():
+    design, changes = page("docs/DESIGN.md"), page("CHANGELOG.md")
+    now = measured("rollout-repeats")["results"]
+    before = [
+        r
+        for name in ("rollout-repeats-before", "rollout-repeats-before-more")
+        for r in measured(name)["results"]
+    ]
+    old, new = ({r["case"]: r["completed"] for r in rows} for rows in (before, now))
+    for case, row in {
+        "1 user in 300 fails 20 of 20 times": "1 user in 300, 20 of 20 times",
+        "1 user in 1,000 fails 20 of 20 times": "1 user in 1,000, 20 of 20 times",
+        "1 user in 3,000 fails 20 of 20 times": "1 user in 3,000, 20 of 20 times",
+        "the same, last step 5%": "1 user in 1,000 loses 20 of 20 successes, last step 5%",
+        "lists of 10, 1 user in 1,000 fails at every position": "1 user in 1,000, at all 10 "
+        "positions of a list",
+        "5% have 20 decisions, 1 user in 1,000 fails always": "1 user in 1,000, and 5% of the "
+        "users make 20 decisions",
+        "1 user in 1,000 fails 40 times, 20 on average": "1 user in 1,000, 40 times, 20 on average",
+    }.items():
+        assert f"| {row} | {old[case]:.1%} | {new[case]:.1%} |" in design
+    repeats = [r for r in now if not r["sound"] and not r["case"].startswith("one decision")]
+    worst = max(r["completed"] for r in repeats)
+    assert (
+        f"In all {len(repeats)} cases with repeated failures it was at most {worst:.1%}" in design
+    )
+    assert f"at most {worst:.1%} in the {len(repeats)} cases with repeated failures" in changes
+    busy = "2% have 50 decisions, 1% fail, limit 0.5 points"
+    assert [r["case"] for r in now if r["sound"] and r["completed"] < 1] == [busy]
+    assert sum(r["sound"] for r in now) == 7  # the busy one and the "six kinds"
+    longer = measured("rollout-busy")
+    (row,) = longer["results"]
+    assert (longer["looks"], row["case"], row["completed"], old[busy]) == (600, busy, 1, 1)
+    half = f"{row['median_looks'] * 1000:,.0f}"
+    assert f"and {new[busy]:.1%} do now" in design
+    assert f"half of them within {half}" in design
+    assert f"half of the sound ones needed {half} users, where 68,000 were enough" in changes
+    assert next(r["median_looks"] for r in before if r["case"] == busy) == 68

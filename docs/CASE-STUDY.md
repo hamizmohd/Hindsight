@@ -67,8 +67,8 @@ elsewhere. There, 11% to 20% were approved wrongly for costs, and up to 16% bloc
 They are listed as a [known limit](DESIGN.md#known-limits).
 
 Those cases missed something. Later, testers found models with yes/no results that 2.9.0 approved too often: up to 28.7%
-if the harm was in a small group that rarely got the new action, and up to 8.7% with a few very large customers.
-Version 2.10.0 repairs both, and what is still wrong is listed at the same place.
+if the harm was in a small group that rarely got the new action, and up to 12.2% with a few very large customers.
+Version 2.10.0 repairs nearly all of these cases, and what is still wrong is listed at the same place.
 
 Treating rows as independent is the common shortcut. With 30 decisions per user, textbook intervals
 that claim 90% held the truth only 82–83% of the time. Hindsight's held it 89.8%.

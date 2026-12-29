@@ -396,8 +396,22 @@ twice as many decisions as the log shows doubles it. In a ranked list with a res
 counts. **One very active user in the log can therefore make a sound rollout wait much longer.** The reason for the hold
 says so. If that user is a robot, take it out of the log and the rollout.
 
-In 3,000 rollouts per case with 1 such user in 300, 1,000 or 3,000, all exactly at the limit, at most 0.3% completed. Of
-four kinds of sound models all rollouts completed (`python benchmarks/rollout_repeats.py --trials 3000`).
+Completed although the model is exactly at its limit, in rollouts of at most 150,000 users
+(`python benchmarks/rollout_repeats.py`, 1,000 rollouts per row with 2.9.0 and 3,000 now):
+
+| Who fails | 2.9.0 | now |
+|---|---|---|
+| 1 user in 300, 20 of 20 times | 6.2% | 0.1% |
+| 1 user in 1,000, 20 of 20 times | 16.2% | 0.0% |
+| 1 user in 3,000, 20 of 20 times | 40.5% | 0.0% |
+| 1 user in 1,000 loses 20 of 20 successes, last step 5% | 36.3% | 0.0% |
+| 1 user in 1,000, at all 10 positions of a list | 13.8% | 0.0% |
+| 1 user in 1,000, and 5% of the users make 20 decisions | 15.4% | 0.4% |
+| 1 user in 1,000, 40 times, 20 on average | 16.4% | 0.5% |
+
+In all 18 cases with repeated failures it was at most 0.5%. Of six kinds of sound models all rollouts still completed.
+**The price is time if a few users are far more active than the rest.** With 2% who make 50 decisions, all sound rollouts
+completed within 150,000 users before, and 35.0% do now. All completed within 600,000 users, half of them within 155,000.
 
 **When it may act.** A verdict needs at least 100 users in each group. To pass, a yes/no metric also needs about ten
 expected events, or the test for quiet metrics above, because silence can look like safety. A rollback needs no
@@ -411,8 +425,8 @@ Measured at the limit, with a look after every 1,000 users and α = 5%, 2,000 ro
 | how often the event happens | false rollback | ordinary tests at every look |
 |---|---|---|
 | 5% | 2.4% | 38.9% |
-| 5%, with a baseline that changes between steps | 2.9% | 43.4% |
-| 0.5% | 0.8% | 24.5% |
+| 5%, with a baseline that changes between steps | 2.9% | 43.5% |
+| 0.5% | 0.8% | 24.6% |
 | 0.1% | 0.4% | 16.6% |
 | 99.9% | 0.3% | 13.3% |
 
@@ -479,7 +493,7 @@ Measured over 24 periods with α = 5%, 4,000 models per row (`python benchmarks/
 
 | | Hindsight | ordinary tests at every look |
 |---|---|---|
-| a model exactly at its limit, called aged | 0.3% | 97.8% |
+| a model exactly at its limit, called aged | 0.2% | 97.8% |
 | the same, with the same users in every period | 0.4% | 83.9% |
 
 | the model was 3 points better and falls to | called aged | median delay | one long average |
@@ -518,7 +532,8 @@ Measured with 24 re-checks of 10,000 decisions each, α = 5%, 1,000 models
 | 0.25 points | 5% | 4 logs |
 
 With rare failures, many decisions per user or rare conversions, at most 1.6% were ever wrongly approved and 1.4% ever
-wrongly blocked (500 models each). As before, a slight decline can stay unseen. Larger logs help most.
+wrongly blocked (500 models each, a single experiment whose script was not kept). As before, a slight decline can stay
+unseen. Larger logs help most.
 
 A newer block stops an older approval from starting a rollout, until a still newer log approves the model. One that cannot
 tell lifts nothing. A log is as old as its first verdict here, whichever model that was about, so judging an old one
@@ -694,6 +709,10 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   **Above 500 it is no all-clear.** With 1,000 and 2,000 amounts that differ this much, 6% to 11% of the verdicts were
   still wrong. A rule that looks at how uneven the amounts are was tried and dropped: the logs that mislead look even
   (`python benchmarks/rare_amounts.py --trials 300`).
+- **Three equally large customers with opposite tastes.** If each makes 16% of the decisions, and gains or loses 10 points
+  under the new model, a model exactly at its limit is approved in 10.6% of 3,000 logs and blocked in 10.5%, almost as
+  often as with 2.9.0. So few customers cannot show how much customers differ. Look at the largest ones by themselves,
+  for example as named groups.
 - **Harm to every second decision of a small group.** If the log rarely shows it, a model exactly at its limit is blocked
   in 6.8% of the logs instead of 5%. It is not approved more often than it should be.
 - **A named group that is harmed by its limit or somewhat more** can still pass, if the log does not prove the harm, and
@@ -704,7 +723,8 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   amount has no largest value. If 1 user in 1,000 causes a huge cost, a rollout can complete before one was seen.
 - **A model that learned from the log that judges it.** It has fitted the luck of these rows, so they praise it. In 60
   simulated logs, a model that sells to 2.2 fewer customers in 100 was approved 52 times when it had learned from the
-  whole log, and never when it learned from one half of the users and was judged on the other. The evidence checks pass,
+  whole log, and never when it learned from one half of the users and was judged on the other (one log of this kind is in
+  `tests/test_same_log.py`). The evidence checks pass,
   because the log looks the same as for a model that really is good. Judge on decisions that the model did not learn from.
   `improve` does this by itself.
 - **Unlogged causes.** If the old system used information that its propensities do not reflect, all
@@ -736,7 +756,8 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   pass. For costs and for many decisions per user it asks for a little more than needed
   ([measured](#before-there-is-a-model)).
 - **Rows without a user column.** Units then come from the row number, so another order of the same rows moves the
-  interval a little. In 240 shuffled logs exactly at the limit, one verdict changed.
+  interval a little. In 240 shuffled logs exactly at the limit, one verdict changed (also without a kept
+  script).
 - **Memory.** Rows are streamed, but decision ids are held to detect duplicates.
 
 An approval means "safe enough to start a gradual rollout", not "skip the A/B test".
