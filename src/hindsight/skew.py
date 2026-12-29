@@ -57,7 +57,7 @@ def margin(critical: float, se: float, slope: float) -> float:
     return half + math.sqrt(half * half + square * se * se) + whole
 
 
-def freedom(count: Float, together: float) -> float:
+def freedom(count: Float, together: float, alike: float = 1.0) -> float:
     """With how many equal values a standard error over these buckets is measured.
 
     One bucket's part of the variance grows with its decisions as far as each has its own luck, and
@@ -67,11 +67,15 @@ def freedom(count: Float, together: float) -> float:
     estimate also decides its error, so their ratio cannot get large. Twice that count, and never
     more than for decisions with luck of their own, kept 5% and stricter promises in every case of
     benchmarks/stress.py with large customers. With users of similar size it changes nothing.
+
+    That holds if each decision was drawn anew. If a customer always got the same action, the
+    whole customer is a single draw, and only once that count keeps 5%. `alike`, the clumping of
+    the weights, tells the two apart: 1 for new draws, and about the size of a customer otherwise.
     """
     share = count / count.sum()
     square = float(share @ share)
     part = share + max(together - 1.0, 0.0) * share**2 / square
-    shared = 2 * float(part.sum()) ** 2 / float(part @ part)
+    shared = (1 + 1 / max(alike, 1.0)) * float(part.sum()) ** 2 / float(part @ part)
     return min(max(shared, 1.0), max(1 / square, 1.0), len(count) - 1.0)
 
 

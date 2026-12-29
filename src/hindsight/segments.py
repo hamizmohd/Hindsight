@@ -207,7 +207,9 @@ class SegmentStats:
                 point = float(metric.sign * total[m] / n)
                 low = high = error = None
                 if buckets > 1:
-                    critical = -t_ppf(alpha, freedom(count, float(skew.together[m])))
+                    critical = -t_ppf(
+                        alpha, freedom(count, float(skew.together[m]), float(skew.weights[m]))
+                    )
                     below, above = skew.slopes(weights, float(n), metric.sign, m, alpha)
                     error = float(se[m])
                     low = point - margin(critical, error, below)

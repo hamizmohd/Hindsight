@@ -200,7 +200,7 @@ class Accumulator:
                 s * float(value[j] - logged[j]), s * (value_loo[:, j] - logged_loo[:, j])
             )
             slopes = skew.slopes(weights, n, s, j, cfg.effective_alpha)
-            values = freedom(count, float(skew.together[j]))
+            values = freedom(count, float(skew.together[j]), float(skew.weights[j]))
             stricter = t_ppf(1 - cfg.effective_alpha, values)
             main = around(plain.estimate, stricter, plain.se, slopes)
             ips = interval(

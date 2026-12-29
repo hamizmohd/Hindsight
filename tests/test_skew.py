@@ -196,3 +196,6 @@ def test_how_many_values_the_error_is_measured_with():
     assert alone == pytest.approx(big.sum() ** 2 / (big**2).sum())
     assert habits == pytest.approx(2 * (big**2).sum() ** 2 / (big**4).sum())
     assert 2 < habits < freedom(big, 5.0) < alone < 20
+    # If each customer always gets the same action, a large one cannot be compared with itself.
+    assert freedom(big, 1e9, 1e9) == pytest.approx(habits / 2)
+    assert freedom(even, 50.0, 50.0) == pytest.approx(199, abs=1)

@@ -281,7 +281,10 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         for j, metric in enumerate(policy.metrics):
             proof = {
                 s: (
-                    t_ppf(1 - alpha, freedom(count[used], float(skew.together[j]))),
+                    t_ppf(
+                        1 - alpha,
+                        freedom(count[used], float(skew.together[j]), float(skew.weights[j])),
+                    ),
                     float(se[j]),
                     skew.slopes(weights, float(n), metric.sign, j, alpha)[0],
                 )

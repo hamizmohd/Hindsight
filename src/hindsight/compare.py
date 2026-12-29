@@ -89,7 +89,9 @@ def compare(named: Sequence[tuple[str, Report]]) -> Comparison:
         cells = sums_a.cell_weight, sums_b.cell_weight
         weights = between(*cells, (sums_a.largest, sums_b.largest), square)
         slopes = skew.slopes(weights, n, metric.sign, j, error)
-        critical = t_ppf(1 - error, freedom(first.count, float(skew.together[j])))
+        critical = t_ppf(
+            1 - error, freedom(first.count, float(skew.together[j]), float(skew.weights[j]))
+        )
         effect = around(point, critical, se, slopes)
         trusted = all(c.passed for r in (reports[a], reports[b]) for c in r.checks)
         better = None

@@ -326,7 +326,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         gap = dr_point - snips_point
         se, slopes = _jackknife(dr_reps), skew.slopes(weights, n, sign, j, cfg.effective_alpha)
         # A few very large customers leave less to measure the error with.
-        values = freedom(count, float(skew.together[j]))
+        values = freedom(count, float(skew.together[j]), float(skew.weights[j]))
         stricter = t_ppf(1 - cfg.effective_alpha, values)
         effect = around(sign * dr_point, stricter, se, slopes)
         results.append(
