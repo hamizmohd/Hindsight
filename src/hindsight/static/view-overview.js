@@ -4,7 +4,7 @@ import { recheckNeed } from "./rechecks.js";
 import { advice, approvalCount, demoButtons, evaluationList, fallbacks, reportHref, rolloutHref, rolloutList, modelHref, silent, unconfirmed } from "./shared.js";
 
 /** Rollouts that wait for a person, most urgent first. */
-function urgent(rollouts, waiting, series) {
+function urgent(rollouts, waiting, series, canConfirm) {
   const found = waiting.map((e) => [4, { id: e.id, name: e.name, updated_at: e.created_at }, "warn", "Waiting for approval",
     `${approvalCount(e)}. ${e.refusal ?? "You can approve it."}`, "Review", reportHref(e.id)]);
   for (const c of series) {
@@ -14,7 +14,9 @@ function urgent(rollouts, waiting, series) {
   for (const r of rollouts) {
     const open = r.state !== "running" && !r.router_checked ? unconfirmed(r) : null;
     if (r.state === "rolled_back" && !r.router_checked) {
-      found.push([0, r, "bad", "Rolled back", `Stopped at ${percent(r.plan.stages[r.stage])}. ${open?.[1] ?? "Check that your router sends the new model no traffic."}`, "Open and confirm"]);
+      const next = canConfirm ? "Check that your router sends the new model no traffic." : "Traffic to the new model should now be 0%.";
+      found.push([0, r, "bad", "Rolled back", `Stopped at ${percent(r.plan.stages[r.stage])}. ${open?.[1] ?? next}`,
+        canConfirm ? "Open and confirm" : "View rollout"]);
     } else if (r.state === "aborted" && open) {
       found.push([0, r, open[0], "Stop not confirmed", open[1], "Open"]);
     } else if (r.state === "running" && r.decision?.split_mismatch) {
@@ -58,7 +60,7 @@ async function draw(ctx, before) {
   const now = JSON.stringify([projects, recent, running, stopped, aborted, waiting, series, new Date().getHours()]);
   if (now === before) return now;
   const sum = (key) => projects.reduce((total, p) => total + (p[key] ?? 0), 0);
-  const needs = urgent([...stopped, ...aborted, ...running], waiting, series);
+  const needs = urgent([...stopped, ...aborted, ...running], waiting, series, ctx.can("submitter"));
   const calm = running.filter((r) => !needs.some(([, n]) => n.id === r.id));
   const stat = (tone, word, key, verdict) => el("li", {},
     el("a", { href: `#/evaluations?verdict=${verdict}` }, el("b", {}, count(sum(key))), status(tone, word)));

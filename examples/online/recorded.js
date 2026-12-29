@@ -1,13 +1,13 @@
 // Answers the dashboard from a recording. It runs before every other script.
 (() => {
-  const real = window.fetch.bind(window), clock = Date.now.bind(Date);
+  const real = window.fetch.bind(window);
   const recording = real("recording.json").then((r) => {
     if (!r.ok) throw new Error(`The recording did not load (HTTP ${r.status})`);
     return r.json();
   }).then((data) => {
     // Time stands still at the recording. Otherwise its running rollout would soon look forgotten.
-    const behind = clock() - Date.parse(data.recorded);
-    Date.now = () => clock() - behind;
+    const recorded = Date.parse(data.recorded);
+    Date.now = () => recorded;
     return data.answers;
   });
   recording.catch(() => {}); // each request reports it
@@ -54,8 +54,9 @@
   };
 
   const show = () => {
-    document.documentElement.classList.toggle("first-page", /^#?\/?$/.test(location.hash));
-    for (const part of document.querySelectorAll("[data-only]")) part.hidden = location.hash !== part.dataset.only;
+    const path = location.hash.split("?")[0].replace(/\/$/, "");
+    document.documentElement.classList.toggle("first-page", !path || path === "#");
+    for (const part of document.querySelectorAll("[data-only]")) part.hidden = path !== part.dataset.only;
   };
   addEventListener("hashchange", show);
   addEventListener("DOMContentLoaded", show);

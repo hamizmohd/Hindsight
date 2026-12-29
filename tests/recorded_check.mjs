@@ -6,7 +6,9 @@ import vm from "node:vm";
 const site = process.argv[2];
 const text = await readFile(`${site}/recording.json`, "utf8");
 const note = { dataset: { only: "#/rollouts/x" } }, heard = {}; // a note for one page only
-const page = { URL, URLSearchParams, Response, Date: class extends Date {}, addEventListener(name, act) { heard[name] = act; },
+let wallTime = Date.now();
+const page = { URL, URLSearchParams, Response, Date: class extends Date { static now() { return wallTime; } },
+  addEventListener(name, act) { heard[name] = act; },
   location: { href: "https://someone.github.io/Hindsight/#/", hash: "" },
   document: { documentElement: { classList: { toggle() {} } }, querySelectorAll: () => [note] } };
 page.window = page;
@@ -20,7 +22,12 @@ assert.equal(note.hidden, true);
 page.location.hash = "#/rollouts/x";
 heard.hashchange();
 assert.equal(note.hidden, false);
+page.location.hash = "#/rollouts/x/?source=demo";
+heard.hashchange();
+assert.equal(note.hidden, false);
 page.location.hash = "";
+heard.hashchange();
+assert.equal(note.hidden, true);
 
 async function ask(path, status = 200, options) {
   const answer = await page.fetch(path, options);
@@ -58,4 +65,7 @@ assert.equal((await ask(`/api/audit?limit=5&before=${events[4].seq}`))[0].seq, e
 // Nothing can be changed, and time stands still.
 assert.match((await ask("/api/demo/better", 403, { method: "POST" })).detail, /recording/);
 await ask("/api/evaluations/unknown", 404);
-assert.ok(Math.abs(page.Date.now() - Date.parse(JSON.parse(text).recorded)) < 60e3);
+const recorded = Date.parse(JSON.parse(text).recorded);
+assert.equal(page.Date.now(), recorded);
+wallTime += 7 * 60 * 60 * 1000; // a real rollout goes silent after six hours
+assert.equal(page.Date.now(), recorded, "leaving the demo open must not age the recorded rollout");

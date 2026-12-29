@@ -59,6 +59,9 @@ def test_it_says_what_was_done_on_purpose_and_what_a_log_needs(site):
     assert only[0] == f"#/rollouts/{build.stable('stopped')}" and "added on purpose" in only[1]
     assert "partly at random" in page and "the probability of each choice" in page
     history = json.loads((site / "recording.json").read_text(encoding="utf-8"))["answers"]
+    visitor = history["/api/me"]["body"]
+    assert visitor["role"] == "viewer"
+    assert f"Hindsight v{visitor['version']}" in page and "Read-only demo" in page
     stopped = history[f"/api/rollouts/{build.stable('stopped')}"]["body"]
     assert stopped["stage"] == 2  # the third step, where the page says that the harm began
 

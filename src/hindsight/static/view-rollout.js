@@ -125,14 +125,16 @@ function followed(r) {
 }
 
 /** What the page says first, in words that also make sense at 2 a.m. */
-function story(r) {
+function story(r, canConfirm) {
   const at = r.plan.stages[r.stage], one = people(r);
   if (r.state === "rolled_back") {
     const failed = failedNames(r);
     const why = failed.length ? `Clearly worse than allowed: ${figures(r, failed)}.` : plain(r.decision?.reason ?? "");
     return [`Stopped ${ago(r.updated_at)}, at ${percent(at)} of traffic. ${why}`,
-      followed(r) ?? el("p", {}, el("strong", {}, "Check now: "), "Hindsight has told your router to send 0% to the new model. No router reports back, " +
-        "so confirm it in your own traffic dashboard. This rollout cannot restart.")];
+      followed(r) ?? (canConfirm
+        ? el("p", {}, el("strong", {}, "Check now: "), "Hindsight has told your router to send 0% to the new model. No router reports back, " +
+          "so confirm it in your own traffic dashboard. This rollout cannot restart.")
+        : el("p", {}, "No router has confirmed the stop. A submitter or admin can verify that traffic has stopped. This rollout cannot restart."))];
   }
   if (r.state === "aborted") {
     const by = r.aborted;
@@ -182,7 +184,7 @@ function story(r) {
 }
 
 function view(ctx, r, controls) {
-  const [reason, ...more] = story(r);
+  const [reason, ...more] = story(r, ctx.can("submitter"));
   const now = advice(r);
   return [
     el("div", { class: "page-head" }, el("div", {}, crumbs("#/rollouts", "Rollouts"), el("h1", { "data-key": "title", tabindex: -1 }, r.name),

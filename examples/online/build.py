@@ -39,7 +39,7 @@ POLICY = (
 MODELS = ("broken-logging", "outdated", "worse", "hidden-harm", "llm-router", "better")
 INTRO = """\
 <aside class="example" aria-label="About this example">
-  <p><strong>This is a recorded example with simulated customers.</strong>
+  <p><strong>Hindsight v{version} · Read-only demo recorded with simulated customers.</strong>
   <span class="only-first">Hindsight judges a new pricing, offer or ranking model from
   decisions you already logged, before any customer sees it. Then it watches the rollout.</span></p>
   <p class="only-first"><strong>Your log must fit:</strong> the old system must have made its
@@ -167,7 +167,7 @@ def build(out: Path) -> dict[str, str]:
     (out / "recording.json").write_text(
         json.dumps(data, separators=(",", ":"), sort_keys=True), encoding="utf-8"
     )
-    intro = INTRO.replace("{repository}", REPOSITORY)
+    intro = INTRO.replace("{repository}", REPOSITORY).replace("{version}", hindsight.__version__)
     for name, lasting in ids.items():
         intro = intro.replace("{" + name + "}", lasting)
     page = (STATIC / "index.html").read_text(encoding="utf-8")

@@ -17,7 +17,7 @@ export async function settingsView(ctx) {
       : "No access token is configured, so requests from this computer act as local admin.",
     facts([["Name", me.name], ["Role", me.role]])),
     ...(alerts ? [alertSection(ctx, alerts)] : []),
-    policySection(policies, projects),
+    policySection(policies, projects, ctx.can("submitter")),
     projectSection(ctx, projects, admin),
     ...(admin && (way.account || people.length) ? [peopleSection(ctx, people)] : []),
     admin ? keySection(ctx, keys) : section("Access keys", null,
@@ -47,11 +47,13 @@ function alertSection(ctx, initial) {
   return section("Alerts", null, host, problem);
 }
 
-const policySection = (policies, projects) => section("Saved policies", "Release rules kept under a name. Every change becomes a new version.",
+const policySection = (policies, projects, canSave) => section("Saved policies", "Release rules kept under a name. Every change becomes a new version.",
   policies.length ? table("Saved policies", [{ label: "Policy", row: true }, { label: "Project" }, { label: "Version", num: true }, { label: "Last change" }, { label: "By" }],
     policies.map((p) => [el("a", { href: policyHref(p) }, p.name), projects.find((x) => x.slug === p.project)?.name ?? p.project, p.version,
       el("span", {}, when(p.created_at), p.note ? `: ${p.note}` : ""), p.actor]), { stack: true })
-    : empty("No saved policies", "Save the rules of an evaluation from its Record tab, or while you set up a new one."));
+    : empty("No saved policies", canSave
+      ? "Save the rules of an evaluation from its Record tab, or while you set up a new one."
+      : "You can read the rules used for each evaluation on its Record tab."));
 
 function projectSection(ctx, initial, admin) {
   const list = el("div"), problem = el("div");
