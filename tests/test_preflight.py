@@ -78,6 +78,13 @@ def test_with_rare_failures_the_promised_effect_passes_in_80_percent(name):
     assert 0.71 <= np.mean([least < promised for promised, least in judged]) <= 0.89
 
 
+def test_with_a_few_huge_costs_the_effect_promised_for_a_small_change_passes_in_80_percent():
+    # The forecast once took the largest weight for smaller than it is, and 52% of such logs passed.
+    log = LOGS["cost, 5% of decisions, a few huge"]
+    judged = [log.judged(seed, (0.1,))[0] for seed in range(150)]
+    assert 0.71 <= np.mean([least < promised for promised, least in judged]) <= 0.89
+
+
 def test_a_good_log_is_ready_and_spends_nothing(files, tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert main(["check", "--logs", str(files[0]), "--policy", str(files[2])]) in (0, 2)
