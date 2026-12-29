@@ -1,7 +1,7 @@
 {
  "script": "email_experiment.py",
- "version": "2.9.0",
- "code": "fcaf4971f476",
+ "version": "2.10.0",
+ "code": "8980064e0fb1",
  "splits": 25,
  "candidate_budget": 1,
  "results": [

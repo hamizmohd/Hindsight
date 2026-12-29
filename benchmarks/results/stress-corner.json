@@ -1,7 +1,7 @@
 {
  "script": "stress.py",
- "version": "2.9.0",
- "code": "8cc173f1fb13",
+ "version": "2.10.0",
+ "code": "8980064e0fb1",
  "trials": 3000,
  "seed": 42000000,
  "alpha": 0.05,
