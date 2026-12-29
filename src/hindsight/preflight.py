@@ -92,7 +92,7 @@ class _Reference:
             outcomes=clumping(self.plain[:, :-1], self.count, self.table[0, 2]),
             weights=np.repeat(together[-1:], len(together) - 1),
         )
-        weights = Weights.of(shifted, self.table[0, 1] / n, self.largest / self.actions)
+        weights = Weights.of(shifted, self.table[0, 1] / n, self.largest)
         return np.sqrt(variance[:-1]) / n, skew, weights
 
 
