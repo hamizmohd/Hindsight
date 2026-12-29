@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **`hindsight check` promised too much in 2.10.0.** It says which effect would pass in 80% of the logs. For a model
+  that changes a tenth of the decisions, with a few huge costs, 51.9% of such logs passed, and with rare failures as few
+  as 73.2%. The forecast took the largest weight of a decision for smaller than it is. It now names effects that are
+  up to 11% larger, and may ask for more decisions than before. No verdict changes. If you planned the size of a log
+  with 2.10.0, check it again.
+
 ## 2.10.0 (29 December 2026)
 
 **Before you upgrade, stop every server and back up your database.** It moves to version 14 when 2.10.0 first opens it,

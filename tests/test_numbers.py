@@ -456,14 +456,21 @@ def test_the_design_guide_gives_the_measured_forecasts():
     for log, now in new.items():
         shares = " | ".join(f"{p:.1%}" for p in (*old[log], *now))
         assert f"| {rows.get(log, log[0].upper() + log[1:])} | {shares} |" in design
-    tenth, huge = [p[0] for p in new.values()], new["cost, 5% of decisions, a few huge"]
-    others = [p for passed in new.values() if passed != huge for p in passed[1:]]
-    assert f"from {min(others):.1%} to {max(others):.1%} passed" in design
-    assert f"with a few huge costs only {huge[1]:.1%}" in design
-    assert min(tenth) == huge[0]
-    rare = [p[0] for log, p in new.items() if re.match(r"failures, (0\.5|1|2)%", log)]
-    assert f"and with rare failures {min(rare):.1%} to {max(rare):.1%}" in design
-    assert f"With a few huge costs, {huge[0]:.1%} passed instead of 80%" in design
+    every = [p for passed in new.values() for p in passed]
+    assert f"From {min(every):.1%} to {max(every):.1%} passed" in design
+
+    # The forecast of 2.10.0, before its largest weight was repaired.
+    changes = page("CHANGELOG.md")
+    was = {r["log"]: r for r in measured("check-forecast-2.10.0")["results"]}
+    huge = was["cost, 5% of decisions, a few huge"]["passed"]
+    assert min(r["passed"][0] for r in was.values()) == huge[0]
+    assert f"with a few huge costs, {huge[0]:.1%} of such logs passed" in changes
+    larger = max(
+        now / before
+        for r in measured("check-forecast")["results"]
+        for now, before in zip(r["promised_effect"], was[r["log"]]["promised_effect"], strict=True)
+    )
+    assert f"up to {larger - 1:.0%} larger" in changes
 
 
 def test_the_design_guide_gives_the_other_measured_rates():

@@ -321,23 +321,21 @@ chance moves each number by up to 2.6 points. "Before" is the forecast from the 
 
 | Log | before: 10% | 50% | 100% | now: 10% | 50% | 100% |
 |---|---|---|---|---|---|---|
-| Failures, 20%, action logged at 30% | 78.7% | 78.5% | 79.8% | 81.3% | 79.3% | 80.4% |
-| Failures, 2%, action logged at 30% | 71.7% | 78.8% | 78.3% | 77.0% | 81.8% | 80.9% |
-| Failures, 2%, action logged at 5% | 31.4% | 53.4% | 60.3% | 78.5% | 79.3% | 81.9% |
-| Failures, 0.5%, action logged at 10% | 4.7% | 45.7% | 53.3% | 73.2% | 79.9% | 79.8% |
-| Failures, 0.5%, action logged at 5% | 0.0% | 26.2% | 36.6% | 77.3% | 80.1% | 82.8% |
-| Costs, mild | 38.5% | 60.5% | 64.0% | 83.7% | 82.0% | 81.2% |
-| Costs, a few huge | 0.0% | 8.6% | 16.2% | 51.9% | 74.2% | 79.8% |
-| Failures, 20%, 20 decisions per user | 42.8% | 68.0% | 70.2% | 85.7% | 82.8% | 81.7% |
-| Failures, 1%, 20 decisions per user | 0.0% | 3.5% | 21.4% | 76.1% | 83.6% | 86.1% |
-| Costs, mild, 20 decisions per user | 13.1% | 43.9% | 52.8% | 83.0% | 80.5% | 83.1% |
+| Failures, 20%, action logged at 30% | 78.7% | 78.5% | 79.8% | 81.4% | 79.3% | 80.4% |
+| Failures, 2%, action logged at 30% | 71.7% | 78.8% | 78.3% | 79.1% | 82.0% | 81.0% |
+| Failures, 2%, action logged at 5% | 31.4% | 53.4% | 60.3% | 80.2% | 79.4% | 82.0% |
+| Failures, 0.5%, action logged at 10% | 4.7% | 45.7% | 53.3% | 81.7% | 82.0% | 81.3% |
+| Failures, 0.5%, action logged at 5% | 0.0% | 26.2% | 36.6% | 78.3% | 81.4% | 83.6% |
+| Costs, mild | 38.5% | 60.5% | 64.0% | 84.3% | 82.6% | 81.5% |
+| Costs, a few huge | 0.0% | 8.6% | 16.2% | 85.4% | 85.3% | 84.6% |
+| Failures, 20%, 20 decisions per user | 42.8% | 68.0% | 70.2% | 85.8% | 82.8% | 81.7% |
+| Failures, 1%, 20 decisions per user | 0.0% | 3.5% | 21.4% | 80.4% | 84.6% | 86.5% |
+| Costs, mild, 20 decisions per user | 13.1% | 43.9% | 52.8% | 83.8% | 80.5% | 83.3% |
 
-If half or all of the decisions change, from 79.3% to 86.1% passed, but with a few huge costs only 74.2% at half. **If
-only a tenth of the decisions change, the forecast can promise too much** since 2.10.0, because the verdict became
-stricter and the forecast did not follow far enough. With a few huge costs, 51.9% passed instead of 80%, and with rare
-failures 73.2% to 78.5%. So plan a larger log than it says in such cases. An honest forecast is a larger number: for
+From 78.3% to 86.5% passed. With costs and with many decisions per user the forecast is a little too careful, by up to 7
+points. An honest forecast is a larger number: for
 0.5% failures, an action logged at 5% and half of the decisions changed, the smallest effect is 1.9 times what it said
-before, and for a few huge costs 2.8 times.
+before, and for a few huge costs 3.0 times.
 
 ## How wrong could the logged probabilities be?
 
@@ -765,7 +763,7 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   richer model (in one non-linear simulation they kept 26% of what was possible).
 - **`hindsight check` forecasts for a model that picks at random.** One that moves many decisions to an action the log
   rarely shows can need more data than it says. It forecasts the bound only, not whether the other evidence checks will
-  pass. If only a tenth of the decisions change and results are rare or a few amounts are huge, it can promise too much
+  pass. For costs and for many decisions per user it asks for a little more than needed
   ([measured](#before-there-is-a-model)).
 - **Rows without a user column.** Units then come from the row number, so another order of the same rows moves the
   interval a little. In 240 shuffled logs exactly at the limit, one verdict changed (also without a kept
