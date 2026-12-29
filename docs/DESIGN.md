@@ -379,7 +379,12 @@ It uses a tenth of the error rate. In 2,000 simulated rollouts exactly at the li
 **Harm that nobody has met yet.** A user who meets 20 decisions can fail 20 times. If only 1 user in 1,000 does, the first
 steps may not have met one, and the results look calm. So if a user can have several events, the bound that lets a
 yes/no metric pass also covers one more kind of user, whose every decision goes wrong, as many as chance can still hide.
-The bound for a rollback stays as it is.
+For a metric that should rise, that is a user whose successes all vanish. The bound for a rollback stays as it is.
+
+How many events one user can have is not the average number of decisions. If 2% of the users make 50 decisions and the
+others one, the average is 2, but every second decision comes from a user with 50. The log tells how many decisions the
+user behind an average decision has (`busy` in `src/hindsight/skew.py`), and the bound allows for that many. A plan for
+twice as many decisions as the log shows doubles it.
 
 In 3,000 rollouts per case with 1 such user in 300, 1,000 or 3,000, all exactly at the limit, at most 0.3% completed. Of
 four kinds of sound models all rollouts completed (`python benchmarks/rollout_repeats.py --trials 3000`).

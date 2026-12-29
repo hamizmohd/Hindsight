@@ -14,8 +14,8 @@ as a failure.
 What was wrong, and is repaired:
 
 - **Harm in a small part of the traffic could stay hidden.** If the old system rarely took the new action just there,
-  a model exactly at its limit was approved in 13.5% of the logs of one test instead of 5%. In the nine cases of this
-  kind that were measured, up to 28.7% were approved before, and at most 3.1% now. Ordinary logs lose few approvals,
+  a model exactly at its limit was approved in 12.2% of the logs instead of 5% if the action was logged there at 2%. In
+  the nine cases of this kind that were measured, up to 28.7% were approved before, and at most 3.1% now. Ordinary logs lose few approvals,
   except costs with a few huge amounts: a sound model that was approved in 50% of such logs is now approved in 36.7%.
 - **A model could be approved although a named group looked worse than its limit.** In one test, enterprise customers
   lost 15 points where 6 were allowed, and 24 of 100 logs were approved. An approval is now withheld if a group looks
@@ -25,7 +25,7 @@ What was wrong, and is repaired:
   and in 6.3% now. Sound models with many groups and a tight limit lose up to 8.4 points of their approvals.
 - **The same for groups that are too small to be judged.** The report only said that they lack the evidence, however
   bad they looked. An approval is now withheld if such a group has at least 200 decisions and looks worse than its
-  limit by more than 1.64 standard errors. A small country that lost 15 points where 5 were allowed was approved in
+  limit by more than 1.64 standard errors, also if it is a single customer. A small country that lost 15 points where 5 were allowed was approved in
   97.6% before and in 0.8% now. Both rules together cost sound models up to 10.1 points. Groups with fewer decisions
   are named, and can still hide harm.
 - **A rollout could complete before anybody met the harm.** If 1 user in 1,000 fails all 20 times, a model exactly at
