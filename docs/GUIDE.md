@@ -15,7 +15,7 @@ Needs Python 3.11 or newer. It is tested on Windows and Linux. It should run on 
 too, but the tests do not run there. The first command takes a minute or two:
 
 ```
-python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/heads/main.zip
+python -m pip install hindsight-gate
 python -m hindsight serve
 ```
 

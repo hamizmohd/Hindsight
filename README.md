@@ -1,6 +1,7 @@
 # Hindsight
 
 [![CI](https://github.com/hamizmohd/Hindsight/actions/workflows/ci.yml/badge.svg)](https://github.com/hamizmohd/Hindsight/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/hindsight-gate.svg)](https://pypi.org/project/hindsight-gate/)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue) [![MIT
 licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
@@ -52,16 +53,16 @@ approved](docs/images/report.png)](https://hamizmohd.github.io/Hindsight/#/evalu
 ## Try it
 
 You need Python 3.11 or newer. Tested on Windows and Linux.
+Install the latest release from [PyPI](https://pypi.org/project/hindsight-gate/) and start the dashboard.
 
 ```
-python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/heads/main.zip
+python -m pip install hindsight-gate
 python -m hindsight serve
 ```
 
 Open <http://localhost:8321> and take the tour: five steps on simulated data. Ctrl+C stops it.
-Everything is saved in `hindsight.db`, in the folder you started it from. This code may be newer than the
-last [release](https://github.com/hamizmohd/Hindsight/releases). If your system says that its Python is "externally
-managed", use [an environment of its own](docs/GUIDE.md#install).
+Everything is saved in `hindsight.db`, in the folder you started it from.
+If Python reports an "externally managed" environment, use a [virtual environment](docs/GUIDE.md#install).
 
 Without a browser, as a pipeline would run it:
 
