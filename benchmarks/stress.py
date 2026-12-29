@@ -223,15 +223,21 @@ class Customers:
     logged: float = 0.3
     same: bool = False  # a customer always got the same action
     rate: float = 0.2
+    equal: int = 0  # so many customers make 16% each, and each differs by just `effect`, up or down
 
     truth = 0.0
 
     def data(self, seed: int) -> tuple[Batch, ReleasePolicy]:
         rng = np.random.default_rng(seed)
         size = 1 / np.arange(1, self.number + 1) ** self.power
+        if self.equal:
+            size[: self.equal] = 0
+            size *= (1 - 0.16 * self.equal) / size.sum()
+            size[: self.equal] = 0.16
         user = rng.choice(self.number, self.n, p=size / size.sum())
         level = np.clip(self.rate + self.level * rng.normal(size=self.number), 0.01, 0.99)
         effect = self.effect * rng.normal(size=self.number)
+        effect[: self.equal] = self.effect * rng.choice([-1, 1], size=self.equal)
         drawn = rng.random(self.number)[user] if self.same else rng.random(self.n)
         action = (drawn < self.logged).astype(np.int64)
         y = rng.random(self.n) < np.clip(level[user] + effect[user] * action, 0, 1)
@@ -609,6 +615,7 @@ CASES: dict[str, World] = {
     "large customers, 3,000 of them": Customers(1.2, effect=0.05, number=3000, n=30_000),
     "large customers, one makes 40%": Customers(1.5, effect=0.05),
     "large customers, one makes 9%": Customers(0.8, effect=0.05),
+    "large customers, three of 16% who gain or lose 10 points": Customers(0, effect=0.1, equal=3),
     # Several metrics, several candidates.
     "metrics, 5 rare guardrails": Single(10_000, 0.06, yes(0.003), yes(0.013), metrics=5),
     "budget of 3, rare": Single(10_000, 0.06, yes(0.003), yes(0.013), budget=3),

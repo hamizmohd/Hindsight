@@ -1,6 +1,7 @@
 """Group effects, checked against a direct calculation and by repeated simulation."""
 
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from test_kits import needs_node, node
 from hindsight import segments
 from hindsight.config import Metric, ReleasePolicy, Segments, Statistics
 from hindsight.data import ArraySource, Batch, hash_ints
+from hindsight.drift import ContextDrift
 from hindsight.engine import _RewardModel, estimate
 from hindsight.errors import ContractError
 from hindsight.gate import Verdict, evaluate
@@ -274,6 +276,55 @@ def test_no_approval_while_a_judged_group_looks_clearly_worse_than_its_limit():
     assert unclear >= 5 and slightly >= 3
 
 
+def test_a_group_that_is_one_customer_cannot_hide_its_harm():
+    """No spread between customers can be measured, so it is not judged. Its 240 decisions fall from
+    80% to 5% solved with the new model, while the average gains."""
+    passed = 0
+    for seed in range(5):
+        rng, n = np.random.default_rng(seed), 8_000
+        codes, action = (rng.random(n) < 0.03).astype(int), (rng.random(n) < 0.15).astype(int)
+        rate = np.where(action == 0, 0.8, np.where(codes == 1, 0.05, 0.87))
+        data = Batch(
+            np.column_stack([codes, rng.normal(size=n)]).astype(float),
+            action,
+            np.where(action == 1, 0.15, 0.85),
+            (rng.random(n) < rate).astype(float)[:, None],
+            np.tile([0.0, 1.0], (n, 1)),
+            hash_ints(np.where(codes == 1, n, np.arange(n))),
+            codes[:, None],
+            (NAMES,),
+        )
+        policy = ReleasePolicy(
+            name="groups",
+            metrics=(
+                Metric(
+                    name="solved", role="primary", min_improvement=0, segment_min_improvement=-0.06
+                ),
+            ),
+            segments=Segments(columns=("g",)),
+            statistics=Statistics(candidate_budget=1),
+        )
+        report = evaluate(ArraySource(data, clustered=True), policy)
+        big = report.estimates.segments[1]
+        assert big.decisions >= 200 and big.metrics[0].se is None
+        assert big.metrics[0].outcome == "not_judged" and big.metrics[0].suspect
+        assert "g=b (solved)" in report.summary
+        if report.metric_outcomes == ("pass",):
+            passed += 1
+            assert report.verdict is Verdict.INSUFFICIENT
+    assert passed >= 2
+
+
+def test_a_log_out_of_date_still_names_the_unproven_groups():
+    n = 20_000
+    sim = grouped(simulate(n, 3, candidate_sharpness=2.0), random_groups(n, [0.98, 0.02], 1))
+    old = ContextDrift("major", n, n, (), None, ("Today's traffic differs.",), ())
+    fresh, stale = (evaluate(ArraySource(sim.data), policy_with(), recent=r) for r in (None, old))
+    assert fresh.verdict is Verdict.APPROVE and "g=b (converted)" in fresh.summary
+    assert stale.verdict is Verdict.INSUFFICIENT and "Today's traffic differs." in stale.summary
+    assert "g=b (converted)" in stale.summary
+
+
 def test_every_unproven_group_is_named():
     n = 12_000
     names = tuple(f"v{i}" for i in range(8))
@@ -323,6 +374,51 @@ def test_the_page_names_every_unproven_group_and_says_what_to_do(tmp_path):
     assert "tier: big" in steps[0] and "near" not in steps[0] and "limit that can" not in steps[0]
     page = (STATIC / "view-report.js").read_text(encoding="utf-8")
     assert "unprovenGroups(r)" in page and "smallGroups(r)" in page
+
+
+# Just enough of a browser to build a section and read its text.
+PAGE = """
+class Node {
+  constructor() { this.kids = []; this.dataset = {}; this.style = { setProperty() {} };
+    this.classList = { add() {}, toggle() {}, remove() {} }; }
+  append(...kids) { this.kids.push(...kids); }
+  replaceChildren(...kids) { this.kids = kids; }
+  setAttribute() {}
+  addEventListener() {}
+  set textContent(text) { this.kids = [text]; }
+  get textContent() { return this.kids.map((k) => k?.textContent ?? String(k ?? "")).join(""); }
+}
+globalThis.Node = globalThis.HTMLElement = Node;
+globalThis.document = { createElement: () => new Node(), createElementNS: () => new Node(),
+  createTextNode: (text) => ({ textContent: text }), addEventListener() {},
+  documentElement: new Node(), querySelector: () => null };
+globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
+globalThis.window = { addEventListener() {}, matchMedia };
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+"""
+
+
+@needs_node
+@pytest.mark.parametrize("minimum", [500, 19_800], ids=["one group judged", "none judged"])
+def test_the_result_page_names_groups_with_too_little_evidence(tmp_path, minimum):
+    n = 20_000
+    sim = grouped(simulate(n, 3, candidate_sharpness=2.0), random_groups(n, [0.98, 0.02], 1))
+    report = evaluate(ArraySource(sim.data), policy_with(minimum=minimum))
+    assert report.verdict is Verdict.APPROVE and "g=b (converted)" in report.summary
+    shutil.copytree(STATIC, tmp_path / "static")
+    page = tmp_path / "static" / "view-report.js"
+    page.write_text(page.read_text(encoding="utf-8") + "\nexport { worst };\n", encoding="utf-8")
+    (tmp_path / "page.mjs").write_text(PAGE, encoding="utf-8")
+    program = tmp_path / "say.mjs"
+    program.write_text(
+        "import './page.mjs';\n"
+        "const { worst } = await import('./static/view-report.js');\n"
+        "const { reader } = await import('./static/format.js');\n"
+        f"const shown = worst({json.dumps(report.to_dict())}, reader, [], () => {{}});\n"
+        "console.log(shown ? shown.textContent : 'nothing');\n",
+        encoding="utf-8",
+    )
+    assert "g: b" in node(program)
 
 
 def test_small_groups_never_block_but_clear_harm_there_withholds_an_approval():
