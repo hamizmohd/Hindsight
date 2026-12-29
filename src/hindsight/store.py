@@ -539,49 +539,66 @@ class Store:
 
     def set_approvals(self, slug: str, needed: int, actor: str) -> None:
         """How many people besides the submitter must approve a model of this project."""
-        if not 0 <= needed <= MAX_APPROVALS:
-            raise ContractError(f"Approvals needed must be from 0 to {MAX_APPROVALS}")
-        with self.write() as db:
-            row = db.execute(
-                "SELECT approvals_needed FROM projects WHERE slug = ?", (slug,)
-            ).fetchone()
-            if not row:
-                raise NotFound(f"No project '{slug}'")
-            if row["approvals_needed"] == needed:
-                return
-            people = db.execute(
-                "SELECT (SELECT COUNT(*) FROM keys WHERE role IN ('submitter', 'admin') "
-                "AND kind = 'person' AND revoked_at IS NULL) "
-                "+ (SELECT COUNT(*) FROM people WHERE blocked_at IS NULL)"
-            ).fetchone()[0]
-            if needed and people <= needed:  # nobody could ever start a rollout
-                raise Conflict(
-                    f"This needs at least {needed + 1} access keys of persons with the submitter "
-                    "or admin role, or people who have signed in with a company account. "
-                    f"There are {people}."
-                )
-            db.execute("UPDATE projects SET approvals_needed = ? WHERE slug = ?", (needed, slug))
-            detail = {"approvals_needed": needed, "before": row["approvals_needed"]}
-            add_event(db, actor, "project.approvals_changed", slug, detail)
+        self.set_rules(slug, actor, approvals=needed)
 
     def set_bounds(self, slug: str, wanted: bounds.Bounds | None, actor: str) -> None:
         """How bold the plan of a rollout may be. None goes back to the default."""
-        text = canonical(wanted.to_dict()) if wanted else None
+        self.set_rules(slug, actor, limits=(wanted,))
+
+    def set_rules(
+        self,
+        slug: str,
+        actor: str,
+        *,
+        approvals: int | None = None,
+        limits: tuple[bounds.Bounds | None] | None = None,
+    ) -> None:
+        """Change either or both. If one is refused or the file is locked, neither is saved."""
         with self.write() as db:
-            row = db.execute(
-                "SELECT rollout_bounds FROM projects WHERE slug = ?", (slug,)
-            ).fetchone()
-            if not row:
-                raise NotFound(f"No project '{slug}'")
-            before = row["rollout_bounds"]
-            if before == text:
-                return
-            db.execute("UPDATE projects SET rollout_bounds = ? WHERE slug = ?", (text, slug))
-            detail = {
-                "bounds": wanted.to_dict() if wanted else None,
-                "before": json.loads(before) if before else None,
-            }
-            add_event(db, actor, "project.bounds_changed", slug, detail)
+            if approvals is not None:
+                self._set_approvals(db, slug, approvals, actor)
+            if limits is not None:
+                self._set_bounds(db, slug, limits[0], actor)
+
+    @staticmethod
+    def _set_approvals(db: Database, slug: str, needed: int, actor: str) -> None:
+        if not 0 <= needed <= MAX_APPROVALS:
+            raise ContractError(f"Approvals needed must be from 0 to {MAX_APPROVALS}")
+        row = db.execute("SELECT approvals_needed FROM projects WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise NotFound(f"No project '{slug}'")
+        if row["approvals_needed"] == needed:
+            return
+        people = db.execute(
+            "SELECT (SELECT COUNT(*) FROM keys WHERE role IN ('submitter', 'admin') "
+            "AND kind = 'person' AND revoked_at IS NULL) "
+            "+ (SELECT COUNT(*) FROM people WHERE blocked_at IS NULL)"
+        ).fetchone()[0]
+        if needed and people <= needed:  # nobody could ever start a rollout
+            raise Conflict(
+                f"This needs at least {needed + 1} access keys of persons with the submitter "
+                "or admin role, or people who have signed in with a company account. "
+                f"There are {people}."
+            )
+        db.execute("UPDATE projects SET approvals_needed = ? WHERE slug = ?", (needed, slug))
+        detail = {"approvals_needed": needed, "before": row["approvals_needed"]}
+        add_event(db, actor, "project.approvals_changed", slug, detail)
+
+    @staticmethod
+    def _set_bounds(db: Database, slug: str, wanted: bounds.Bounds | None, actor: str) -> None:
+        text = canonical(wanted.to_dict()) if wanted else None
+        row = db.execute("SELECT rollout_bounds FROM projects WHERE slug = ?", (slug,)).fetchone()
+        if not row:
+            raise NotFound(f"No project '{slug}'")
+        before = row["rollout_bounds"]
+        if before == text:
+            return
+        db.execute("UPDATE projects SET rollout_bounds = ? WHERE slug = ?", (text, slug))
+        detail = {
+            "bounds": wanted.to_dict() if wanted else None,
+            "before": json.loads(before) if before else None,
+        }
+        add_event(db, actor, "project.bounds_changed", slug, detail)
 
     # Keys
 

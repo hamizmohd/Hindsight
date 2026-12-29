@@ -75,6 +75,12 @@ class Bounds:
                 f"fallbacks of at most {_percent(self.max_fallback_share)}, not "
                 f"{_percent(plan.max_fallback_share)}"
             )
+        if plan.max_split_imbalance_p < RolloutPlan.max_split_imbalance_p:
+            found.append(
+                "a max_split_imbalance_p of at least "
+                f"{RolloutPlan.max_split_imbalance_p:g}, so that a wrong split is noticed, not "
+                f"{plan.max_split_imbalance_p:g}"
+            )
         return found
 
 

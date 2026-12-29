@@ -54,6 +54,7 @@ public final class KitTest {
         test("gives up on a server that never finishes its answer", KitTest::stalls);
         test("the reporter sends each unit once, also after a lost answer", KitTest::reports);
         test("a closed rollout drops what was not sent", KitTest::conflict);
+        test("a refused report does not hold up the next one", KitTest::refused);
         test("many threads can use a reporter while it sends", KitTest::reportsFromThreads);
         test("the logger refuses what could not be used later", KitTest::logs);
         test("the logger goes on after an interrupted thread", KitTest::interrupted);
@@ -572,6 +573,20 @@ public final class KitTest {
             same(409, fails(ReportError.class, reporter::flush).status(), "status");
             same(1, reporter.flush().discarded(), "discarded");
             same(1, fake.posts(0).size(), "sent only once");
+        }
+    }
+
+    private static void refused() throws Exception {
+        AtomicInteger posts = new AtomicInteger();
+        try (Fake fake = new Fake(asked ->
+                asked.method.equals("POST") && posts.getAndIncrement() == 0 ? 422 : view(0, "a"))) {
+            RolloutReporter reporter = RolloutReporter.builder(fake.url, "r1", List.of("a")).window(NONE).build();
+            reporter.expose("x", Arm.CANDIDATE);
+            same(422, fails(ReportError.class, reporter::flush).status(), "status");
+            reporter.expose("y", Arm.CONTROL);
+            RolloutReporter.Flushed done = reporter.flush();
+            same(1, done.discarded(), "discarded");
+            same(1, done.sentControl(), "sent after it");
         }
     }
 

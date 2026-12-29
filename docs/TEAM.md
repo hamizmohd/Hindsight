@@ -121,6 +121,9 @@ again too. So restore in this order:
 4. Start one server that no router can reach yet. Stop every rollout that is not certainly still wanted, with
    `hindsight rollout abort <id> --reason "restored from a backup"`. If you cannot tell what happened since
    the backup, stop all of them. A stopped rollout never starts again.
+   **Look also at approved models without a rollout.** If the backup is older than the rollout, nothing in it says that
+   the model was rolled back, so it could be started again. If you do not know what became of such a model, evaluate it
+   on a newer log first.
 5. Revoke the keys and block the people again that were removed since the backup, and look at the approvals.
 6. Only then let the routers ask Hindsight again.
 

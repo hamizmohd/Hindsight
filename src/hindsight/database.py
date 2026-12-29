@@ -434,21 +434,23 @@ class Sqlite:
 
     def prepare(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with self._connect(0) as db:
             # Changing the journal mode ignores the busy timeout, so a CLI and a server that start
             # together on a new file need an explicit retry.
-            for attempt in range(100):
+            until = time.monotonic() + PATIENCE
+            while True:
                 try:
                     db.execute("PRAGMA journal_mode = WAL")
                     return
                 except sqlite3.OperationalError:
-                    if attempt == 99:
+                    if time.monotonic() >= until:
                         raise
                     time.sleep(0.05)
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        db = sqlite3.connect(self.path, timeout=PATIENCE, isolation_level=None)
+    def _connect(self, patience: float | None = None) -> Iterator[sqlite3.Connection]:
+        wait = PATIENCE if patience is None else patience
+        db = sqlite3.connect(self.path, timeout=wait, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
             yield db

@@ -108,6 +108,11 @@ def _times(db: Database, last: int) -> str:
     return digest.hexdigest()
 
 
+def _bodies(observations: list[tuple[str, str]]) -> str:
+    """One digest of what a rollout was told, for reports whose events do not say it."""
+    return text_digest(json.dumps(sorted(observations)))
+
+
 def seal_older(db: Database) -> dict[str, Any] | None:
     """What events did not say before 2.10, as the upgrade finds it. None for a new database."""
     keys = {r["id"]: text_digest(r["secret_sha256"]) for r in db.execute("SELECT * FROM keys")}
@@ -119,8 +124,14 @@ def seal_older(db: Database) -> dict[str, Any] | None:
         for r in db.execute("SELECT * FROM fallbacks ORDER BY rollout_id, stage")
     ]
     last = last or 0
+    marks = "SELECT id, secret_sha256 FROM sessions"
+    seen: dict[str, list[tuple[str, str]]] = {}
+    for o in db.execute("SELECT rollout_id, key, body_sha256 FROM observations"):
+        seen.setdefault(o["rollout_id"], []).append((o["key"], o["body_sha256"]))
     return {
         "secret_marks": keys,
+        "session_marks": {r["id"]: text_digest(r["secret_sha256"]) for r in db.execute(marks)},
+        "observations": {rollout: _bodies(kept) for rollout, kept in seen.items()},
         "last_seq": last,
         "times_sha256": _times(db, last),
         "fallbacks": fallbacks,
@@ -201,7 +212,7 @@ def _decision_problem(db: Database, row: Row, seals: list[str | None]) -> str | 
     return None if last == row["decision"] else "shows a different decision from its history"
 
 
-def _reports_problem(db: Database, row: Row, seen: _Rollout) -> str | None:
+def _reports_problem(db: Database, row: Row, seen: _Rollout, sealed: str | None) -> str | None:
     """Router reports and observation keys, which keep a retry from counting twice."""
     left = dict(seen.fallbacks)
     for f in db.execute("SELECT * FROM fallbacks WHERE rollout_id = ?", (row["id"],)):
@@ -210,16 +221,21 @@ def _reports_problem(db: Database, row: Row, seen: _Rollout) -> str | None:
             return "has altered numbers of fallbacks"
     if left:
         return "has lost its numbers of fallbacks"
-    keys = dict(seen.observed)
+    keys, older = dict(seen.observed), []
     for o in db.execute(
         "SELECT key, body_sha256 FROM observations WHERE rollout_id = ?", (row["id"],)
     ):
         if o["key"] not in keys:
             return "has an observation key that was never recorded"
-        if keys.pop(o["key"]) not in (None, o["body_sha256"]):
+        recorded = keys.pop(o["key"])
+        if recorded is None:
+            older.append((o["key"], o["body_sha256"]))
+        elif recorded != o["body_sha256"]:
             return "has an altered observation key"
     if keys:
         return "has lost an observation key, so the same results could be counted twice"
+    if older and _bodies(older) != sealed:
+        return "has an altered observation key from before version 2.10"
     return None
 
 
@@ -319,6 +335,8 @@ def state_problem(db: Database) -> str | None:
             return f"{where} has an altered {changed[0]}"
         if row["id"] in failed and row["status"] != "failed":
             return f"{where} failed, but no longer says so"
+        if row["status"] == "failed" and row["id"] not in failed:
+            return f"{where} was closed without a record"
         if problem := verdict_problem(row, recorded.get(row["id"])):
             return f"{where} {problem}"
         if row["report"] and row["primary_metric"] != primary_of(json.loads(row["report"])):
@@ -388,7 +406,9 @@ def state_problem(db: Database) -> str | None:
         return f"The account of {min(p['name'] for p in people.values())} was removed"
     for row in db.execute("SELECT * FROM sessions"):  # those that ran out are deleted silently
         kept = {"person": row["person_id"], "role": row["role"], "expires_at": row["expires_at"]}
-        if sessions.get(row["id"]) != kept:
+        was = {"secret_mark": sealed.get("session_marks", {}).get(row["id"])}
+        was |= sessions.get(row["id"], {})
+        if was != {**kept, "secret_mark": text_digest(row["secret_sha256"])}:
             return f"Session {row['id']} differs from its record"
 
     for row in db.execute(
@@ -420,7 +440,9 @@ def state_problem(db: Database) -> str | None:
             return f"{where} has later totals that differ from its observations"
         if (text_digest(row["health"]) if row["health"] else None) != seen.health:
             return f"{where} has an altered judgement of how the model does now"
-        if problem := _reports_problem(db, row, seen):
+        if problem := _reports_problem(
+            db, row, seen, sealed.get("observations", {}).get(row["id"])
+        ):
             return f"{where} {problem}"
         if problem := _decision_problem(db, row, seen.seals):
             return f"{where} {problem}"

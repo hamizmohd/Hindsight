@@ -239,7 +239,8 @@ function launch(ctx, item) {
   const each = el("input", { type: "number", value: loose.length && logged > 1.5 ? "" : String(logged), min: "1", step: "any", required: true });
   const effect = el("p", { class: "sub", role: "status" });
   const explain = () => {
-    const times = Number(each.value);
+    // Where people approve, they agreed to losses per decision. More decisions than in the log do not raise them.
+    const times = item.release ? Math.min(Number(each.value), Math.max(1, d.decisions / Math.max(1, cluster ? d.independent_units : d.decisions))) : Number(each.value);
     effect.textContent = times >= 1 ? loose.map((m) => {
       const scale = item.scales?.[m.name], per = scale === "rate" ? ` per 100 ${plural(unit)}` : ` per ${unit}`;
       return `${m.name} ${reader({ ...m, scale, min_improvement: m.min_improvement * times }, [], per).need()}.`;

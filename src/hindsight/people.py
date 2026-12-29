@@ -12,7 +12,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .audit import account_mark
+from .audit import account_mark, text_digest
 from .auth import Principal
 from .database import Database
 from .errors import ContractError
@@ -68,7 +68,12 @@ def sign_in(store: Store, who: Identity, hours: float) -> str:
             name,
             "session.started",
             session,
-            {"person": person, "role": who.role, "expires_at": ends},
+            {
+                "person": person,
+                "role": who.role,
+                "expires_at": ends,
+                "secret_mark": text_digest(_digest(secret)),
+            },
         )
     return secret
 

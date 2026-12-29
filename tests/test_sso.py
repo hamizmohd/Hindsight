@@ -320,6 +320,7 @@ def test_a_session_ends_by_itself(tmp_path, monkeypatch):
     "change",
     [
         "UPDATE sessions SET role = 'admin'",
+        "UPDATE sessions SET secret_sha256 = 'x'",
         "UPDATE sessions SET expires_at = '2999-01-01T00:00:00+00:00'",
         "UPDATE people SET name = 'boss'",
         "UPDATE people SET subject = 'other'",

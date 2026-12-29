@@ -43,21 +43,28 @@ What was wrong, and is repaired:
   rollout for each project: the largest first step, the fewest users per step, the largest alpha and the largest share
   of failed calls. Projects that ask for approvals have safe limits from the start (5%, 500 users, 0.05 and 5%), and
   whoever approves sees them. If you start rollouts by script with bolder plans in such a project, they are refused until
-  an admin allows them. Limits that are widened after an approval need a new approval.
+  an admin allows them. Limits that are widened after an approval need a new approval, and an approval from before this
+  version covers the default ones. In such a project, a plan also cannot raise the loss per user above what the log
+  shows by naming a larger `decisions_per_unit`, or switch off the alarm for a wrong split.
 - **A program's key could approve a model, or hide who submitted it.** Every key is now a person's or a program's. Keys
   of programs cannot approve, and what they submit counts as "submitter unknown", so one more approval is needed.
   **Older keys count as neither until an admin says so**: they work as before, but their approvals do not count.
 - **Impossible totals were accepted**, such as 900 conversions from 300 users with one decision each, or -90. They are
-  refused now, and nothing is counted from such a report.
+  refused now, and nothing is counted from such a report. If the plan says one decision per user, up to twice as many
+  results are still accepted, because some users always come back.
+- **A report that the server refused was sent again and again, and held up all later ones.** The reporters for Python,
+  JavaScript, Go and Java now drop it, raise the error once and count its users as discarded. Update them too.
 - **After a block, the advice left out the most important part:** the changed model needs decisions that it did not learn
   from. It now says so everywhere.
 - **`hindsight audit verify` missed some changes made directly in the database:** a key's secret, a deleted key of an
-  observation, fallbacks set to 0, the name of a rollout and the time of an evaluation. It finds them now, and prints
+  observation, fallbacks set to 0, the name of a rollout, the time of an evaluation, the secret of a session, and an
+  unfinished evaluation that was marked as failed. It finds them now, and prints
   the newest hash. Write that hash down somewhere else, to notice if the whole record is replaced.
 - **Restoring an old backup brings a rolled-back rollout to life again.** [TEAM.md](docs/TEAM.md#backup-and-restore) now
   says how to back up and restore safely.
 - **A locked SQLite file gave error 500 after about 34 seconds.** Now it is error 503 after about 10 seconds, with a clear
-  message and when to try again.
+  message and when to try again. An evaluation that finishes while the file is locked tries four times to save its
+  verdict.
 - **The documents claimed too much.** They said that yes/no results showed no such problem, which was wrong. They also
   now say that the fashion site's probabilities were rebuilt from its own display log, and that the harm in the online
   example was added on purpose.

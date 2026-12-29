@@ -602,6 +602,21 @@ def test_conflict_discards_and_switching_arm_is_not_counted(server):
     assert len(server.posts) == 1
 
 
+@pytest.mark.parametrize("status", [400, 413, 422])
+def test_a_refused_report_does_not_hold_up_the_next_one(server, status):
+    """Up to 2.9.0 the same sums were sent again for ever, and nothing after them."""
+    reporter = _reporter(server, window=0)
+    server.faults = [status]
+    reporter.expose("a", "control")
+    with pytest.raises(ReportError):
+        reporter.flush()
+    reporter.expose("b", "candidate")
+    reporter.expose("c", "candidate")
+    after = reporter.flush()
+    assert (after.sent_candidate, after.sent_control, after.discarded) == (2, 0, 1)
+    assert reporter.flush().discarded == 0
+
+
 def test_unreachable_server_and_timeouts(server):
     reporter = _reporter(server, retries=0)
     reporter._url = "http://127.0.0.1:1/api/rollouts/r1"

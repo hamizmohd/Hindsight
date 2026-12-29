@@ -150,6 +150,18 @@ test("the reporter sends each unit once, also after a lost answer", async (t) =>
   await assert.rejects(reporter.flush(), ContractError);
 });
 
+test("a refused report does not hold up the next one", async (t) => {
+  const refused = [422];
+  const view = { state: "running", stage: 0, traffic_share: 0.5, metrics: [{ name: "a" }] };
+  const { url } = await serve(t, ({ method }) => (method === "POST" ? refused.pop() ?? view : view));
+  const reporter = new RolloutReporter(url, "r1", ["a"], { window: 0 });
+  reporter.expose("x", "candidate");
+  await assert.rejects(reporter.flush(), ReportError);
+  reporter.expose("y", "control");
+  const done = await reporter.flush();
+  assert.deepEqual([done.sentCandidate, done.sentControl, done.discarded], [0, 1, 1]);
+});
+
 test("the logger refuses what could not be used later", (t) => {
   const folder = mkdtempSync(join(tmpdir(), "kit-"));
   const logger = new DecisionLogger(folder);

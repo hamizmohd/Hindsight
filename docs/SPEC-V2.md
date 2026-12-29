@@ -135,7 +135,7 @@ v1 databases must open and migrate (`PRAGMA user_version`).
 | POST /api/demo/{scenario}?project= | submitter | |
 | GET /api/evaluations/{id} | viewer | v1 fields plus `project`, `actor`, `rollout_id` (or null) |
 | GET /api/evaluations/{id}/report.md, report.html | viewer | downloadable, self-contained, everything escaped |
-| POST /api/rollouts | submitter | `{"evaluation_id","plan":{...}?}`; only an approved evaluation, one rollout each; else 409. `plan.decisions_per_unit` is required when the policy has a limit other than 0 |
+| POST /api/rollouts | submitter | `{"evaluation_id","plan":{...}?}`; only an approved evaluation, one rollout each; else 409. `plan.decisions_per_unit` is required when the policy has a limit other than 0, or a yes/no metric while the log has no column for users |
 | GET /api/rollouts?project=&limit=&offset= (without `history`), GET /api/rollouts/{id} | viewer | shape below |
 | POST /api/rollouts/{id}/observations | submitter | `{"key","stage"?,"candidate":{"count","total":[],"total_squares":[]},"control":{...}}`: an increment for the current stage. `key` makes retries safe; an optional `stage` refuses data gathered for a stage that has ended |
 | POST /api/rollouts/{id}/advance | submitter | 409 unless the latest decision is `advance` |

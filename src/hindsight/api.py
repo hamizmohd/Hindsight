@@ -751,10 +751,12 @@ def create_app(
             raise ContractError("Say what to change: approvals_needed or rollout_bounds")
         given = body.rollout_bounds
         wanted = Bounds(**given.model_dump()) if given else None
-        if body.approvals_needed is not None:  # first, as only this can still be refused
-            store.set_approvals(slug, body.approvals_needed, who.name)
-        if "rollout_bounds" in body.model_fields_set:
-            store.set_bounds(slug, wanted, who.name)
+        store.set_rules(
+            slug,
+            who.name,
+            approvals=body.approvals_needed,
+            limits=(wanted,) if "rollout_bounds" in body.model_fields_set else None,
+        )
         return next(p for p in store.projects() if p["slug"] == slug)
 
     @app.get("/api/policies")

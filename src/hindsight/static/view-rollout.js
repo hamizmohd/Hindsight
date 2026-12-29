@@ -219,14 +219,21 @@ function routers(r) {
 }
 
 function settings(r) {
-  const times = r.plan.decisions_per_unit ?? 1, one = people(r);
+  const times = r.plan.decisions_per_unit ?? 1, limit = limitTimes(r), one = people(r);
   return el("div", { class: "stack" },
     facts([[`Fewest ${plural(one)} per group and step`, count(r.plan.min_units_per_stage)],
       ["Risk of stopping a good model", percent(r.plan.alpha)],
       ["Requests that may fail to reach the new model", `At most ${percent(r.fallbacks.limit)}`],
       ["Kept on the old model afterwards", r.plan.holdback ? percent(r.plan.holdback) : "Nobody"], ["Project", r.project]]),
     times !== 1 ? el("p", { class: "sub" }, `The policy sets limits per decision. One ${one} makes ${times} decisions during this ` +
-      `rollout, so the limits here are ${times} times those in the evaluation report.`) : null);
+      `rollout. The limits here are ${limit === 1 ? "" : `${limit} times `}those in the evaluation report.` +
+      (limit < times ? " Approvals cover no more than the log showed." : "")) : null);
+}
+
+/** How many times the limit of one decision a user may lose. With approvals, not more than the log shows. */
+function limitTimes(r) {
+  const m = r.metrics.find((x) => x.min_improvement < 0 && x.min_improvement_per_decision) ?? r.metrics.find((x) => x.min_improvement_per_decision);
+  return m ? Number((m.min_improvement / m.min_improvement_per_decision).toPrecision(3)) : r.plan.decisions_per_unit ?? 1;
 }
 
 /** `key` names the button across redraws, so it keeps the focus. */
@@ -328,10 +335,10 @@ function liveOutcome(r, m, latest) {
 }
 
 function metrics(r) {
-  const entries = r.history ?? [], times = r.plan.decisions_per_unit ?? 1;
+  const entries = r.history ?? [], times = r.plan.decisions_per_unit ?? 1, limit = limitTimes(r);
   return section(r.watching || r.periods?.length ? "Results during the rollout" : "Live results", `Change per ${people(r)} compared with the current model. You can look as often as you like without ` +
-    "raising the chance of a false alarm." + (times > 1 && r.metrics.some((m) => m.min_improvement) ? ` One ${people(r)} makes ${times} ` +
-      `decisions here, so limits are ${times} times those in the report.` : ""),
+    "raising the chance of a false alarm." + (limit > 1 && r.metrics.some((m) => m.min_improvement) ? ` One ${people(r)} makes ${times} ` +
+      `decisions here, so limits are ${limit} times those in the report.` : ""),
   results("Live results", [{ label: "Metric", row: true }, ...EFFECT], r.metrics.map((m) => {
     const latest = metricOf(r.decision, m.name), name = el("div", {}, m.name, el("div", { class: "sub" }, roleText(m)),
       latest?.since ? el("div", { class: "sub" }, `Only ${newest(r, latest)}`) : null);

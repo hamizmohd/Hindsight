@@ -36,6 +36,11 @@ UNSEEN = (
     "This approval counts only if the new model did not learn from this log. The files cannot "
     "show that, so ask whoever trained it."
 )
+# Shown with every block: on the log that a model was changed to suit, any model looks good.
+FRESH = (
+    "Judge a changed model on decisions that it did not learn from. If it learned from this log, "
+    "or was changed to do better on it, collect a new one."
+)
 
 
 def _clean(value: object) -> str:
@@ -61,6 +66,8 @@ def _sections(item: dict[str, Any]) -> list[tuple[str, str | Table]]:
     out: list[tuple[str, str | Table]] = [("Summary", str(report["summary"]))]
     if report["verdict"] == "approve":
         out.append(("Before you rely on it", UNSEEN))
+    elif report["verdict"] == "block":
+        out.append(("Before you try again", FRESH))
     out += [("Few amounts were logged", str(w["finding"])) for w in report.get("warnings") or []]
     if report.get("assumption"):
         out.append(("Assumption this verdict rests on", str(report["assumption"])))

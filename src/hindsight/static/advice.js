@@ -3,14 +3,16 @@
 import { count, reader } from "./format.js";
 import { doubtfulGroups, hurtGroups } from "./report-parts.js";
 
+/** Goes with every advice to judge a changed model: on the log that it was changed to suit, any model looks good. */
+export const FRESH = "Use decisions that it did not learn from. If it learned from this log, or was changed to do better on it, collect a new one.";
+const CLOSER = `Let the live system explore more before logging again, or test a model closer to today's. ${FRESH}`;
+
 /** Reports name each check by its good state. This is what it means when the check fails. */
 const FAILED = {
   "Enough decisions": ["Too few logged decisions", "Keep logging, then evaluate again."],
   "Enough independent units": ["Too few separate users", "Keep logging until more different users are covered."],
-  "Enough overlap": ["Too few past decisions resemble the new model",
-    "Let the live system explore more before logging again, or test a model closer to today's."],
-  "No dominant decision": ["One decision counts for too much",
-    "Let the live system explore more before logging again, or test a model closer to today's."],
+  "Enough overlap": ["Too few past decisions resemble the new model", CLOSER],
+  "No dominant decision": ["One decision counts for too much", CLOSER],
   "Candidate actions were tried": ["The new model picks actions the live system never tried",
     "Let the live system try those actions sometimes, then log again."],
   "Every metric was observed": ["An outcome almost never happened",
@@ -28,8 +30,6 @@ const FAILED = {
 };
 /** Shown with every approval, in the same words as in export.py. */
 export const UNSEEN = "This approval counts only if the new model did not learn from this log. The files cannot show that, so ask whoever trained it.";
-/** Goes with every advice to judge a changed model: on the log that it was changed to suit, any model looks good. */
-export const FRESH = "Use decisions that it did not learn from. If it learned from this log, or was changed to do better on it, collect a new one.";
 /** What the log cannot rule out, whatever the verdict. Older reports and those of lists have none. */
 export const warnings = (item) => (item.report.warnings ?? []).map((w) => w.finding);
 export const checkTitle = (c) => (c.passed ? c.name : FAILED[c.name]?.[0] ?? c.name);

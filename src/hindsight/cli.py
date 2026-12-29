@@ -23,7 +23,7 @@ from .data import file_sha256
 from .database import DatabaseInUse, DatabaseUnavailable, engine_of, is_address
 from .demo import SCENARIOS, write_demo
 from .errors import ContractError
-from .export import UNSEEN, report_html, report_markdown
+from .export import FRESH, UNSEEN, report_html, report_markdown
 from .limits import better
 from .opinions import METHODS
 from .preflight import check_log
@@ -63,6 +63,8 @@ def _print(report: dict[str, Any]) -> None:
     print(f"{report['summary']}\n")
     if report["verdict"] == "approve":
         print(f"{UNSEEN}\n")
+    elif report["verdict"] == "block":
+        print(f"{FRESH}\n")
     for warning in report.get("warnings") or []:  # reports of older versions have none
         print(f"Few amounts were logged. {warning['finding']}\n")
     print(f"Improvement per decision (positive is better), {report['confidence']:.1%} interval")

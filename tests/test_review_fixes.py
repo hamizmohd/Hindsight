@@ -1,5 +1,6 @@
 """One test per finding of the expert review. Each failed before its fix."""
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
@@ -13,7 +14,7 @@ import test_rollout_api
 from fastapi.testclient import TestClient
 from test_rollout_api import BASE, PLAN, app, approved, arm, observation, start
 
-from hindsight import api, approvals, following, service
+from hindsight import api, approvals, audit, following, service
 from hindsight.api import create_app
 from hindsight.auth import create_key
 from hindsight.bounds import SAFE
@@ -25,7 +26,7 @@ from hindsight.errors import ContractError
 from hindsight.majority import Majority
 from hindsight.rollout import ArmTotals, LiveMetric, RolloutPlan, StageTotals, decide
 from hindsight.sdk import write_candidate
-from hindsight.store import Conflict, DatabaseInUse, Store
+from hindsight.store import Conflict, DatabaseInUse, Store, add_event
 
 __all__ = ["app"]
 
@@ -203,6 +204,7 @@ def test_huge_texts_are_refused(tmp_path):
 
 EDITS = {
     "fingerprint": "UPDATE evaluations SET logs_fingerprint = 'new'",
+    "unfinished run closed": "UPDATE evaluations SET status = 'failed' WHERE status = 'running'",
     "origin": "UPDATE evaluations SET origin = 'demo'",
     "policy": "UPDATE evaluations SET policy_toml = 'x'",
     "actor": "UPDATE evaluations SET actor = 'someone'",
@@ -257,12 +259,51 @@ def test_verify_notices_edited_state(app, edit):
     approved(store, "block", name="blocked")
     store.add_project("web", "Web", "x")
     store.derive("part", "whole", "x")
+    store.begin(
+        origin="cli",
+        name="open",
+        logs_sha="s",
+        fingerprint="open",
+        candidate_sha="c",
+        policy_toml="",
+        rules="r",
+    )
     key = create_key(store, "reader", "viewer", "x")
     store.revoke_key(key["id"], "x", bootstrap=True)
     assert store.verify_events()["ok"], store.verify_events()["message"]
     assert tamper.edit(store, EDITS[edit])
     result = store.verify_events()
     assert not result["ok"] and "does not match" in result["message"]
+
+
+def test_what_was_reported_before_the_upgrade_is_sealed_too(app):
+    """Events said only the key of an observation before 2.10, not what it held."""
+    client, store = app
+    made = start(client, store)
+    url = f"/api/rollouts/{made['id']}/observations"
+    assert client.post(url, json=observation("a")).status_code == 200
+    with store.read() as db:
+        (event,) = db.execute(
+            "SELECT seq, detail FROM events WHERE action = 'rollout.observed'"
+        ).fetchall()
+    older = json.loads(event["detail"])
+    older.pop("body_sha256")
+    names = "events_no_change ON events" if is_postgres(store) else "events_no_update"
+    tamper.edit(
+        store,
+        f"DROP TRIGGER {names}",
+        ("UPDATE events SET detail = ? WHERE seq = ?", json.dumps(older), event["seq"]),
+    )
+    with store.write() as db:
+        assert "from before version 2.10" in audit.state_problem(db)
+        add_event(db, "system", "database.sealed", "database", audit.seal_older(db))
+        assert audit.state_problem(db) is None
+        db.execute("UPDATE observations SET body_sha256 = 'x'")
+        assert "altered observation key" in audit.state_problem(db)
+
+
+def is_postgres(store):
+    return type(store.engine).__name__ == "Postgres"
 
 
 def test_an_edited_verdict_cannot_start_a_rollout(app):

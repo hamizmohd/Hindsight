@@ -31,6 +31,7 @@ def ready(store):
         ({"min_units_per_stage": 2}, "at least 500"),
         ({"alpha": 0.25}, "alpha of at most 0.05"),
         ({"max_fallback_share": 0.5}, "at most 5%"),
+        ({"max_split_imbalance_p": 1e-300}, "wrong split"),
     ],
 )
 def test_an_approved_model_cannot_start_with_a_reckless_plan(store, change, said):
@@ -69,6 +70,29 @@ def test_bounds_widened_after_an_approval_need_a_new_one(store):
     approvals.withdraw(store, run, "ben")
     approvals.approve(store, run, "ben")
     service.start_rollout(store, run, plan, "ana")
+
+
+def test_an_approval_that_saw_no_bounds_covers_only_the_usual_ones(store):
+    """Versions before 2.10 kept no bounds with an approval."""
+    run = ready(store)
+    with store.write() as db:
+        db.execute("UPDATE approvals SET bounds = NULL")
+    store.set_bounds("default", Bounds(max_first_share=0.9), "cy")
+    with pytest.raises(Conflict, match=r"ben approved.*5%"):
+        service.start_rollout(store, run, {**PLAN, "stages": [0.9]}, "ana")
+    service.start_rollout(store, run, PLAN, "ana")
+
+
+def test_a_submitter_cannot_multiply_the_loss_that_was_approved(store):
+    """The log shows one decision per user and the approver a loss of 1 point for each. Saying 4
+    only means that several events of one user are expected."""
+    run = ready(store)
+    made = service.start_rollout(store, run, {"decisions_per_unit": 4}, "ana")
+    complained = next(m for m in made["metrics"] if m["name"] == "complained")
+    assert complained["min_improvement"] == complained["min_improvement_per_decision"] == -0.01
+    store.set_approvals("default", 0, "cy")
+    alone = service.start_rollout(store, submitted(store), {"decisions_per_unit": 4}, "ana")
+    assert alone["metrics"][1]["min_improvement"] == pytest.approx(-0.04)
 
 
 def test_bounds_narrowed_after_an_approval_count_at_once(store):

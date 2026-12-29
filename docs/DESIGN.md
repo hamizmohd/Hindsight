@@ -369,7 +369,10 @@ asymptotic confidence sequence instead: an interval that stays valid however oft
 tests that traffic really is split as planned, with a sequential multinomial test.
 
 Limits in the policy are per decision. Live results are totals per user (or whatever `cluster` names), so
-the plan must state `decisions_per_unit`, and the limits are multiplied by it. Once the split was
+the plan must state `decisions_per_unit`, and the limits are multiplied by it. If the project asks for approvals, a loss
+is multiplied by no more than the log shows: a larger number would allow more harm to each user than was agreed. A log
+without a column for users cannot show how often one user decides, so for a yes/no metric the plan must then say it even
+if every limit is 0. Once the split was
 wrong, the rollout can no longer advance or complete, because the bad units stay in the totals.
 
 **Quiet metrics.** A yes/no guardrail that nobody has triggered has no variance, so the usual interval does
@@ -584,12 +587,12 @@ insertions and deletions, and also compares saved verdicts, reports, keys and ro
 events recorded. Rollout totals are recalculated from the recorded observations. It cannot detect
 someone who rewrites the whole database consistently: for that, copy the newest hash, which it prints, somewhere else.
 
-- **Secrets of keys** are only stored as a digest. The events hold a digest of that digest, so a swapped secret shows.
+- **Secrets of keys** are only stored as a digest. The events hold a digest of that digest, so a swapped secret shows. The same holds for the sessions of people who sign in with a company account.
 - **Failed calls to the new model** are reported every few seconds, which is too often for an event each. Every
   decision of the rollout records their number so far. It can only grow, and a checksum covers what came since then.
   Whoever knows how that checksum is made can still lower the number to the last recorded one without being noticed.
-- **From an older database**, the upgrade to 2.10.0 records the secrets, the times of evaluations and the failed calls
-  as it finds them. It cannot say whether they had been edited before that.
+- **From an older database**, the upgrade to 2.10.0 records the secrets, the times of evaluations, the reported results
+  and the failed calls as it finds them. It cannot say whether they had been edited before that.
 - Not covered: the error text of a failed evaluation, and the time of an approval.
 
 ## Approvals
@@ -604,7 +607,8 @@ A verdict says that the numbers are good enough. Whether to act on them can need
   submitter.
 - An approver agrees to a rollout within the project's limits: the largest first step, the fewest users in each group
   per step, the largest alpha and the largest share of failed calls. They are kept with the approval. A plan must fit the
-  limits of today and those of every approval that counts.
+  limits of today and those of every approval that counts. An approval from before 2.10.0 showed no limits, so it covers
+  the default ones. The alarm for a wrong split cannot be made weaker than usual either.
 - A re-check has two submitters: who submitted the model at first, and who sent the newer log. Neither can approve it.
   If one of them is not known, as with logs from the folder, one more approval is needed instead, and all approvals
   count. That makes up for one submitter, not for two: if the known one and the unknown one are different people and both

@@ -28,7 +28,7 @@ from .compare import MAX_CANDIDATES, Comparison, compare
 from .config import ReleasePolicy, parse_policy, rules_id
 from .continuous import evaluate_continuous
 from .data import FileSource, file_sha256, log_fingerprint
-from .database import Database, Row
+from .database import Database, DatabaseLocked, Row
 from .drift import check_recent, compare_contexts
 from .errors import ContractError
 from .following import STOPPED
@@ -175,20 +175,33 @@ def _recorded(store: Store, job: Job) -> Iterator[None]:
     except ContractError as exc:
         store.fail(job.run, str(exc))
         raise
-    except BaseException:
+    except BaseException as exc:
+        why = "Internal error. See the server log."
+        if isinstance(exc, DatabaseLocked):
+            why = "The database was locked, so the result could not be saved. Submit it again."
         try:
-            store.fail(job.run, "Internal error. See the server log.")
+            store.fail(job.run, why, isinstance(exc, DatabaseLocked))
         except Exception:  # keep the first error; the run is failed later as abandoned
             log.exception("Could not mark run %s as failed", job.run)
         raise
+
+
+SAVING = 4  # attempts to save a verdict while another program has locked the file
 
 
 def _finish(store: Store, job: Job, report: dict[str, Any]) -> None:
     """Record the verdict, signed if a key is set. A verdict that should be signed but cannot be is
     not recorded at all: an unsigned one would look like a forgery."""
     key = signing.configured_key()
-    item = store.get(job.run) if key else None
-    store.finish(job.run, report, signing.sign(item, report, key) if item and key else None)
+    for left in reversed(range(SAVING)):
+        try:
+            item = store.get(job.run) if key else None
+            signature = signing.sign(item, report, key) if item and key else None
+            return store.finish(job.run, report, signature)
+        except DatabaseLocked:  # the work of minutes is worth more than one attempt
+            if not left:
+                raise
+            log.warning("The database is locked. Trying again to save run %s", job.run)
 
 
 def execute(store: Store, job: Job) -> dict[str, Any]:
@@ -522,16 +535,20 @@ def start_rollout(
         factor = _decisions_per_unit(plan, report)
         said = factor if (plan or {}).get("decisions_per_unit") is not None else None
         events = _events_per_unit(factor, report)
+        # Whoever approved saw losses per decision. A larger number than the log shows would allow
+        # more of them to each user than was agreed, so it only widens what is expected.
+        agreed = min(factor, _logged_per_unit(report)) if approvers else factor
         # From the saved report only, so a client can say what a unit is but not set the limits.
         metrics = [
             {
                 "name": m["name"],
                 "direction": m["direction"],
-                "min_improvement": m["min_improvement"] * factor,
+                "min_improvement": m["min_improvement"]
+                * (agreed if m["min_improvement"] < 0 else factor),
                 "min_improvement_per_decision": m["min_improvement"],
                 # A yes/no outcome can happen at most once per decision.
                 **(
-                    {"events_per_unit": events, "once": said == events == 1}
+                    {"events_per_unit": events, "once": said == 1 and events < 1.5}
                     if scales.get(m["name"]) == "rate"
                     else {}
                 ),
@@ -605,43 +622,42 @@ def _arm(value: Mapping[str, Any], metrics: int, name: str) -> dict[str, Any]:
 
 def _possible(row: Row, increment: Mapping[str, Mapping[str, Any]]) -> None:
     """Refuse sums of yes/no results that no group of users can have."""
-    metrics = json.loads(row["metrics"])
-    # Before 2.10 a plan had the number 1 also if nobody had said it, which took limits of 0.
-    said = any(m["min_improvement"] for m in metrics)
-    each = json.loads(row["plan"]).get("decisions_per_unit")
-    for j, metric in enumerate(metrics):
-        # Everybody who is reported decided at least once, so an average of 1 means exactly once.
-        once = metric.get("once", said and each == 1)
+    for j, metric in enumerate(json.loads(row["metrics"])):
         if metric.get("events_per_unit") is None:
             continue
         for name in ARMS:
             arm = increment[name]
             n, total, squares = arm["count"], arm["total"][j], arm["total_squares"][j]
-            if total < 0 or total % 1 or squares % 1 or squares < total:
-                problem = "They are counted, so total is a whole number from 0, and total_squares "
-                problem += "is at least as large"
-            elif once and (total > n or squares != total):
-                problem = "With one decision for each user, total is at most count, and "
-                problem += "total_squares is the same as total"
-            else:
+            whole = total >= 0 and not total % 1 and not squares % 1
+            # A user with k events adds k to the one and k^2 to the other, which differ by an even
+            # number. All events with one user is the largest that squares can be.
+            odd = squares < 2**53 and (squares - total) % 2
+            if whole and total <= squares <= total * total and not odd:
                 continue
             raise ContractError(
                 f"{name}: {n} users cannot have a total of {total:g} and total_squares of "
-                f"{squares:g} for {metric['name']}, whose results are yes/no. {problem}."
+                f"{squares:g} for {metric['name']}, whose results are yes/no. They are counted for "
+                "each user: total is the sum of these numbers, and total_squares that of their "
+                "squares."
             )
 
 
 def _plausible(row: Row, stage: Mapping[str, Any]) -> None:
-    """The same for averages, which chance moves a little: judged on all results together."""
+    """Refuse far more yes/no results than the plan expects, also in all reports together.
+
+    A plan for one decision per user still allows twice as many: some users always come back.
+    """
     for j, metric in enumerate(json.loads(row["metrics"])):
-        most = 4 * (metric.get("events_per_unit") or math.inf)
+        times = 2 if metric.get("once") else 4
+        most = times * (metric.get("events_per_unit") or math.inf)
         for name in ARMS:
             n, total = stage[name]["count"], stage[name]["total"][j]
             if n >= MIN_ARM_UNITS and total > most * n:
                 raise ContractError(
                     f"{name}: {total:g} yes/no results of {metric['name']} from {n} users is more "
-                    "than four times what the plan says one user can have. Check the numbers, or "
-                    "decisions_per_unit."
+                    f"than {'twice' if times == 2 else 'four times'} what the plan says one user "
+                    "can have. Check the numbers. If they are right, stop this rollout: it was "
+                    "planned with the wrong decisions_per_unit."
                 )
 
 

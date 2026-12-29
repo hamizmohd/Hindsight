@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .audit import finished_event, migrated_rows, verdict_problem
-from .bounds import Bounds, of, read
+from .bounds import SAFE, of, read
 from .database import Database, Row
 from .rollout import RolloutPlan
 from .store import RESERVED_NAMES, Conflict, NotFound, Store, add_event, canonical, now
@@ -198,8 +198,9 @@ def _within(db: Database, evaluation: Row, plan: RolloutPlan, approvers: list[st
         "SELECT actor, bounds FROM approvals WHERE evaluation_id = ? ORDER BY actor",
         (evaluation["id"],),
     ).fetchall():
-        agreed: Bounds | None = read(row["bounds"])
-        if row["actor"] in approvers and agreed and (broken := agreed.broken_by(plan)):
+        # Before 2.10 nothing was shown, so such an approval covers what is usual and no more.
+        agreed = read(row["bounds"]) or SAFE
+        if row["actor"] in approvers and (broken := agreed.broken_by(plan)):
             raise Conflict(
                 f"When {row['actor']} approved this model, the project allowed "
                 f"{'; '.join(broken)}. For this plan, that approval has to be given again."

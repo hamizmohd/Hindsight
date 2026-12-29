@@ -122,6 +122,10 @@ export class RolloutReporter {
         view = { ...view, ...(await this.#server.request(`${this.#url}/observations`, this.#outbox.body)) };
       } catch (e) {
         if (e.status === 409) this.#discard(); // the rollout closed or moved on; the next flush reports it
+        else if ([400, 413, 422].includes(e.status)) { // never accepted, and it must not block what comes after it
+          this.#discarded += this.#outbox.candidate + this.#outbox.control;
+          this.#outbox = null;
+        }
         throw e;
       }
       sent.candidate += this.#outbox.candidate;

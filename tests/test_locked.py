@@ -7,10 +7,11 @@ from contextlib import closing
 import pytest
 from fastapi.testclient import TestClient
 
-from hindsight import database
+from hindsight import database, service
 from hindsight.api import create_app
 from hindsight.auth import create_key
 from hindsight.cli import main
+from hindsight.demo import write_demo
 from hindsight.store import Store
 
 pytestmark = pytest.mark.sqlite
@@ -70,3 +71,70 @@ def test_the_command_line_says_it_too(held, capsys):
 
 def test_nobody_waits_for_half_a_minute():
     assert database.PATIENCE <= 10
+
+
+def test_a_locked_file_does_not_hold_up_the_start_for_minutes(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "a.db"
+    Store(path)
+    with closing(sqlite3.connect(path, isolation_level=None)) as other:
+        other.execute("PRAGMA journal_mode = DELETE")
+        other.execute("PRAGMA locking_mode = EXCLUSIVE")
+        other.execute("BEGIN EXCLUSIVE")
+        monkeypatch.setattr(database, "PATIENCE", 0.05)
+        began = time.monotonic()
+        assert main(["project", "approvals", "default", "0", "--db", str(path)]) == 3
+        assert time.monotonic() - began < 2  # it tried a hundred times before
+    assert "locked" in capsys.readouterr().err
+
+
+def test_a_verdict_is_saved_although_the_file_was_locked_for_a_moment(tmp_path, monkeypatch):
+    logs, candidate, policy = write_demo("better", tmp_path / "demo")
+    path = tmp_path / "a.db"
+    Store(path)
+    monkeypatch.setattr(database, "PATIENCE", 0.1)
+    judge, other = service.judge_job, sqlite3.connect(path, isolation_level=None)
+    asked = Store.finish
+    waited = []
+
+    def judged(job):
+        report = judge(job)
+        other.execute("BEGIN IMMEDIATE")
+        return report
+
+    def finish(*given):
+        waited.append(1)
+        if len(waited) == 3:
+            other.execute("ROLLBACK")
+        return asked(*given)
+
+    monkeypatch.setattr(service, "judge_job", judged)
+    monkeypatch.setattr(Store, "finish", finish)
+    files = ["--logs", str(logs), "--candidate", str(candidate), "--policy", str(policy)]
+    assert main(["evaluate", *files, "--db", str(path)]) == 0
+    other.close()
+    (run,) = Store(path).recent()
+    assert run["status"] == "done" and len(waited) == 3
+
+
+def test_a_project_is_not_changed_by_half(held, monkeypatch):
+    client, other, _, path = held
+    for name in ("ben", "cy"):
+        create_key(Store(path), name, "submitter", "cli", "person")
+    change = {"approvals_needed": 1, "rollout_bounds": {"max_first_share": 0.02}}
+    begun = []
+    writing = database.Sqlite.writing
+
+    def one_change_at_a_time(self):
+        begun.append(1)
+        if len(begun) == 2:
+            other.execute("BEGIN IMMEDIATE")
+        return writing(self)
+
+    monkeypatch.setattr(database.Sqlite, "writing", one_change_at_a_time)
+    said = client.patch("/api/projects/default", json=change)
+    monkeypatch.undo()
+    if other.in_transaction:
+        other.execute("ROLLBACK")
+    (kept,) = client.get("/api/projects").json()
+    assert said.status_code == 200
+    assert kept["approvals_needed"] == 1 and kept["rollout_bounds"]["max_first_share"] == 0.02
