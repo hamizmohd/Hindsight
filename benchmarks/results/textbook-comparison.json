@@ -1,7 +1,7 @@
 {
  "script": "textbook_comparison.py",
- "version": "2.8.0",
- "code": "9fe8e29c85ba",
+ "version": "2.10.0",
+ "code": "8980064e0fb1",
  "trials": 2000,
  "seed": 5000,
  "results": [

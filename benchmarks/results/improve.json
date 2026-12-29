@@ -1,7 +1,7 @@
 {
  "script": "improve_calibration.py",
- "version": "2.8.0",
- "code": "9fe8e29c85ba",
+ "version": "2.10.0",
+ "code": "8980064e0fb1",
  "trials": 48,
  "seed": 1000,
  "results": [
@@ -48,7 +48,7 @@
   {
    "scenario": "rare failures, at its limit",
    "suggested": 959,
-   "approved": 0.03336809176225235,
+   "approved": 0.03128258602711158,
    "blocked": 0.03858185610010428
   }
  ]

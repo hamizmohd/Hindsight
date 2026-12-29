@@ -39,7 +39,7 @@ from its own display log.
 | Women | 0.48% | 0.67% | 0.64% | Approve |
 | All | 0.35% | 0.50% | 0.50% | Approve |
 
-The real improvement always fell inside the predicted interval. Measured with version 2.9.0 and one candidate per log.
+The real improvement always fell inside the predicted interval. Measured with version 2.10.0 and one candidate per log.
 [More tests](docs/EVIDENCE.md)
 
 ## See it in your browser

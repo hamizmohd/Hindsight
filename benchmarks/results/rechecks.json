@@ -1,30 +1,30 @@
 {
  "script": "recheck_calibration.py",
- "version": "2.8.0",
- "code": "9fe8e29c85ba",
+ "version": "2.10.0",
+ "code": "8980064e0fb1",
  "series": 1000,
  "looks": 24,
  "seed": 50000,
  "results": [
   {
    "what": "ever wrongly approved",
-   "here": 0.035,
+   "here": 0.033,
    "full_error": 0.711
   },
   {
    "what": "ever wrongly blocked",
-   "here": 0.038,
-   "full_error": 0.696
+   "here": 0.037,
+   "full_error": 0.688
   },
   {
    "worse_by": 0.0025,
-   "blocked": 0.053,
-   "after_logs": 4.0,
+   "blocked": 0.041,
+   "after_logs": 5.0,
    "too_early": 0.0
   },
   {
    "worse_by": 0.005,
-   "blocked": 0.517,
+   "blocked": 0.456,
    "after_logs": 4.0,
    "too_early": 0.0
   },

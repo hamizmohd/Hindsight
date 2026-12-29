@@ -31,7 +31,7 @@ each, with 6,000 decisions and 90% ranges:
 
 | Method | Typical error, good overlap | Weak overlap | Range holds the truth |
 |---|---|---|---|
-| DR (decides) | 0.0030 | 0.0196 | 90.5%, 93.3% |
+| DR (decides) | 0.0030 | 0.0196 | 90.7%, 94.6% |
 | SNIPS | 0.0029 | 0.0197 | 89.5%, 89.1% |
 | IPS | 0.0032 | 0.0231 | 90.2%, 90.3% |
 | Switching | 0.0030 | 0.0214 | no range |
@@ -116,28 +116,28 @@ points that chance allows. The bound is an approximation and not a proof, so its
 Every case and its result, with seed, number of logs and version, is in `benchmarks/results/`.
 
 **What it costs.** A safer bound also withholds approval from some sound models. For each kind of log, models were placed
-so far above their limit that 2.8.0 approved them in exactly 50%, 80%, 95% and 99% of 1,000 logs. Approved by
-2.9.0, on the same logs (`python benchmarks/approval_cost.py`, budget of 1). What 2.10.0 costs on top is in a second table
-below:
+so far above their limit that 2.8.0 approved them in exactly 50%, 80%, 95% and 99% of 1,000 logs. Approved now, on the
+same logs (`python benchmarks/approval_cost.py`, budget of 1). A second table below shows which part of this came with
+2.10.0:
 
 | Log | 50% | 80% | 95% | 99% | more room needed for 80% |
 |---|---|---|---|---|---|
-| Conversions, 20% | 49.9% | 79.9% | 95.0% | 98.9% | none |
-| the same, 10 decisions per user | 48.6% | 78.2% | 94.6% | 98.9% | 1% |
-| Failures, 1% | 49.3% | 79.5% | 94.8% | 98.9% | none |
-| Failures, 0.3% | 49.5% | 79.7% | 94.6% | 99.0% | none |
-| Failures, 1%, only a tenth of the decisions change | 17.2% | 50.8% | 83.9% | 95.8% | 40% |
-| Failures, 1%, 20 decisions per user | 30.4% | 64.7% | 89.8% | 97.8% | 19% |
-| Failures, a few very active users* | 11.7% | 37.4% | 67.4% | 85.3% | 88% |
-| Costs, mild | 36.4% | 68.6% | 89.2% | 96.8% | 19% |
-| Costs, a few huge | 10.1% | 41.5% | 76.9% | 94.7% | 97% |
-| Costs, a few very active users* | 0.0% | 3.2% | 27.8% | 65.8% | 4 times as much |
-| Costs, a few huge, only some customers get a rare action* | 0.0% | 0.1% | 10.5% | 67.9% | 11 times as much |
-| Revenue, a few huge orders* | 47.5% | 78.5% | 94.8% | 98.8% | 2% |
-| Conversions, common* | 50.0% | 79.9% | 95.0% | 98.9% | none |
-| Ranked lists, failures, 1% | 41.5% | 74.1% | 92.2% | 97.9% | 9% |
-| `compare`, conversions, 20% | 49.8% | 80.0% | 94.9% | 98.9% | none |
-| `compare`, failures, 1% | 35.1% | 64.4% | 89.0% | 98.2% | 18% |
+| Conversions, 20% | 49.8% | 79.9% | 94.9% | 98.9% | none |
+| the same, 10 decisions per user | 48.5% | 78.1% | 94.6% | 98.9% | 2% |
+| Failures, 1% | 49.3% | 79.1% | 94.7% | 98.9% | 1% |
+| Failures, 0.3% | 48.5% | 78.4% | 94.0% | 98.9% | 1% |
+| Failures, 1%, only a tenth of the decisions change | 16.3% | 48.7% | 83.0% | 95.6% | 42% |
+| Failures, 1%, 20 decisions per user | 30.4% | 64.5% | 89.8% | 97.8% | 19% |
+| Failures, a few very active users* | 9.6% | 34.8% | 65.0% | 84.9% | 93% |
+| Costs, mild | 36.3% | 68.5% | 89.0% | 96.3% | 19% |
+| Costs, a few huge | 10.1% | 40.9% | 75.1% | 94.0% | 99% |
+| Costs, a few very active users* | 0.0% | 1.0% | 22.3% | 61.8% | 4 times as much |
+| Costs, a few huge, only some customers get a rare action* | 0.0% | 0.0% | 4.7% | 55.4% | 14 times as much |
+| Revenue, a few huge orders* | 46.4% | 75.0% | 93.1% | 98.1% | 7% |
+| Conversions, common* | 49.9% | 79.9% | 94.9% | 98.9% | none |
+| Ranked lists, failures, 1% | 41.2% | 73.6% | 92.1% | 97.9% | 9% |
+| `compare`, conversions, 20% | 49.8% | 79.9% | 94.9% | 98.9% | none |
+| `compare`, failures, 1% | 35.0% | 64.4% | 89.0% | 98.2% | 18% |
 
 Room is how far the true result is above the limit. In the rows with a star, five actions are logged and the
 probabilities differ from row to row, as in a real shop. Conversions and evenly spread failures pay nothing or almost
@@ -204,10 +204,10 @@ The rare failures that 2.8.0 already handled stay handled (`python benchmarks/ra
 
 | Failures today and then | up to 2.7.1 | now | now, with a budget of 3 |
 |---|---|---|---|
-| 0.3% and 1.3% | 10.2% | 2.6% | 0.6% |
-| 1.0% and 2.0% | 8.2% | 3.5% | 1.0% |
-| 0.3% and 0.8% | 10.4% | 2.5% | 0.6% |
-| 0.2% and 2.2% | 7.4% | 3.2% | 0.6% |
+| 0.3% and 1.3% | 10.2% | 2.4% | 0.5% |
+| 1.0% and 2.0% | 8.2% | 3.2% | 0.9% |
+| 0.3% and 0.8% | 10.4% | 2.4% | 0.5% |
+| 0.2% and 2.2% | 7.4% | 2.9% | 0.6% |
 
 **The budget is part of the promise.** The 5% are shared over `candidate_budget`, which is 3 unless the policy says
 otherwise. So one model exactly at its limit is approved in about 1.2% of the logs by default, and in 4.8% with a budget
@@ -321,20 +321,23 @@ chance moves each number by up to 2.6 points. "Before" is the forecast from the 
 
 | Log | before: 10% | 50% | 100% | now: 10% | 50% | 100% |
 |---|---|---|---|---|---|---|
-| Failures, 20%, action logged at 30% | 78.7% | 78.5% | 79.8% | 81.5% | 79.3% | 80.4% |
-| Failures, 2%, action logged at 30% | 71.7% | 78.8% | 78.3% | 79.5% | 82.0% | 81.0% |
-| Failures, 2%, action logged at 5% | 31.4% | 53.4% | 60.3% | 79.9% | 79.6% | 82.1% |
-| Failures, 0.5%, action logged at 10% | 4.7% | 45.7% | 53.3% | 82.1% | 81.9% | 81.5% |
-| Failures, 0.5%, action logged at 5% | 0.0% | 26.2% | 36.6% | 78.3% | 81.4% | 83.7% |
-| Costs, mild | 38.5% | 60.5% | 64.0% | 84.1% | 82.6% | 81.4% |
-| Costs, a few huge | 0.0% | 8.6% | 16.2% | 83.5% | 84.8% | 84.4% |
-| Failures, 20%, 20 decisions per user | 42.8% | 68.0% | 70.2% | 86.3% | 82.8% | 81.7% |
-| Failures, 1%, 20 decisions per user | 0.0% | 3.5% | 21.4% | 81.6% | 84.7% | 86.5% |
-| Costs, mild, 20 decisions per user | 13.1% | 43.9% | 52.8% | 83.6% | 80.9% | 83.7% |
+| Failures, 20%, action logged at 30% | 78.7% | 78.5% | 79.8% | 81.3% | 79.3% | 80.4% |
+| Failures, 2%, action logged at 30% | 71.7% | 78.8% | 78.3% | 77.0% | 81.8% | 80.9% |
+| Failures, 2%, action logged at 5% | 31.4% | 53.4% | 60.3% | 78.5% | 79.3% | 81.9% |
+| Failures, 0.5%, action logged at 10% | 4.7% | 45.7% | 53.3% | 73.2% | 79.9% | 79.8% |
+| Failures, 0.5%, action logged at 5% | 0.0% | 26.2% | 36.6% | 77.3% | 80.1% | 82.8% |
+| Costs, mild | 38.5% | 60.5% | 64.0% | 83.7% | 82.0% | 81.2% |
+| Costs, a few huge | 0.0% | 8.6% | 16.2% | 51.9% | 74.2% | 79.8% |
+| Failures, 20%, 20 decisions per user | 42.8% | 68.0% | 70.2% | 85.7% | 82.8% | 81.7% |
+| Failures, 1%, 20 decisions per user | 0.0% | 3.5% | 21.4% | 76.1% | 83.6% | 86.1% |
+| Costs, mild, 20 decisions per user | 13.1% | 43.9% | 52.8% | 83.0% | 80.5% | 83.1% |
 
-With costs and with many decisions per user it is a little too careful, by up to 7 points. An honest forecast is a larger
-number: for 0.5% failures, an action logged at 5% and half of the decisions changed, the smallest effect is 1.9 times
-what it said before, and for a few huge costs 2.8 times.
+If half or all of the decisions change, from 79.3% to 86.1% passed, but with a few huge costs only 74.2% at half. **If
+only a tenth of the decisions change, the forecast can promise too much** since 2.10.0, because the verdict became
+stricter and the forecast did not follow far enough. With a few huge costs, 51.9% passed instead of 80%, and with rare
+failures 73.2% to 78.5%. So plan a larger log than it says in such cases. An honest forecast is a larger number: for
+0.5% failures, an action logged at 5% and half of the decisions changed, the smallest effect is 1.9 times what it said
+before, and for a few huge costs 2.8 times.
 
 ## How wrong could the logged probabilities be?
 
@@ -358,7 +361,7 @@ maximises a pessimistic estimate: the doubly robust value minus a penalty for un
 each guardrail. The result is mixed with the live policy so it stays inside what the log can judge.
 The normal gate then judges it on the second half, which the learner never saw. "No safe improvement
 found" is a normal answer. The first half is never presented as evidence.
-Of 959 suggestions placed exactly at their limit, with rare failures, the gate approved 3.3%.
+Of 959 suggestions placed exactly at their limit, with rare failures, the gate approved 3.1%.
 The budget and rules of the original log apply, so learning from a log does not make it new.
 
 ## Ranked lists and numbers
@@ -531,14 +534,14 @@ Measured with 24 re-checks of 10,000 decisions each, α = 5%, 1,000 models
 
 | a model exactly at its limit is | here | with the full error every time |
 |---|---|---|
-| ever wrongly approved | 3.5% | 71.1% |
-| ever wrongly blocked | 3.8% | 69.6% |
+| ever wrongly approved | 3.3% | 71.1% |
+| ever wrongly blocked | 3.7% | 68.8% |
 
 | 1 point better for 12 logs, then worse by | blocked within the next 12 | median delay |
 |---|---|---|
 | 1 point | 100% | the first log |
-| 0.5 points | 52% | 4 logs |
-| 0.25 points | 5% | 4 logs |
+| 0.5 points | 46% | 4 logs |
+| 0.25 points | 4% | 5 logs |
 
 With rare failures, many decisions per user or rare conversions, at most 1.6% were ever wrongly approved and 1.4% ever
 wrongly blocked (500 models each, a single experiment whose script was not kept). As before, a slight decline can stay
@@ -715,7 +718,7 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   metric's most frequent one. In 300 logs of each case, the warning appeared in 100% of the logs of the eight bad
   cases, and also in 92.3% of the logs of 26 sound cases with costs, revenue or counts. So it is a reason to look, and
   not a finding, and it changes no verdict: refusing instead would withhold nearly every sound approval in such cases.
-  **Above 500 it is no all-clear.** With 1,000 and 2,000 amounts that differ this much, 6% to 11% of the verdicts were
+  **Above 500 it is no all-clear.** With 1,000 and 2,000 amounts that differ this much, 6% to 10% of the verdicts were
   still wrong. A rule that looks at how uneven the amounts are was tried and dropped: the logs that mislead look even
   (`python benchmarks/rare_amounts.py --trials 300`).
 - **Three equally large customers with opposite tastes.** If each makes 16% of the decisions, and gains or loses 10 points
@@ -762,7 +765,7 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   richer model (in one non-linear simulation they kept 26% of what was possible).
 - **`hindsight check` forecasts for a model that picks at random.** One that moves many decisions to an action the log
   rarely shows can need more data than it says. It forecasts the bound only, not whether the other evidence checks will
-  pass. For costs and for many decisions per user it asks for a little more than needed
+  pass. If only a tenth of the decisions change and results are rare or a few amounts are huge, it can promise too much
   ([measured](#before-there-is-a-model)).
 - **Rows without a user column.** Units then come from the row number, so another order of the same rows moves the
   interval a little. In 240 shuffled logs exactly at the limit, one verdict changed (also without a kept
