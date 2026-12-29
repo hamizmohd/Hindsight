@@ -15,12 +15,14 @@ import argparse
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
 
 import numpy as np
+from saving import save
 from scipy.stats import norm
 
 from hindsight import rollout as ro
@@ -208,6 +210,7 @@ def main() -> None:
     parser.add_argument("--trials", type=int, default=2000)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--json", type=Path, help="save the results here")
     args = parser.parse_args()
     started = time.perf_counter()
     print(
@@ -222,6 +225,8 @@ def main() -> None:
             for i, (name, world) in enumerate(group.items())
         }
         done = {name: job.result() for name, job in jobs.items()}
+    rows = [{"world": name, **asdict(result)} for name, result in done.items()]
+    save(args.json, Path(__file__).name, rows, trials=args.trials, seed=args.seed)
     print("No real difference (truth exactly at the limit, the hardest case)")
     print(f"{'world':34}{'false rollback':>37}{'false completion':>24}")
     print(

@@ -13,12 +13,14 @@ from __future__ import annotations
 import argparse
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
 
 import numpy as np
+from saving import save
 from scipy.stats import norm
 
 from hindsight import aging
@@ -106,8 +108,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--trials", type=int, default=4000)
     parser.add_argument("--seed", type=int, default=11)
+    parser.add_argument("--json", type=Path, help="save the results here")
     args = parser.parse_args()
-    started = time.perf_counter()
+    started, saved = time.perf_counter(), []
     print(
         f"{args.trials} models per row, {PERIODS} periods of {LOOKS * BATCH:,} units, "
         f"{HOLDBACK:.0%} held back, conversion {RATE:.0%}, alpha={PLAN.alpha}\n"
@@ -118,6 +121,7 @@ def main() -> None:
         (("new users", World()), ("the same users in every period", World(returning=True)))
     ):
         x = run(world, args.trials, args.seed + i)
+        saved.append({"world": name, **asdict(x)})
         print(f"{name:36}{x.aged:>22.3f}{x.t_tests:>24.3f}")
     print("\nThe model was 3 points better and then declines")
     print(
@@ -134,9 +138,11 @@ def main() -> None:
     )
     for i, (name, world) in enumerate(rows):
         x = run(world, args.trials, args.seed + 10 + i)
+        saved.append({"world": name, **asdict(x)})
         print(
             f"{name:36}{x.aged:>13.3f}{x.delay:>14.2f}{x.average:>20.3f}{x.average_delay:>8.2f}{x.early:>9.3f}"
         )
+    save(args.json, Path(__file__).name, saved, trials=args.trials, seed=args.seed)
     print(
         "\nDelays are in periods. Early: called aged before the decline. "
         f"{time.perf_counter() - started:.0f} s, 1 process"
