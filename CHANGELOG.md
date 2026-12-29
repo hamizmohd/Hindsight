@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.10.2 (30 December 2026)
+
+The README now links to PyPI and shows how to install the published package with
+`python -m pip install hindsight-gate`. The pilot and PostgreSQL guides also use PyPI.
+There are no changes to verdicts or the database.
+
 ## 2.10.1 (30 December 2026)
 
 The database stays the same, so 2.10.0 can still open it.

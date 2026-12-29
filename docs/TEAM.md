@@ -74,7 +74,7 @@ One file is enough for most teams, and nothing needs to be installed. If you alr
 (14 or newer) and want its backups, install the driver and give Hindsight an empty database or schema of its own:
 
 ```
-pip install "hindsight-gate[postgres] @ git+https://github.com/hamizmohd/Hindsight"
+python -m pip install "hindsight-gate[postgres]"
 HINDSIGHT_DB=postgresql://hindsight@db.example/hindsight hindsight serve
 ```
 
