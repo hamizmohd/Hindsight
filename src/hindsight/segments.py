@@ -19,7 +19,7 @@ from .config import ReleasePolicy
 from .data import Batch, Float, Int
 from .errors import ContractError
 from .quantiles import t_ppf
-from .skew import ORDER, Skew, clumping, excess, margin, outcome_skew, weight_skew
+from .skew import ORDER, Skew, Weights, clumping, excess, freedom, margin, outcome_skew
 
 MAX_VALUES = 50  # per column; the rest are pooled
 OTHER = "(other)"
@@ -27,6 +27,15 @@ MIN_BUCKETS = 30  # a jackknife over fewer occupied buckets is not trustworthy
 MIN_EFFECTIVE_SAMPLE = 100.0
 MIN_HARM_EVENTS = 5  # to call a group harmed; calling it fine needs evidence.min_events
 BALANCE_Z = 4.0
+# How many standard errors beyond its limit an unproven group may look before that withholds an
+# approval. Among many sound groups some are a little beyond by luck: with 0, a sound model lost up
+# to 27 points of its approvals in benchmarks/group_rule.py, and with 0.5 up to 9.
+SUSPECT = 0.5
+# The same for a group with too little evidence to be judged, if it has so many decisions. There are
+# often many such groups, so 0.5 would cost a sound model far more. Groups of a few decisions look
+# terrible too often by luck: with 50 of them, sound models lost a third of their approvals.
+SUSPECT_SMALL = 1.64
+MIN_SUSPECT = 200
 MAX_CELLS = 8_000_000  # buckets x groups x (metrics + 2) float64 values (64 MB)
 
 
@@ -38,6 +47,8 @@ class GroupMetric:
     high: float | None
     limit: float | None
     outcome: str  # pass | fail | uncertain | not_judged
+    se: float | None = None
+    suspect: bool = False  # neither harm nor safety is proven, but it looks clearly worse
 
 
 @dataclass(frozen=True)
@@ -103,6 +114,7 @@ class SegmentStats:
         self._weight_sq = np.zeros(size)
         self._gain_sq = np.zeros((size, metrics))
         self._table = np.zeros((ORDER, ORDER, size, metrics))  # sums of w^i y^j, y from its mean
+        self._largest = np.zeros(size)
         self._differ = np.zeros((3, size, metrics))  # rows away from the low, high, usual value
 
     def add(
@@ -130,16 +142,13 @@ class SegmentStats:
             self._count += np.bincount(cell, minlength=buckets * size).reshape(shape)
             self._weight += np.bincount(cell, w, buckets * size).reshape(shape)
             self._weight_sq += np.bincount(group, w * w, size)
+            np.maximum.at(self._largest, group, w)
             for m in range(metrics):
                 self._gain[:, :, m] += np.bincount(cell, gain[:, m], buckets * size).reshape(shape)
                 self._gain_sq[:, m] += np.bincount(group, gain[:, m] ** 2, size)
                 for i, power in enumerate(weights):
                     for k, result in enumerate(outcomes):
-                        # The skew needs no product of a third power of w with an outcome.
-                        if i < 3 or k == 0:
-                            self._table[i, k, :, m] += np.bincount(
-                                group, power * result[:, m], size
-                            )
+                        self._table[i, k, :, m] += np.bincount(group, power * result[:, m], size)
                 for u, values in enumerate(usual):
                     self._differ[u, :, m] += np.bincount(
                         group, batch.outcomes[:, m] != values[m], size
@@ -180,8 +189,7 @@ class SegmentStats:
             used = self._count[:, g] > 0
             count, gain = self._count[used, g], self._gain[used, g]
             buckets, n, total = len(count), count.sum(), gain.sum(axis=0)
-            critical = float(-t_ppf(alpha, buckets - 1)) if buckets > 1 else None
-            if critical is not None:
+            if buckets > 1:
                 replicates = (total - gain) / (n - count)[:, None]
                 spread = ((replicates - replicates.mean(axis=0)) ** 2).sum(axis=0)
                 se = np.sqrt((buckets - 1) / buckets * spread)
@@ -192,15 +200,23 @@ class SegmentStats:
                     outcomes=overall.outcomes,
                     weights=overall.weights,
                 ).joined(overall)
-                weights = weight_skew(shifted[:, 0, 0])
+                mean = self._table[0, 1, g] / n
+                weights = Weights.of(shifted, mean, float(self._largest[g]))
             results = []
             for m, metric in enumerate(policy.metrics):
                 point = float(metric.sign * total[m] / n)
-                low = high = None
-                if critical is not None:
-                    below, above = skew.slopes(weights, float(n), metric.sign, m)
-                    low = point - margin(critical, float(se[m]), below)
-                    high = point + margin(critical, float(se[m]), above)
+                low = high = error = None
+                if buckets > 1:
+                    critical = -t_ppf(
+                        alpha, freedom(count, float(skew.together[m]), float(skew.weights[m]))
+                    )
+                    below, above = skew.slopes(weights, float(n), metric.sign, m, alpha)
+                    error = float(se[m])
+                    low = point - margin(critical, error, below)
+                    high = point + margin(critical, error, above)
+                # One customer shows no spread between customers, so take that of its decisions.
+                across = self._gain_sq[g, m] / n - (total[m] / n) ** 2
+                rough = error or float(np.sqrt(max(across, 0.0) / n))
                 limit = metric.segment_min_improvement
                 outcome = "not_judged"
                 if judged[g, m] and limit is not None and low is not None and high is not None:
@@ -208,7 +224,15 @@ class SegmentStats:
                         outcome = "fail"
                     elif events[g, m] >= policy.evidence.min_events:
                         outcome = "pass" if low > limit else "uncertain"
-                results.append(GroupMetric(metric.name, point, low, high, limit, outcome))
+                suspect = False
+                if limit is not None and rough:
+                    if outcome == "uncertain":
+                        suspect = point < limit - SUSPECT * rough
+                    elif outcome == "not_judged" and n >= MIN_SUSPECT:
+                        suspect = point < limit - SUSPECT_SMALL * rough
+                results.append(
+                    GroupMetric(metric.name, point, low, high, limit, outcome, error, suspect)
+                )
             weight_sq = self._weight_sq[g]
             effective = float(self._weight[:, g].sum() ** 2 / weight_sq) if weight_sq > 0 else 0.0
             out.append(Group(column, value, int(n), effective, tuple(results)))

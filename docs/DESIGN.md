@@ -71,9 +71,18 @@ to the exact limits for a rare count. The slope is a skewness, made of three fac
 | Clumps | the results of one user come together |
 
 They are measured apart, because a lucky log lacks just the decisions where they meet. It still shows the weights of the
-one and the outcomes of the others. The slope is measured towards both ends, so rare successes do not block a sound
+one and the outcomes of the others. Their product is right only if outcomes do not depend on the weight. A model can do
+harm just where the log rarely shows its action. Then a few large weights carry all of the harm, while the first factor
+is an average over all of them. So since 2.10.0 the slope is also measured directly, from weight times outcome, as if
+−log(α) more results had been missed at the largest weight, which is as many as chance can hide. The larger slope counts.
+The slope is measured towards both ends, so rare successes do not block a sound
 model either. The same bound decides for groups, ranked lists, numbers, and the differences in `compare`
 (`src/hindsight/skew.py`).
+
+**Very large customers.** If one customer makes a quarter of all decisions, the error is measured with a few values only,
+however long the log is. The factor *z* then has to be larger. It comes from a t distribution, and since 2.10.0 its
+degrees of freedom say how evenly the variance is spread over the customers (`freedom` in the same file), where it was
+always 199 before. With users of similar size nothing changes.
 
 Measured with the model exactly at its limit, where at most 5% may be wrong
 (`python benchmarks/stress.py`, 2,000 logs per row, the same logs for both versions):
@@ -135,6 +144,49 @@ approved up to a third of the logs wrongly, and the bound is now stricter than i
 taken out again: it broke the promise when costs are larger under a rarely logged action than elsewhere. For such a
 metric, plan a much larger log, or limit the amount that a single decision can count before you log it, if that still
 answers your question.
+
+**Harm in a small part of the traffic, and very large customers.** Version 2.9.0 still broke the promise here. Each model
+is exactly at its limit, so every verdict except "not enough evidence" is wrong (`python benchmarks/stress.py`, 1,000
+logs per row for 2.9.0 and 3,000 for now):
+
+| Situation | approved, 2.9.0 | now | blocked, 2.9.0 | now |
+|---|---|---|---|---|
+| Harm in 1% of the traffic, action logged there at 2% | 12.2% | 0.0% | 2.8% | 3.1% |
+| the same, logged at 1% | 28.7% | 0.4% | 2.3% | 2.4% |
+| the same, logged at 5% | 6.0% | 2.1% | 3.9% | 3.8% |
+| the same at 2%, and no feature shows the group | 12.1% | 0.0% | 1.2% | 1.1% |
+| **the same at 2%, harm in every second decision** | 6.1% | 1.1% | 7.8% | 6.8% |
+| the same at 2%, but sales rise there | 2.8% | 3.1% | 12.2% | 0.0% |
+| Costs instead of failures, logged at 2% | 16.2% | 0.0% | 2.8% | 2.7% |
+| the same, a few huge | 1.2% | 0.0% | 0.6% | 0.5% |
+| Costs, logged at 5% | 7.0% | 0.0% | 2.0% | 1.4% |
+| 300 customers, the largest makes a quarter | 6.3% | 3.2% | 4.8% | 2.8% |
+| the same, and each likes other models | 8.7% | 4.3% | 3.5% | 1.4% |
+| the same, and each gets the same action every time | 8.2% | 3.8% | 6.7% | 3.4% |
+| 300 customers, the largest makes 40% | 7.1% | 3.4% | 4.9% | 2.9% |
+| 300 customers, the largest makes 9% | 5.6% | 5.0% | 5.2% | 4.6% |
+| 3,000 customers, a few very large | 6.2% | 2.9% | 5.5% | 3.3% |
+
+The row in bold still blocks somewhat too often. What the two corrections cost, for models that 2.9.0 approved in exactly
+50%, 80%, 95% and 99% of 1,000 logs (`python benchmarks/approval_cost.py`, budget of 1):
+
+| Log | 50% | 80% | 95% | 99% |
+|---|---|---|---|---|
+| Conversions, 20% | 49.9% | 79.9% | 94.9% | 98.9% |
+| Failures, 1% | 49.5% | 79.7% | 94.7% | 98.9% |
+| Failures, 1%, only a tenth of the decisions change | 47.7% | 78.5% | 94.7% | 98.7% |
+| Failures, a few very active users | 46.4% | 78.7% | 94.7% | 98.9% |
+| Costs, mild | 49.9% | 79.7% | 94.8% | 98.9% |
+| Costs, a few huge | 49.3% | 78.5% | 94.2% | 98.8% |
+| **Costs, a few huge, only some customers get a rare action** | 36.7% | 73.1% | 93.2% | 98.5% |
+| Costs, a few very active users | 43.6% | 76.1% | 94.3% | 98.8% |
+| Revenue, a few huge orders | 48.4% | 77.0% | 92.7% | 98.4% |
+| Harm in 1% of the traffic, action logged there at 2% | 18.0% | 48.8% | 75.9% | 95.3% |
+| 300 customers, the largest makes a quarter | 40.8% | 70.6% | 90.5% | 98.4% |
+| 300 customers, the largest makes 40% | 36.3% | 67.3% | 89.6% | 100.0% |
+
+Ordinary logs pay little, except the one in bold: costs with a few huge amounts. The correction could be left out for
+costs, but then 16.2% of the models that raise the costs of a small group to exactly the limit would be approved.
 
 The rare failures that 2.8.0 already handled stay handled (`python benchmarks/rare_harm.py --trials 2000`):
 
@@ -206,6 +258,36 @@ Harm needs less evidence than safety. To call a group fine, it must show `eviden
 five are enough, if the interval agrees: a small group shows few cases even when a failure has become a hundred times as
 common. In simulated logs where failures rose from 0.1% to 12% in a group of 800 users, 98% were blocked, against
 51% up to 2.7.1. With a budget of 3 it is 94%.
+
+**Harm that is likely, but not proven.** A small group rarely shows enough to block. So an approval is also withheld, with
+the verdict "not enough evidence", if a judged group looks worse than its limit by more than half of its own standard
+error. Up to 2.9.0 such a model was approved, with a note about unproven groups. The half is a compromise. With many
+groups, some sound ones look a little worse than their limit by luck, so without it sound models lost many approvals.
+
+A group with too little evidence to be judged can also withhold an approval, if it has at least 200 decisions and looks
+worse than its limit by more than 1.64 standard errors. Such groups can be many, so more is asked of them. Groups with
+fewer decisions are only named: with 50 of them, one or another looks terrible by luck in every third log.
+
+Approved, of 3,000 logs per row (`python benchmarks/group_rule.py --trials 3000 --seed 44000000`):
+
+| Model | as in 2.9.0 | withheld as soon as a judged group looks worse | half a standard error | now, small groups too |
+|---|---|---|---|---|
+| Sound: 20 countries, 5 points allowed | 99.6% | 99.3% | 99.6% | 99.6% |
+| Sound: 20 countries, 3 points allowed | 99.6% | 78.2% | 92.5% | 92.5% |
+| Sound: 50 countries, 3 points allowed | 99.6% | 73.1% | 91.1% | 91.1% |
+| Sound: 20 small countries, 5 points allowed | 99.4% | 98.4% | 99.1% | 98.9% |
+| **Sound: 20 small countries, 3 points allowed** | 99.4% | 76.8% | 92.0% | 89.4% |
+| Harmed: smallest of 5 loses 7 points, 5 allowed | 78.2% | 2.0% | 6.3% | 6.3% |
+| Harmed: smallest of 5 loses 9 points, 5 allowed | 7.3% | 0.0% | 0.0% | 0.0% |
+| Harmed: one of 20 small countries loses 10 points, 5 allowed | 98.1% | 88.8% | 95.6% | 42.0% |
+| Harmed: one of 20 small countries loses 14 points, 5 allowed | 97.6% | 88.4% | 95.1% | 0.8% |
+| **Harmed: one of 50 tiny countries loses 21 points, 5 allowed** | 95.1% | 82.3% | 91.3% | 88.6% |
+
+So a group that can be judged, or has at least 200 decisions, rarely hides harm well beyond its limit. **A tiny group
+still does**, as the last row shows. Sound models lose up to ten points of their approvals if there are many groups with
+a tight limit. In that case, use a longer log or name fewer groups.
+
+Every group that is not proven safe is named in the summary, on the command line and in the dashboard.
 
 With `pairs = true`, every combination of two columns is judged as well, such as German tablet users. More
 groups share the same error rate, so each one needs more data to be proven harmed.
@@ -293,6 +375,19 @@ wrong, the rollout can no longer advance or complete, because the bad units stay
 **Quiet metrics.** A yes/no guardrail that nobody has triggered has no variance, so the usual interval does
 not exist. Its rate is then bounded by a test for rare events that also stays valid however often you look.
 It uses a tenth of the error rate. In 2,000 simulated rollouts exactly at the limit, it passed wrongly in 0.05%.
+
+**Harm that nobody has met yet.** A user who meets 20 decisions can fail 20 times. If only 1 user in 1,000 does, the first
+steps may not have met one, and the results look calm. So if a user can have several events, the bound that lets a
+yes/no metric pass also covers one more kind of user, whose every decision goes wrong, as many as chance can still hide.
+For a metric that should rise, that is a user whose successes all vanish. The bound for a rollback stays as it is.
+
+How many events one user can have is not the average number of decisions. If 2% of the users make 50 decisions and the
+others one, the average is 2, but every second decision comes from a user with 50. The log tells how many decisions the
+user behind an average decision has (`busy` in `src/hindsight/skew.py`), and the bound allows for that many. A plan for
+twice as many decisions as the log shows doubles it.
+
+In 3,000 rollouts per case with 1 such user in 300, 1,000 or 3,000, all exactly at the limit, at most 0.3% completed. Of
+four kinds of sound models all rollouts completed (`python benchmarks/rollout_repeats.py --trials 3000`).
 
 **When it may act.** A verdict needs at least 100 users in each group. To pass, a yes/no metric also needs about ten
 expected events, or the test for quiet metrics above, because silence can look like safety. A rollback needs no
@@ -574,6 +669,14 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   **Above 500 it is no all-clear.** With 1,000 and 2,000 amounts that differ this much, 6% to 11% of the verdicts were
   still wrong. A rule that looks at how uneven the amounts are was tried and dropped: the logs that mislead look even
   (`python benchmarks/rare_amounts.py --trials 300`).
+- **Harm to every second decision of a small group.** If the log rarely shows it, a model exactly at its limit is blocked
+  in 6.8% of the logs instead of 5%. It is not approved more often than it should be.
+- **A named group that is harmed by its limit or somewhat more** can still pass, if the log does not prove the harm, and
+  so can any harm to a group with fewer than 200 decisions. The report names every such group. The 5% are a promise about
+  the average, not about each group. In 66.6% of 3,000 logs, a model passed
+  although the smallest of five countries lost exactly all that was allowed. With two points more it was 6.3%.
+- **Costs and revenue in a rollout.** The rule for harm that nobody has met yet works only for yes/no metrics, because an
+  amount has no largest value. If 1 user in 1,000 causes a huge cost, a rollout can complete before one was seen.
 - **A model that learned from the log that judges it.** It has fitted the luck of these rows, so they praise it. In 60
   simulated logs, a model that sells to 2.2 fewer customers in 100 was approved 52 times when it had learned from the
   whole log, and never when it learned from one half of the users and was judged on the other. The evidence checks pass,

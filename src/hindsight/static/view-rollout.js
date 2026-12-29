@@ -176,7 +176,9 @@ function story(r) {
     const small = r.units.candidate <= r.units.control ? "new model" : "current model";
     return [`${count(fewest)} of ${count(need)} ${plural(one)} so far in the ${small} group. Nothing looks harmful.`];
   }
-  return ["Nothing looks harmful, but the gain is not proven yet. Keep collecting results."];
+  const [, ...unmet] = (r.decision.reason ?? "").split(" Not met yet: ");
+  return ["Nothing looks harmful, but the gain is not proven yet. Keep collecting results.",
+    ...unmet.map((why) => el("p", {}, el("strong", {}, "Why it takes longer: "), why))];
 }
 
 function view(ctx, r, controls) {

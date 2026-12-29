@@ -24,7 +24,18 @@ from .opinions import Opinions, OpinionSums
 from .quantiles import t_ppf
 from .segments import Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
-from .skew import ORDER, Skew, clumping, excess, margin, outcome_skew, powers, weight_skew
+from .skew import (
+    ORDER,
+    Skew,
+    Weights,
+    busy,
+    clumping,
+    excess,
+    freedom,
+    margin,
+    outcome_skew,
+    powers,
+)
 
 HIST_EDGES = np.array([0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100])
 CELLS = 1 << 14  # groups of whole units, fine enough to show how skewed the weights are
@@ -65,6 +76,8 @@ class Diagnostics:
     unsupported_actions: tuple[str, ...]
     miscalibrated_actions: tuple[tuple[str, float], ...]  # action, observed/expected frequency
     weight_histogram: tuple[int, ...]
+    busy_unit: float  # decisions of the unit behind an average decision, see skew.py
+    results_per_decision: float = 1.0  # positions of the list behind an average position
 
 
 @dataclass(frozen=True)
@@ -75,6 +88,7 @@ class BucketSums:
     doubly_robust: Float  # buckets x metrics, raw units
     cell_weight: Float  # sums of the weights over CELLS groups of units
     skew: Skew
+    largest: float  # weight
 
 
 @dataclass(frozen=True)
@@ -274,7 +288,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         max_weight = max(max_weight, float(w.max()))
         histogram += np.bincount(np.searchsorted(HIST_EDGES, w, "right"), minlength=len(histogram))
 
-    used = count > 0
+    used, busy_unit = count > 0, busy(count)
     if used.sum() < 2:
         raise ContractError("All decisions fall in one cluster, so uncertainty cannot be measured")
     count, weight = count[used], weight[used]
@@ -288,7 +302,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         return Interval(point, se, point - critical * se, point + critical * se)
 
     shifted = excess(table)
-    weights = weight_skew(shifted[:, 0, 0])
+    weights = Weights.of(shifted, table[0, 1] / n, max_weight)
     skew = Skew(
         *outcome_skew(table[0], shifted[2]),
         together=clumping(dr_sum - reward, count, gain_sq),
@@ -310,8 +324,11 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         ips_reps = (_leave_one_out(ips) - r_loo) / n_loo
         gap_se = _jackknife(dr_reps - snips_reps)
         gap = dr_point - snips_point
-        se, slopes = _jackknife(dr_reps), skew.slopes(weights, n, sign, j)
-        effect = around(sign * dr_point, critical, se, slopes)
+        se, slopes = _jackknife(dr_reps), skew.slopes(weights, n, sign, j, cfg.effective_alpha)
+        # A few very large customers leave less to measure the error with.
+        values = freedom(count, float(skew.together[j]), float(skew.weights[j]))
+        stricter = t_ppf(1 - cfg.effective_alpha, values)
+        effect = around(sign * dr_point, stricter, se, slopes)
         results.append(
             MetricEstimate(
                 logged_mean=float(logged),
@@ -339,7 +356,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
             (results[primary].dr.low, results[primary].dr.high),
         ),
         warnings=preferred.result(source.actions, [x.name for x in policy.metrics]),
-        sums=BucketSums(count, dr_sum, cell_weight, skew),
+        sums=BucketSums(count, dr_sum, cell_weight, skew, max_weight),
         segments=groups.results(skew),
         sensitivity=analyse(
             outcomes,
@@ -364,6 +381,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
                 source.actions, inverse, n_loo, taken, n, policy.evidence
             ),
             weight_histogram=tuple(int(v) for v in histogram),
+            busy_unit=busy_unit,
         ),
     )
 

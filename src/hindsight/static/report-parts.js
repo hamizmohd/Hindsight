@@ -17,6 +17,18 @@ export function hurtGroups(report) {
     .sort((a, b) => a.m.high - a.m.limit - (b.m.high - b.m.limit));
 }
 
+const named = (g) => `${g.column}: ${g.value}`;
+const open = (m) => m.outcome === "uncertain" && isNum(m.limit);
+
+/** Judged groups for which neither harm nor safety is proven, by name. */
+export const unprovenGroups = (report) => (report.segments ?? []).filter((g) => g.metrics.some(open)).map(named);
+/** Groups with too little evidence to be judged in full, by name. */
+export const smallGroups = (report) => (report.segments ?? [])
+  .filter((g) => g.metrics.some((m) => m.outcome === "not_judged" && isNum(m.limit))).map(named);
+/** Those of either kind that look clearly worse than their limit, see segments.py. They withhold an approval. */
+export const doubtfulGroups = (report) => (report.segments ?? [])
+  .filter((g) => g.metrics.some((m) => m.suspect)).map(named);
+
 export function segmentSection(item) {
   const report = item.report;
   const title = "Results by group";

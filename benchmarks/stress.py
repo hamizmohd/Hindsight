@@ -152,6 +152,112 @@ class Single:
 
 
 @dataclass(frozen=True)
+class Corner:
+    """The new action does harm only in a small group, and there the old system rarely took it.
+
+    So a few decisions with a large weight carry all of the harm, and a lucky log shows none of it.
+    """
+
+    rare: float  # how often the new action was taken in the group
+    usual: float = 0.2  # and elsewhere
+    today: float = 0.002
+    then: float = 0.2  # of the new action in the group
+    direction: str = "decrease"
+    share: float = 0.01  # of the group
+    n: int = 50_000
+    known: bool = True  # whether the features show the group
+    spread: float = 0.0  # of the logarithm of an amount with mean 1; 0 is a yes/no result
+    named: bool = False  # the group is a named one, and only it has a limit
+
+    @property
+    def truth(self) -> float:
+        sign = 1.0 if self.direction == "increase" else -1.0
+        return sign * (1 - self.rare) * (self.then - self.today) * (1 if self.named else self.share)
+
+    def data(self, seed: int) -> tuple[Batch, ReleasePolicy]:
+        rng = np.random.default_rng(seed)
+        n = self.n
+        inside = rng.random(n) < self.share
+        chance = np.where(inside, self.rare, self.usual)
+        action = (rng.random(n) < chance).astype(np.int64)
+        y = (rng.random(n) < np.where(inside & (action == 1), self.then, self.today)).astype(float)
+        if self.spread:
+            y *= np.exp(self.spread * rng.normal(size=n) - self.spread**2 / 2)
+        limit, own = (-1e6, {"segment_min_improvement": self.truth}) if self.named else (
+            self.truth, {})  # fmt: skip
+        policy = policy_for(
+            metric(self.direction, limit, **own),
+            segments=Segments(columns=("group",) if self.named else (), min_decisions=100),
+        )
+        return Batch(
+            np.column_stack([inside * self.known, rng.normal(size=n)]).astype(float),
+            action,
+            np.where(action == 1, chance, 1 - chance),
+            y[:, None],
+            np.tile([0.0, 1.0], (n, 1)),
+            hash_ints(np.arange(n)),
+            inside.astype(np.int64)[:, None] if self.named else None,
+            (("others", "few"),) if self.named else (),
+        ), policy
+
+    def run(self, seed: int) -> tuple[bool, bool, bool]:
+        batch, policy = self.data(seed)
+        report = evaluate(ArraySource(batch), policy)
+        sound = all(c.passed for c in report.checks)
+        return report.verdict == "approve", report.verdict == "block", sound
+
+
+@dataclass(frozen=True)
+class Customers:
+    """A few customers make most of the decisions, and have habits of their own.
+
+    The size of the one in place r follows 1 / r^power. With 300 customers and a power of 1.2 the
+    largest one makes about a quarter of all decisions.
+    """
+
+    power: float
+    level: float = 0.05  # how much the result differs between customers, whatever is chosen
+    effect: float = 0.0  # how much more it differs under the new action. On average: not at all
+    number: int = 300
+    n: int = 20_000
+    logged: float = 0.3
+    same: bool = False  # a customer always got the same action
+    rate: float = 0.2
+    equal: int = 0  # so many customers make 16% each, and each differs by just `effect`, up or down
+
+    truth = 0.0
+
+    def data(self, seed: int) -> tuple[Batch, ReleasePolicy]:
+        rng = np.random.default_rng(seed)
+        size = 1 / np.arange(1, self.number + 1) ** self.power
+        if self.equal:
+            size[: self.equal] = 0
+            size *= (1 - 0.16 * self.equal) / size.sum()
+            size[: self.equal] = 0.16
+        user = rng.choice(self.number, self.n, p=size / size.sum())
+        level = np.clip(self.rate + self.level * rng.normal(size=self.number), 0.01, 0.99)
+        effect = self.effect * rng.normal(size=self.number)
+        effect[: self.equal] = self.effect * rng.choice([-1, 1], size=self.equal)
+        drawn = rng.random(self.number)[user] if self.same else rng.random(self.n)
+        action = (drawn < self.logged).astype(np.int64)
+        y = rng.random(self.n) < np.clip(level[user] + effect[user] * action, 0, 1)
+        return Batch(
+            rng.normal(size=(self.n, 2)),
+            action,
+            np.where(action == 1, self.logged, 1 - self.logged),
+            y.astype(float)[:, None],
+            np.tile([0.0, 1.0], (self.n, 1)),
+            hash_ints(user + 1000 * seed),
+        ), policy_for(metric(UP, 0.0))
+
+    def run(self, seed: int) -> tuple[bool, bool, bool]:
+        batch, policy = self.data(seed)
+        report = evaluate(ArraySource(batch, clustered=True), policy)
+        sound = all(c.passed for c in report.checks)
+        return report.verdict == "approve", report.verdict == "block", sound
+
+
+@dataclass(frozen=True)
 class Pair:
     """Equally good candidates, each always taking its own action."""
 
@@ -365,7 +471,7 @@ def _read(report: dict[str, Any]) -> tuple[bool, bool, bool]:
     return report["verdict"] == "approve", report["verdict"] == "block", sound
 
 
-World = Single | Pair | Lists | Numbers | Shop
+World = Single | Corner | Customers | Pair | Lists | Numbers | Shop
 
 
 def money(rate: float, spread: float) -> Outcome:
@@ -492,6 +598,30 @@ CASES: dict[str, World] = {
     "shop, rare conversions": Shop(20_000, 0.01, 0.015, 0.3, 3, direction=UP),
     "shop, common conversions": Shop(10_000, 0.2, 0.25, 0.3, 2, direction=UP),
     "shop, 10 groups, rare conversions": Shop(40_000, 0.02, 0.02, 0.3, 2, direction=UP, groups=10),
+    # The new action does harm (or good) only where the log rarely shows it.
+    "corner, logged 2%": Corner(0.02),
+    "corner, logged 1%": Corner(0.01),
+    "corner, logged 5%": Corner(0.05),
+    "corner, harm in every second decision": Corner(0.02, then=0.5),
+    "corner, no feature shows it": Corner(0.02, known=False),
+    "corner, sales rise there": Corner(0.02, direction=UP),
+    "corner, costs": Corner(0.02, spread=0.5),
+    "corner, costs, a few huge": Corner(0.02, spread=1.8),
+    "corner, costs, logged 5%": Corner(0.05, spread=1.0),
+    # A few customers make most of the decisions.
+    "large customers, one makes a quarter": Customers(1.2, effect=0.05),
+    "large customers, each likes other models": Customers(1.2, effect=0.15, rate=0.5),
+    "large customers, same action each time": Customers(1.2, same=True),
+    "large customers, other tastes, same action each time": Customers(
+        1.2, effect=0.15, same=True, rate=0.5
+    ),
+    "large customers, one makes 40%, other tastes, same action": Customers(
+        1.5, effect=0.15, same=True, rate=0.5
+    ),
+    "large customers, 3,000 of them": Customers(1.2, effect=0.05, number=3000, n=30_000),
+    "large customers, one makes 40%": Customers(1.5, effect=0.05),
+    "large customers, one makes 9%": Customers(0.8, effect=0.05),
+    "large customers, three of 16% who gain or lose 10 points": Customers(0, effect=0.1, equal=3),
     # Several metrics, several candidates.
     "metrics, 5 rare guardrails": Single(10_000, 0.06, yes(0.003), yes(0.013), metrics=5),
     "budget of 3, rare": Single(10_000, 0.06, yes(0.003), yes(0.013), budget=3),

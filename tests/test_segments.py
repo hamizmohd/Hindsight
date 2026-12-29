@@ -1,20 +1,26 @@
 """Group effects, checked against a direct calculation and by repeated simulation."""
 
+import json
+import shutil
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
 from scipy import optimize, stats
+from test_kits import needs_node, node
 
 from hindsight import segments
 from hindsight.config import Metric, ReleasePolicy, Segments, Statistics
 from hindsight.data import ArraySource, Batch, hash_ints
+from hindsight.drift import ContextDrift
 from hindsight.engine import _RewardModel, estimate
 from hindsight.errors import ContractError
 from hindsight.gate import Verdict, evaluate
 from hindsight.simulate import simulate, true_uplift
 
 NAMES = ("a", "b", "c", "d")
+STATIC = Path(__file__).resolve().parents[1] / "src" / "hindsight" / "static"
 SEEDS = range(300)
 
 
@@ -98,9 +104,19 @@ def test_group_estimates_match_a_direct_calculation():
             gain = sign * (dr[:, m] - d.outcomes[:, m])
             reps = np.array([gain[inside & (bucket != b)].mean() for b in used])
             se = np.sqrt((len(used) - 1) / len(used) * ((reps - reps.mean()) ** 2).sum())
-            half = stats.t.ppf(1 - critical_alpha, len(used) - 1) * se
+            together = max(
+                bucket_clumps(sign * (dr[:, m] - d.outcomes[:, m]), bucket),
+                bucket_clumps(gain[inside], bucket[inside]),
+            )
+            # The share of each bucket in the variance, by its decisions and by their square.
+            rows_in = np.array([(inside & (bucket == b)).sum() for b in used])
+            alone, habits = rows_in / rows_in.sum(), rows_in**2 / (rows_in**2).sum()
+            part = alone + (together - 1) * habits
+            values = min(len(used) - 1, 1 / (alone**2).sum(), 2 * part.sum() ** 2 / (part**2).sum())
+            half = stats.t.ppf(1 - critical_alpha, values) * se
             got = group.metrics[m]
             assert got.estimate == pytest.approx(gain[inside].mean())
+            assert got.se == pytest.approx(se)
             # Each end is where the estimate is `critical` standard errors away, if the squared
             # error grows by `slope` for each unit it is further off (see skew.py).
             y, z = sign * d.outcomes[:, m], half / se
@@ -112,16 +128,23 @@ def test_group_estimates_match_a_direct_calculation():
             bad.append(third_over_second(y[inside], far))
             every = bucket_clumps(d.outcomes[:, m], bucket)
             both = min(every, bucket_clumps(w, bucket))
-            together = [
-                bucket_clumps(sign * (dr[:, m] - d.outcomes[:, m]), bucket),
-                bucket_clumps(gain[inside], bucket[inside]),
-            ]
-            step = size * max(both, *together) + every - 1
+            clumps = max(both, together)
+            step = size * clumps + every - 1
             assert size > 0
+            x, u = w[inside] - 1, y[inside] - y[inside].mean()
             worse, better = max(0, -min(bad)), max(0, *bad)
-            for end, near, other in ((got.low, worse, better), (got.high, better, worse)):
+            for end, near, other, way in (
+                (got.low, worse, better, -1),
+                (got.high, better, worse, 1),
+            ):
+                # As if results at the largest weight were missed, as many as chance can hide.
+                most = x.max() * near
+                lost = -np.log(critical_alpha)
+                direct = way * ((x * u) ** 3).sum() + lost * most**3
+                direct /= ((x * u) ** 2).sum() + lost * most**2
                 # Clumps matter in both directions, weights only in theirs.
-                slope = max(near * step, other * (every - 1)) / inside.sum()
+                slope = max(near * step, other * (every - 1), direct * clumps + near * (every - 1))
+                slope /= inside.sum()
 
                 def excess(x, z=z, se=se, slope=slope):
                     return x * x - z * z * (se * se + slope * x)
@@ -205,14 +228,234 @@ def test_uncertain_groups_never_block_but_are_counted():
     assert "2 of 2 judged groups are unproven" in report.summary
 
 
-def test_small_groups_are_reported_but_never_judged():
+def one_harmed(seed, then=0.6235, minimum=500):
+    """The average gains, and one group in ten loses 15 points where 6 are allowed."""
+    rng = np.random.default_rng(seed)
+    n = 6_000
+    codes, action = (rng.random(n) < 0.1).astype(int), (rng.random(n) < 0.15).astype(int)
+    rate = np.where(action == 0, 0.8, np.where(codes == 1, then, 0.85))
+    data = Batch(
+        np.column_stack([codes, rng.normal(size=n)]).astype(float),
+        action,
+        np.where(action == 1, 0.15, 0.85),
+        (rng.random(n) < rate).astype(float)[:, None],
+        np.tile([0.0, 1.0], (n, 1)),
+        hash_ints(np.arange(n)),
+        codes[:, None],
+        (NAMES,),
+    )
+    policy = ReleasePolicy(
+        name="groups",
+        metrics=(
+            Metric(
+                name="solved", role="primary", min_improvement=-0.03, segment_min_improvement=-0.06
+            ),
+        ),
+        segments=Segments(columns=("g",), min_decisions=minimum),
+    )
+    return evaluate(ArraySource(data), policy)
+
+
+def test_no_approval_while_a_judged_group_looks_clearly_worse_than_its_limit():
+    """Not proven, so it cannot block. Versions up to 2.9.0 approved such logs.
+
+    Clearly is half a standard error. Among many sound groups, some are a little beyond by luck.
+    """
+    unclear = slightly = 0
+    for seed in range(80):  # the second half loses just what is allowed
+        report = one_harmed(seed) if seed < 50 else one_harmed(seed, 0.73)
+        small = report.estimates.segments[1].metrics[0]
+        if report.metric_outcomes == ("pass",) and small.outcome == "uncertain":
+            slightly += small.limit - small.se / 2 < small.estimate < small.limit
+            if small.estimate < small.limit - small.se / 2:
+                unclear += 1
+                assert report.verdict is Verdict.INSUFFICIENT
+                assert "g=b (solved)" in report.summary and "g=a" not in report.summary
+            else:
+                assert report.verdict is Verdict.APPROVE
+    assert unclear >= 5 and slightly >= 3
+
+
+def test_a_group_that_is_one_customer_cannot_hide_its_harm():
+    """No spread between customers can be measured, so it is not judged. Its 240 decisions fall from
+    80% to 5% solved with the new model, while the average gains."""
+    passed = 0
+    for seed in range(5):
+        rng, n = np.random.default_rng(seed), 8_000
+        codes, action = (rng.random(n) < 0.03).astype(int), (rng.random(n) < 0.15).astype(int)
+        rate = np.where(action == 0, 0.8, np.where(codes == 1, 0.05, 0.87))
+        data = Batch(
+            np.column_stack([codes, rng.normal(size=n)]).astype(float),
+            action,
+            np.where(action == 1, 0.15, 0.85),
+            (rng.random(n) < rate).astype(float)[:, None],
+            np.tile([0.0, 1.0], (n, 1)),
+            hash_ints(np.where(codes == 1, n, np.arange(n))),
+            codes[:, None],
+            (NAMES,),
+        )
+        policy = ReleasePolicy(
+            name="groups",
+            metrics=(
+                Metric(
+                    name="solved", role="primary", min_improvement=0, segment_min_improvement=-0.06
+                ),
+            ),
+            segments=Segments(columns=("g",)),
+            statistics=Statistics(candidate_budget=1),
+        )
+        report = evaluate(ArraySource(data, clustered=True), policy)
+        big = report.estimates.segments[1]
+        assert big.decisions >= 200 and big.metrics[0].se is None
+        assert big.metrics[0].outcome == "not_judged" and big.metrics[0].suspect
+        assert "g=b (solved)" in report.summary
+        if report.metric_outcomes == ("pass",):
+            passed += 1
+            assert report.verdict is Verdict.INSUFFICIENT
+    assert passed >= 2
+
+
+def test_a_log_out_of_date_still_names_the_unproven_groups():
+    n = 20_000
+    sim = grouped(simulate(n, 3, candidate_sharpness=2.0), random_groups(n, [0.98, 0.02], 1))
+    old = ContextDrift("major", n, n, (), None, ("Today's traffic differs.",), ())
+    fresh, stale = (evaluate(ArraySource(sim.data), policy_with(), recent=r) for r in (None, old))
+    assert fresh.verdict is Verdict.APPROVE and "g=b (converted)" in fresh.summary
+    assert stale.verdict is Verdict.INSUFFICIENT and "Today's traffic differs." in stale.summary
+    assert "g=b (converted)" in stale.summary
+
+
+def test_every_unproven_group_is_named():
+    n = 12_000
+    names = tuple(f"v{i}" for i in range(8))
+    sim = grouped(simulate(n, 3, candidate_sharpness=2.0), random_groups(n, [1] * 8, 1), (names,))
+    truth = true_uplift(candidate_sharpness=2.0)[0]
+    report = evaluate(ArraySource(sim.data), policy_with(limit=truth, minimum=100))
+    open_ones = [g for g in report.estimates.segments if g.metrics[0].outcome == "uncertain"]
+    assert len(open_ones) > 5
+    for group in open_ones:
+        assert f"g={group.value} (converted)" in report.summary
+
+
+@needs_node
+def test_the_page_names_every_unproven_group_and_says_what_to_do(tmp_path):
+    def group(value, outcome, estimate, suspect=False):
+        metric = {"name": "solved", "outcome": outcome, "estimate": estimate, "limit": -0.06}
+        metric["suspect"] = suspect
+        return {"column": "tier", "value": value, "metrics": [metric]}
+
+    many = [group(f"t{i}", "uncertain", 0.0) for i in range(12)]
+    many += [group("tiny", "not_judged", 0.0), group("bad", "not_judged", -0.4, True)]
+    report = {
+        "verdict": "insufficient_evidence",
+        "checks": [{"passed": True}],
+        "metrics": [{"name": "solved", "outcome": "pass"}],
+        "segments": [
+            *many,
+            group("near", "uncertain", -0.061),
+            group("big", "uncertain", -0.08, True),
+        ],
+    }
+    program = tmp_path / "say.mjs"
+    program.write_text(
+        f"import {{ nextSteps }} from {json.dumps((STATIC / 'advice.js').as_uri())};\n"
+        "import { smallGroups, unprovenGroups } from "
+        f"{json.dumps((STATIC / 'report-parts.js').as_uri())};\n"
+        f"const report = {json.dumps(report)};\n"
+        "console.log(JSON.stringify([unprovenGroups(report), smallGroups(report), "
+        "nextSteps({ report })]));\n",
+        encoding="utf-8",
+    )
+    named, small, steps = json.loads(node(program))
+    assert small == ["tier: tiny", "tier: bad"]
+    assert named == [*(f"tier: t{i}" for i in range(12)), "tier: near", "tier: big"]
+    assert len(steps) == 1
+    assert "tier: bad" in steps[0] and "tiny" not in steps[0]
+    assert "tier: big" in steps[0] and "near" not in steps[0] and "limit that can" not in steps[0]
+    page = (STATIC / "view-report.js").read_text(encoding="utf-8")
+    assert "unprovenGroups(r)" in page and "smallGroups(r)" in page
+
+
+# Just enough of a browser to build a section and read its text.
+PAGE = """
+class Node {
+  constructor() { this.kids = []; this.dataset = {}; this.style = { setProperty() {} };
+    this.classList = { add() {}, toggle() {}, remove() {} }; }
+  append(...kids) { this.kids.push(...kids); }
+  replaceChildren(...kids) { this.kids = kids; }
+  setAttribute() {}
+  addEventListener() {}
+  set textContent(text) { this.kids = [text]; }
+  get textContent() { return this.kids.map((k) => k?.textContent ?? String(k ?? "")).join(""); }
+}
+globalThis.Node = globalThis.HTMLElement = Node;
+globalThis.document = { createElement: () => new Node(), createElementNS: () => new Node(),
+  createTextNode: (text) => ({ textContent: text }), addEventListener() {},
+  documentElement: new Node(), querySelector: () => null };
+globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
+globalThis.window = { addEventListener() {}, matchMedia };
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+"""
+
+
+@needs_node
+@pytest.mark.parametrize("minimum", [500, 19_800], ids=["one group judged", "none judged"])
+def test_the_result_page_names_groups_with_too_little_evidence(tmp_path, minimum):
+    n = 20_000
+    sim = grouped(simulate(n, 3, candidate_sharpness=2.0), random_groups(n, [0.98, 0.02], 1))
+    report = evaluate(ArraySource(sim.data), policy_with(minimum=minimum))
+    assert report.verdict is Verdict.APPROVE and "g=b (converted)" in report.summary
+    shutil.copytree(STATIC, tmp_path / "static")
+    page = tmp_path / "static" / "view-report.js"
+    page.write_text(page.read_text(encoding="utf-8") + "\nexport { worst };\n", encoding="utf-8")
+    (tmp_path / "page.mjs").write_text(PAGE, encoding="utf-8")
+    program = tmp_path / "say.mjs"
+    program.write_text(
+        "import './page.mjs';\n"
+        "const { worst } = await import('./static/view-report.js');\n"
+        "const { reader } = await import('./static/format.js');\n"
+        f"const shown = worst({json.dumps(report.to_dict())}, reader, [], () => {{}});\n"
+        "console.log(shown ? shown.textContent : 'nothing');\n",
+        encoding="utf-8",
+    )
+    assert "g: b" in node(program)
+
+
+def test_small_groups_never_block_but_clear_harm_there_withholds_an_approval():
+    # Versions up to 2.9.0 approved this and only said that the group lacks the evidence.
     sim = harmed_world(share=0.02)  # about 600 of 30,000
     report = evaluate(ArraySource(sim.data), policy_with(minimum=2000))
     small = report.estimates.segments[1]
     assert small.metrics[0].outcome == "not_judged"
     assert small.metrics[0].high < -0.02  # visibly bad, but below the size the policy asks for
-    assert report.verdict is Verdict.APPROVE
+    assert small.metrics[0].suspect
+    assert report.verdict is Verdict.INSUFFICIENT
+    assert "look clearly worse than their limit allows: g=b (converted)" in report.summary
     assert "1 of 2 groups lack the evidence" in report.summary
+
+
+def test_a_small_group_may_look_a_little_worse_than_its_limit():
+    slightly = 0
+    for seed in range(40):  # loses just what is allowed
+        report = one_harmed(seed, 0.73, minimum=2000)
+        small = report.estimates.segments[1].metrics[0]
+        assert small.outcome == "not_judged"
+        beyond = (small.limit - small.estimate) / small.se
+        assert small.suspect == (beyond > segments.SUSPECT_SMALL)
+        if report.metric_outcomes == ("pass",) and all(c.passed for c in report.checks):
+            slightly += 0.5 < beyond < 1.64
+            assert (report.verdict is Verdict.INSUFFICIENT) == small.suspect
+    assert slightly >= 3
+
+
+def test_harm_in_a_group_of_a_few_decisions_is_named_but_withholds_nothing():
+    # A shop can have a hundred of these. Some look terrible by luck, and that would refuse it.
+    sim = harmed_world(share=0.005)  # about 150 of 30,000
+    report = evaluate(ArraySource(sim.data), policy_with())
+    tiny = report.estimates.segments[1]
+    assert tiny.decisions < segments.MIN_SUSPECT and not tiny.metrics[0].suspect
+    assert report.verdict is Verdict.APPROVE
+    assert "lack the evidence to be judged in full: g=b (converted)" in report.summary
 
 
 def test_a_group_in_too_few_buckets_is_not_judged():

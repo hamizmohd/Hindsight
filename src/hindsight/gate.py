@@ -13,6 +13,7 @@ from .data import Source
 from .drift import ContextDrift
 from .engine import HIST_EDGES, Estimates, Interval, estimate
 from .quantiles import norm_ppf, t_ppf
+from .segments import Group
 
 Z_LIMIT = 4.0
 
@@ -196,18 +197,41 @@ def _decisions_needed(policy: ReleasePolicy, est: Estimates, outcomes: list[str]
     return max(math.ceil(worst), est.diagnostics.decisions + 1)
 
 
+def _named(groups: tuple[Group, ...], outcome: str) -> list[str]:
+    """The groups with a limit on a metric that ended like this, each with those metrics."""
+    out = []
+    for g in groups:
+        names = [m.name for m in g.metrics if m.limit is not None and m.outcome == outcome]
+        if names:
+            out.append(f"{g.column}={g.value} ({', '.join(names)})")
+    return out
+
+
 def _group_note(policy: ReleasePolicy, est: Estimates) -> str:
     """What the group limits could not establish. Silence would read as 'every group is fine'."""
     if all(m.segment_min_improvement is None for m in policy.metrics):
         return ""
-    limited = [[m for m in g.metrics if m.limit is not None] for g in est.segments]
-    judged = [ms for ms in limited if any(m.outcome != "not_judged" for m in ms)]
-    unproven = sum(any(m.outcome == "uncertain" for m in ms) for ms in judged)
-    skipped = sum(any(m.outcome == "not_judged" for m in ms) for ms in limited)
-    note = f" {unproven} of {len(judged)} judged groups are unproven." if unproven else ""
+    judged = [
+        g
+        for g in est.segments
+        if any(m.limit is not None and m.outcome != "not_judged" for m in g.metrics)
+    ]
+    unproven, skipped = _named(est.segments, "uncertain"), _named(est.segments, "not_judged")
+    note = ""
+    if unproven:
+        note = f" {len(unproven)} of {len(judged)} judged groups are unproven: "
+        note += f"{', '.join(unproven)}."
     if skipped:
-        note += f" {skipped} of {len(limited)} groups lack the evidence to be judged in full."
+        note += f" {len(skipped)} of {len(est.segments)} groups lack the evidence to be judged in "
+        note += f"full: {', '.join(skipped)}."
     return note
+
+
+def _look_harmed(est: Estimates) -> list[str]:
+    """Groups that look clearly worse than their limit, although that is not proven."""
+    return [
+        f"{g.column}={g.value} ({m.name})" for g in est.segments for m in g.metrics if m.suspect
+    ]
 
 
 def _drift(est: Estimates, recent: ContextDrift | None) -> tuple[list[str], list[str]]:
@@ -224,6 +248,9 @@ def _drift(est: Estimates, recent: ContextDrift | None) -> tuple[list[str], list
     elif recent and recent.level == "moderate":
         notes.extend(recent.findings)
     return stale, notes
+
+
+PASSED = "The candidate meets every requirement with the confidence this policy demands."
 
 
 def evaluate(
@@ -270,15 +297,22 @@ def evaluate(
             if needed
             else " Collecting more data is unlikely to lead to approval."
         )
+    elif doubtful := _look_harmed(est):
+        verdict = Verdict.INSUFFICIENT
+        summary = (
+            "It passed on average, but some groups look clearly worse than their limit allows: "
+            f"{', '.join(doubtful)}. This is not proven, and it cannot be ruled out."
+        )
     else:
         verdict = Verdict.APPROVE
-        summary = "The candidate meets every requirement with the confidence this policy demands."
-    summary += _group_note(policy, est)
+        summary = PASSED
+    note = _group_note(policy, est)
+    summary += note
     stale, notes = _drift(est, recent)
     if stale and verdict is Verdict.APPROVE:
         verdict = Verdict.INSUFFICIENT
         summary = "It passed on this log, but the log may no longer describe today's traffic. "
-        summary += " ".join(stale)
+        summary += " ".join(stale) + note
     elif stale or notes:
         summary += " " + " ".join(stale + notes)
     return Report(verdict, summary, tuple(checks), tuple(outcomes), needed, est, policy, recent)

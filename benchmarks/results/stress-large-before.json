@@ -1,0 +1,58 @@
+{
+ "script": "stress.py",
+ "version": "2.9.0",
+ "code": "5712334f04bd",
+ "trials": 1000,
+ "seed": 41000000,
+ "alpha": 0.05,
+ "results": [
+  {
+   "case": "large customers, one makes a quarter",
+   "log_accepted": 0.993,
+   "approved": 0.063,
+   "blocked": 0.048,
+   "error": 0.015059000285543528,
+   "above": false
+  },
+  {
+   "case": "large customers, each likes other models",
+   "log_accepted": 0.992,
+   "approved": 0.087,
+   "blocked": 0.035,
+   "error": 0.017468317881238597,
+   "above": true
+  },
+  {
+   "case": "large customers, same action each time",
+   "log_accepted": 0.946,
+   "approved": 0.082,
+   "blocked": 0.067,
+   "error": 0.01700530157333295,
+   "above": true
+  },
+  {
+   "case": "large customers, 3,000 of them",
+   "log_accepted": 0.987,
+   "approved": 0.062,
+   "blocked": 0.055,
+   "error": 0.014946975934950854,
+   "above": false
+  },
+  {
+   "case": "large customers, one makes 40%",
+   "log_accepted": 0.989,
+   "approved": 0.071,
+   "blocked": 0.049,
+   "error": 0.015918168688640034,
+   "above": true
+  },
+  {
+   "case": "large customers, one makes 9%",
+   "log_accepted": 0.996,
+   "approved": 0.056,
+   "blocked": 0.052,
+   "error": 0.014250696207554212,
+   "above": false
+  }
+ ]
+}

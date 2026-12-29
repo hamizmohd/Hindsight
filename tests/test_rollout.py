@@ -357,6 +357,88 @@ def test_decide_itself_under_peeking_with_adaptive_stages():
     assert wrong / 200 <= 2 * PLAN.alpha
 
 
+def repeated(n, once, often, times):
+    """An arm in which some users fail once, and others `times` times."""
+    return ArmTotals(n, (float(once + often * times),), (float(once + often * times**2),))
+
+
+def test_a_user_who_fails_every_time_may_not_have_been_seen_yet():
+    # With the new model 1 user in 1,000 fails in all of 20 decisions, which is just the limit.
+    # After 3,000 users, 5% of the rollouts have not met one. All looks well then, up to 2.9.0.
+    failed = (LiveMetric("failed", -1.0, -0.02, 20.0),)
+    history = [
+        StageTotals(0.01, repeated(500, 2, 0, 20), repeated(49_500, 198, 0, 20)),
+        StageTotals(0.05, repeated(1_000, 4, 0, 20), repeated(59_000, 236, 0, 20)),
+        StageTotals(0.25, repeated(1_500, 6, 0, 20), repeated(60_500, 242, 0, 20)),
+        StageTotals(0.5, repeated(3_000, 12, 0, 20), repeated(62_000, 248, 0, 20)),
+    ]
+    decision = decide(PLAN, failed, history)
+    assert decision.action is Action.HOLD
+    assert decision.metrics[0].outcome == "uncertain"
+    # Among 30,000 users somebody would have been seen.
+    history[-1] = StageTotals(0.5, repeated(30_000, 120, 0, 20), repeated(89_000, 356, 0, 20))
+    assert decide(PLAN, failed, history).action is Action.COMPLETE
+
+
+def test_the_reason_says_why_a_rollout_with_good_results_still_waits():
+    """`Keep collecting` alone would leave people guessing, for weeks if a few users are busy."""
+    history, new, old = [], 0, 0  # cumulative
+    for share in PLAN.stages:
+        new += round(60_000 * share)
+        old += 60_000 - round(60_000 * share)
+        history.append(StageTotals(share, arm(new, new // 100), arm(old, old // 100)))
+    calm = (LiveMetric("failed", -1.0, -0.02, 1.0),)
+    assert decide(PLAN, calm, history).action is Action.COMPLETE
+    busy = decide(PLAN, (LiveMetric("failed", -1.0, -0.02, 200.0),), history)
+    assert busy.action is Action.HOLD
+    assert "Not met yet: one user can have about 200 results of failed" in busy.reason
+    unproven = decide(PLAN, (LiveMetric("failed", -1.0, -0.0001, 200.0),), history)
+    assert unproven.action is Action.HOLD and "Not met yet" not in unproven.reason
+
+
+def test_a_user_who_loses_every_success_may_not_have_been_seen_yet():
+    # Nearly all of 20 decisions succeed. With the new model 1 user in 1,000 loses all of them,
+    # which is just the limit. At a last step of 5%, 2,700 users of the new model may show none.
+    plan = RolloutPlan(stages=(0.01, 0.05))
+    solved = (LiveMetric("solved", 1.0, -0.02, 20.0),)
+
+    def users(n, lacking, none=0):
+        full = n - lacking - none
+        return ArmTotals(n, (20 * full + 19 * lacking,), (400 * full + 361 * lacking,))
+
+    history = [
+        StageTotals(0.01, users(500, 2), users(49_500, 198)),
+        StageTotals(0.05, users(2_700, 11), users(91_300, 365)),
+    ]
+    decision = decide(plan, solved, history)
+    assert decision.action is Action.HOLD
+    assert decision.metrics[0].outcome == "uncertain"
+    history[-1] = StageTotals(0.05, users(60_500, 242, 6), users(1_189_500, 4_758))
+    assert decide(plan, solved, history).action is Action.COMPLETE
+
+
+def test_repeated_failures_at_the_limit_rarely_complete():
+    failed, wrong = (LiveMetric("failed", -1.0, -0.02, 20.0),), 0
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        total, history, stage = np.zeros((2, 3)), [], 0
+        for _look in range(100):
+            new = int(rng.binomial(1000, PLAN.stages[stage]))
+            for i, n in enumerate((new, 1000 - new)):
+                often = rng.binomial(n, 0.001) if i == 0 else 0
+                once = rng.binomial(n, 0.004)
+                total[i] += n, once + 20 * often, once + 400 * often
+            arms = [ArmTotals(int(n), (t,), (q,)) for n, t, q in total]
+            history = [*history[:stage], StageTotals(PLAN.stages[stage], *arms)]
+            action = decide(PLAN, failed, history).action
+            if action is Action.COMPLETE:
+                wrong += 1
+                break
+            if action is Action.ADVANCE:
+                stage += 1
+    assert wrong <= 3  # 5%. It was 11 up to 2.9.0
+
+
 def test_real_harm_is_caught():
     _, _, high, ready = peek(0.03, 0.05, 0.05, 500, 200, 1000, 13)
     assert (ready & (high < 0)).any(axis=1).mean() > 0.99

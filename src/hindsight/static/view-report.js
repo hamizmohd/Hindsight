@@ -3,8 +3,8 @@ import { checkTitle, nextSteps, UNSEEN, warnings } from "./advice.js";
 import { miniInterval, miniScales, weightChart } from "./charts.js";
 import { bigVerdict, busy, confirmDialog, crumbs, el, errorBox, facts, field, loading, outcome, pageHead, roleText, section,
   status, table, tabs, toast, verdictTone, verdictWord, when } from "./dom.js";
-import { count, counted, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
-import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection } from "./report-parts.js";
+import { count, dateTime, fixed, isNum, parseStages, percent, plural, reader, unitName } from "./format.js";
+import { driftSection, hurtGroups, opinionsSection, segmentSection, sensitivitySection, smallGroups, unprovenGroups } from "./report-parts.js";
 import { approvalCount, EFFECT, effect, modelHref, policyHref, results, rolloutHref } from "./shared.js";
 import { recheckNotes, strictness } from "./rechecks.js";
 import { saveForm } from "./view-policy.js";
@@ -176,15 +176,19 @@ function worst(r, read, hurt, open) {
   if (r.checks.some((c) => !c.passed)) return null;
   const all = (r.segments ?? []).flatMap((g) => g.metrics
     .filter((m) => m.outcome !== "not_judged" && isNum(m.limit)).map((m) => ({ g, m })));
-  const small = (r.segments ?? []).filter((g) => g.metrics.some((m) => m.outcome === "not_judged" && isNum(m.limit))).length;
-  if (!all.length) return null;
+  const small = smallGroups(r);
+  if (!all.length) {
+    return small.length ? section("Groups not proven safe", `Too little evidence to judge in full, so harm there can go unseen: ${small.join(", ")}.`,
+      el("div", {}, el("button", { type: "button", class: "link", onclick: open }, "All groups"))) : null;
+  }
   const room = ({ m }) => (m.low - m.limit) / (m.high - m.low || 1);
   const rest = all.filter((x) => !hurt.some((h) => h.m === x.m)).sort((a, b) => room(a) - room(b));
   const scales = miniScales(all.map(({ m }) => ({ primary: { ...m, min_improvement: m.limit } })));
-  const unsure = rest.some(({ m }) => m.outcome === "uncertain");
+  const unproven = unprovenGroups(r), unsure = unproven.length > 0;
   return section(hurt.length ? "Groups beyond their limit" : unsure ? "Groups not proven safe" : "Groups closest to their limit",
     (hurt.length ? "Worst first." : unsure ? "No harm is proven, but it cannot be ruled out for all of them." : "Every group that could be judged stays within its limit.") +
-    (small ? ` ${counted(small, "group")} could not be judged in full, so harm there would go unseen.` : ""),
+    (unsure ? ` Not proven safe: ${unproven.join(", ")}.` : "") +
+    (small.length ? ` Too little evidence to judge in full, so harm there can go unseen: ${small.join(", ")}.` : ""),
     results("Groups", [{ label: "Group", row: true }, { label: "Metric" }, { label: "Decisions", num: true }, ...EFFECT],
       [...hurt, ...rest].slice(0, 5).map(({ g, m }) => {
       const say = read({ ...r.metrics.find((x) => x.name === m.name), min_improvement: m.limit }, [m.estimate, m.low, m.high]);
@@ -223,7 +227,8 @@ function launch(ctx, item) {
   if (!ctx.can("submitter")) return el("p", { class: "muted" }, "A submitter or admin can start the rollout.");
   const r = item.report, d = r.diagnostics;
   const cluster = r.policy.columns.cluster, unit = unitName(cluster ?? "user_id");
-  const needed = r.metrics.some((m) => m.min_improvement !== 0);
+  // Limits are per decision. And a user with many decisions can fail many times, which only the log or a person can say.
+  const needed = r.metrics.some((m) => m.min_improvement !== 0) || (!cluster && r.metrics.some((m) => item.scales?.[m.name] === "rate"));
   const loose = r.metrics.filter((m) => m.min_improvement < 0);
   const logged = cluster ? Number(Math.max(1, d.decisions / Math.max(1, d.independent_units)).toPrecision(3)) : 1;
   const stages = el("input", { type: "text", value: "1, 5, 25, 50" });

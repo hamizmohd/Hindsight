@@ -41,7 +41,8 @@ segment_min_improvement = -0.02   # optional, per metric: the worst any group ma
 - A group effect is the doubly robust improvement within the group, with the same bucket jackknife.
 - Multiplicity: all judged group x metric tests share the effective alpha (Bonferroni or Holm).
 - A group confidently below its limit makes the verdict `block`, naming the group. An uncertain
-  group never blocks, but the summary must say how many groups are unproven.
+  group never blocks, but the summary must name every unproven group, and one that looks worse than its
+  limit by more than half a standard error withholds the approval.
 - `rules_id` must include the new fields, and must not change for policies that do not use them.
 
 Sensitivity to wrong or incomplete propensities (primary metric): suppose each true weight may
