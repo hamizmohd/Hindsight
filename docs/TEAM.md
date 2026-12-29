@@ -24,13 +24,13 @@ hindsight keys create --name ana --role submitter --kind person
 hindsight keys create --name ci --role submitter
 ```
 
-Viewers read, submitters evaluate and run rollouts, admins manage projects and keys. **Only the key of a person can
-approve a model.** Several people can use the key of a program, so nobody knows who submitted what it sends. Such a
-model needs one more approval.
+Viewers read, submitters evaluate and run rollouts, admins manage projects and keys. **Only a person can approve a
+model**, with their own key or by signing in with a company account. Several people can use the key of a program, so
+nobody knows who submitted what it sends. Such a model needs one more approval.
 
-Nobody knows whose a key from before version 2.10 is, so it cannot approve either, and its earlier approvals do not
-count. An admin says it once for each key, under Settings or with `hindsight keys kind <id> person`. This cannot be
-changed later. `hindsight keys list` shows the ids.
+Nobody knows whose a key from before version 2.10 is, so it cannot approve either, its earlier approvals do not count,
+and a model submitted with it needs one more approval. An admin says it once for each key, under Settings or with
+`hindsight keys kind <id> person`. This cannot be changed later. `hindsight keys list` shows the ids.
 
 ## How bold a rollout may be
 
@@ -43,8 +43,8 @@ new model that fail. Whoever approves sees them. An admin can change them for ea
 hindsight project bounds web --first-step 0.02 --users 1000
 ```
 
-Limits that were widened after an approval count only once that approval is given again. A project without approvals has
-no such limits until an admin sets them.
+Limits that were widened after an approval count only once that approval is withdrawn and given again. A project without
+approvals has no such limits until an admin sets them.
 
 ## Company sign-in
 
@@ -120,7 +120,8 @@ again too. So restore in this order:
 3. Put the backup in place under a new name, or in an empty PostgreSQL database, and run `hindsight audit verify`.
 4. Start one server that no router can reach yet. Stop every rollout that is not certainly still wanted, with
    `hindsight rollout abort <id> --reason "restored from a backup"`. If you cannot tell what happened since
-   the backup, stop all of them. A stopped rollout never starts again.
+   the backup, stop all of them. A stopped rollout never starts again, but stopping does not mark its model as harmful.
+   Do not roll that model out again before it has passed on a newer log.
    **Look also at approved models without a rollout.** If the backup is older than the rollout, nothing in it says that
    the model was rolled back, so it could be started again. If you do not know what became of such a model, evaluate it
    on a newer log first.
@@ -140,12 +141,13 @@ Do not just copy `hindsight.db` while the server runs: the newest changes are in
 For PostgreSQL use `pg_dump` or the backups that you already have. Keep the signing key and the settings apart from the
 database, because a backup does not contain them.
 
-`hindsight audit verify` prints the newest hash of the history. Write it down with the date after each backup, in a
-place that the owner of the database cannot change. If the restored database prints another hash, it is not the one you
-saved. Check with the same version of Hindsight that made the backup: an upgrade adds an entry, and so another hash.
+`hindsight audit verify` prints the newest hash of the history. Run it on a copy of each backup, with `--db`, and write
+the hash down with the date, in a place that the owner of the database cannot change. The hash of the running database
+does not help: it goes on. If the restored database prints another hash, it is not the one you saved. Check with the
+same version of Hindsight that made the backup: a newer one upgrades the file when it opens it, which adds an entry.
 
 ## Alerts
 
-Set `HINDSIGHT_WEBHOOK_URL` and restart the server. It then sends a message when a model is
-rolled back, blocked or approved, when the traffic split is wrong, and when something else needs a person. With `HINDSIGHT_WEBHOOK_SECRET`
-every message is signed, so the receiver can tell that it is genuine. Settings has a test button.
+Set `HINDSIGHT_WEBHOOK_URL` and restart the server. It then sends a message when a model is rolled back, blocked or
+approved, when the traffic split is wrong, and when something else needs a person. With `HINDSIGHT_WEBHOOK_SECRET` every
+message is signed, so the receiver can tell that it is genuine. Settings has a test button.

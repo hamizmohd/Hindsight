@@ -118,10 +118,10 @@ of the secret, compare in constant time, show it once. `HINDSIGHT_TOKEN` stays v
 admin. With no token configured and a loopback host, requests act as local admin, as in v1.
 Viewers read; submitters also evaluate and operate rollouts; admins also manage projects and keys.
 
-History: append-only `events` table where each row stores `hash = sha256(previous_hash + canonical
-JSON of the event)`. Record evaluations, rollout changes, keys and projects, with the acting key's
-name. `hindsight audit verify` and `GET /api/audit/verify` recompute the chain, name the first
-broken row, and compare the saved state with the events. State plainly in the docs that this detects edits, but not a full rewrite of the file.
+History: append-only `events` table where each row stores `hash = sha256(previous_hash + canonical JSON of the event)`.
+Record evaluations, rollout changes, keys and projects, with the acting key's name. `hindsight audit verify` and `GET
+/api/audit/verify` recompute the chain, name the first broken row, and compare the saved state with the events. State
+plainly in the docs that this detects edits, but not a full rewrite of the file.
 
 v1 databases must open and migrate (`PRAGMA user_version`).
 

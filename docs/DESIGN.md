@@ -115,8 +115,9 @@ points that chance allows. The bound is an approximation and not a proof, so its
 Every case and its result, with seed, number of logs and version, is in `benchmarks/results/`.
 
 **What it costs.** A safer bound also withholds approval from some sound models. For each kind of log, models were placed
-so far above their limit that 2.8.0 approved them in exactly 50%, 80%, 95% and 99% of 1,000 logs. Approved now, on the
-same logs (`python benchmarks/approval_cost.py`, budget of 1):
+so far above their limit that 2.8.0 approved them in exactly 50%, 80%, 95% and 99% of 1,000 logs. Approved by
+2.9.0, on the same logs (`python benchmarks/approval_cost.py`, budget of 1). What 2.10.0 costs on top is in a second table
+below:
 
 | Log | 50% | 80% | 95% | 99% | more room needed for 80% |
 |---|---|---|---|---|---|
@@ -168,7 +169,8 @@ logs per row for 2.9.0 and 3,000 for now):
 | 3,000 customers, a few very large | 6.2% | 2.9% | 5.5% | 3.3% |
 
 The row in bold still blocks somewhat too often. What the two corrections cost, for models that 2.9.0 approved in exactly
-50%, 80%, 95% and 99% of 1,000 logs (`python benchmarks/approval_cost.py`, budget of 1):
+50%, 80%, 95% and 99% of 1,000 logs (`python benchmarks/approval_cost.py`, budget of 1). In the last row, no gain was
+large enough for 99% with 2.9.0:
 
 | Log | 50% | 80% | 95% | 99% |
 |---|---|---|---|---|
@@ -183,7 +185,7 @@ The row in bold still blocks somewhat too often. What the two corrections cost, 
 | Revenue, a few huge orders | 48.4% | 77.0% | 92.7% | 98.4% |
 | Harm in 1% of the traffic, action logged there at 2% | 18.0% | 48.8% | 75.9% | 95.3% |
 | 300 customers, the largest makes a quarter | 40.8% | 70.6% | 90.5% | 98.4% |
-| 300 customers, the largest makes 40% | 36.3% | 67.3% | 89.6% | 100.0% |
+| 300 customers, the largest makes 40% | 36.3% | 67.3% | 89.6% | not reached |
 
 Ordinary logs pay little, except the one in bold: costs with a few huge amounts. The correction could be left out for
 costs, but then 16.2% of the models that raise the costs of a small group to exactly the limit would be approved.
@@ -283,9 +285,10 @@ Approved, of 3,000 logs per row (`python benchmarks/group_rule.py --trials 3000 
 | Harmed: one of 20 small countries loses 14 points, 5 allowed | 97.6% | 88.4% | 95.1% | 0.8% |
 | **Harmed: one of 50 tiny countries loses 21 points, 5 allowed** | 95.1% | 82.3% | 91.3% | 88.6% |
 
-So a group that can be judged, or has at least 200 decisions, rarely hides harm well beyond its limit. **A tiny group
-still does**, as the last row shows. Sound models lose up to ten points of their approvals if there are many groups with
-a tight limit. In that case, use a longer log or name fewer groups.
+So harm of nearly three times the limit is rarely hidden in a group with at least 200 decisions. Harm of twice the limit
+still passed in 42% of the logs with small countries. **A tiny group hides much more**, as the last row shows. Sound
+models lose up to ten points of their approvals if there are many groups with a tight limit. In that case, use a longer
+log or name fewer groups.
 
 Every group that is not proven safe is named in the summary, on the command line and in the dashboard.
 
@@ -370,7 +373,8 @@ tests that traffic really is split as planned, with a sequential multinomial tes
 
 Limits in the policy are per decision. Live results are totals per user (or whatever `cluster` names), so
 the plan must state `decisions_per_unit`, and the limits are multiplied by it. If the project asks for approvals, a loss
-is multiplied by no more than the log shows: a larger number would allow more harm to each user than was agreed. A log
+is multiplied by no more than the log shows, and a required gain by no less. Another number would allow more harm to each
+user, or ask for less gain, than was agreed. A log
 without a column for users cannot show how often one user decides, so for a yes/no metric the plan must then say it even
 if every limit is 0. Once the split was
 wrong, the rollout can no longer advance or complete, because the bad units stay in the totals.
@@ -587,13 +591,15 @@ insertions and deletions, and also compares saved verdicts, reports, keys and ro
 events recorded. Rollout totals are recalculated from the recorded observations. It cannot detect
 someone who rewrites the whole database consistently: for that, copy the newest hash, which it prints, somewhere else.
 
-- **Secrets of keys** are only stored as a digest. The events hold a digest of that digest, so a swapped secret shows. The same holds for the sessions of people who sign in with a company account.
+- **Secrets of keys** are only stored as a digest. The events hold a digest of that digest, so a swapped secret shows.
+  The same holds for the sessions of people who sign in with a company account.
 - **Failed calls to the new model** are reported every few seconds, which is too often for an event each. Every
   decision of the rollout records their number so far. It can only grow, and a checksum covers what came since then.
   Whoever knows how that checksum is made can still lower the number to the last recorded one without being noticed.
 - **From an older database**, the upgrade to 2.10.0 records the secrets, the times of evaluations, the reported results
   and the failed calls as it finds them. It cannot say whether they had been edited before that.
-- Not covered: the error text of a failed evaluation, and the time of an approval.
+- **Not covered** is what decides nothing: the error text of a failed evaluation, the times of approvals, keys, projects,
+  policies and history entries, and what each router reported last.
 
 ## Approvals
 
@@ -619,9 +625,10 @@ A verdict says that the numbers are good enough. Whether to act on them can need
 - The setting is refused if too few people have a key of their own or have signed in to ever meet it. Demos are exempt,
   as they move no traffic.
 
-What it cannot stop: one person who holds two keys, an admin who calls the key of a program a person's, an admin who turns the setting off (the audit trail shows it), a
-model submitted to a project that asks for less, or someone who can write to the database file. On a computer
-without `HINDSIGHT_TOKEN` or company sign-in, every local user is an admin, so set a token first.
+What it cannot stop: one person who holds two keys, an admin who calls the key of a program a person's, an admin who
+turns the setting off (the audit trail shows it), a model submitted to a project that asks for less, or someone who can
+write to the database file. On a computer without `HINDSIGHT_TOKEN` or company sign-in, every local user is an admin, so
+set a token first.
 
 ## Saved policies
 

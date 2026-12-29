@@ -15,7 +15,7 @@ and say why you write to this person or place. Read the rules of a community bef
 >
 > Its newest part is a confidence bound for rare failures and very uneven costs. It is an approximation. In my
 > simulations it still fails in some cases with costs or revenue. Testers also found failures with yes/no results.
-> Version 2.10.0 repairs the ones they found, and there may be others. I have no proof, and no statistician has looked
+> Version 2.10.0 repairs nearly all that they found, and there may be others. I have no proof, and no statistician has looked
 > at it. I wrote the code with the help of an AI assistant, which is one more reason to ask a person who knows the
 > field.
 >

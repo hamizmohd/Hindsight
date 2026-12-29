@@ -37,9 +37,9 @@ All of these must be true. If one is not, please do not start. The result would 
 | New model | One row per decision, in the same order: the new model's probability for every action |
 | Policy | What the model must prove. Use the same goals and limits as in your A/B test |
 
-**Limits are shares, not percentages.** If your A/B test allows a loss of 1 percentage point, write `-0.01`, not `-1`. Write
-`direction = "decrease"` for everything that should go down, such as complaints. Hindsight refuses a yes/no limit that no
-model could miss, but not one that is only too generous.
+**Limits are shares, not percentages.** If your A/B test allows a loss of 1 percentage point, write `-0.01`, not `-1`.
+Write `direction = "decrease"` for everything that should go down, such as complaints. Hindsight refuses a yes/no limit
+that no model could miss, but not one that is only too generous.
 
 [The guide](../GUIDE.md#use-your-own-data) shows all three. Never include decisions made by the new model.
 **The log must hold only decisions that the new model did not learn from.** Otherwise even a harmful model can look good,
@@ -53,7 +53,8 @@ where you work.
 ## Week 1: check the log
 
 **Install.** Use version 2.10.0. Older versions [approve too often](../DESIGN.md#uncertainty) in hard cases, also with
-yes/no results. 2.10.0 repairs those that we know, except for some with costs or revenue. You need Python 3.11 or
+yes/no results. 2.10.0 repairs those that we know, except for some with costs or revenue, and one with
+yes/no results that is blocked in 6.8% of the logs instead of 5%. You need Python 3.11 or
 newer. In a new, empty folder:
 
 ```

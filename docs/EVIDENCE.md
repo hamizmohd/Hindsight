@@ -43,8 +43,9 @@ these logs, and a clearly better one still in 99.7%.
 Rare failures, a few huge costs, small groups and ranked lists are harder. In all, 98 cases were tried with the model
 exactly on the limit. In 90 of them, wrong approvals were not more frequent than 5%, beyond what chance explains. The
 other eight have costs or revenue that are larger, or differ more, under a rarely logged action than elsewhere: there,
-11% to 20% of the verdicts were wrong. Some sound models need more data, above all when a few costs are huge.
-[DESIGN.md](DESIGN.md#uncertainty) has both sides in numbers, and every result is saved in
+11% to 20% of the verdicts were wrong. Testers later found harder cases with yes/no results, which 2.9.0 approved in up
+to 28.7% of the logs. 2.10.0 repairs nearly all of them. Some sound models need more data, above all when a few costs
+are huge. [DESIGN.md](DESIGN.md#uncertainty) has both sides in numbers, and every result is saved in
 [benchmarks/results/](../benchmarks/results).
 
 ## Against textbook methods

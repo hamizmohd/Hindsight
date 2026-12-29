@@ -43,8 +43,8 @@ INTRO = """\
   <span class="only-first">Hindsight judges a new pricing, offer or ranking model from
   decisions you already logged, before any customer sees it. Then it watches the rollout.</span></p>
   <p class="only-first"><strong>Your log must fit:</strong> the old system must have made its
-  choices partly at random, and logged the probability of each choice. Without that, Hindsight
-  gives no verdict.</p>
+  choices partly at random, and logged the probability of each choice. Without that, no method
+  can say reliably what another model would have done.</p>
   <p data-only="#/rollouts/{stopped}"><strong>The harm in this rollout was added on
   purpose.</strong>
   The simulated customers did well in the first two steps. From the third step on, the new model
