@@ -1,7 +1,7 @@
 {
  "script": "choices_calibration.py",
- "version": "2.8.0",
- "code": "9fe8e29c85ba",
+ "version": "2.10.0",
+ "code": "8980064e0fb1",
  "trials": 500,
  "seed": 0,
  "results": [
@@ -11,7 +11,7 @@
    "true_gain": 0.07542590249315985,
    "bias": 0.00011431180697697207,
    "false_approval": 0.054,
-   "range_held_truth": 0.882,
+   "range_held_truth": 0.886,
    "power": 0.998,
    "refused": 0.002
   },
@@ -51,7 +51,7 @@
    "true_gain": 0.23816853346897543,
    "bias": -0.00126993157008879,
    "false_approval": 0.034,
-   "range_held_truth": 0.916,
+   "range_held_truth": 0.918,
    "power": 0.996,
    "refused": 0.004
   },

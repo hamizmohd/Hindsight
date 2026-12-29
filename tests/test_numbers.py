@@ -359,3 +359,145 @@ def test_the_design_guide_gives_the_measured_hard_cases():
     ):
         shares = " | ".join(f"{d[case][error.replace(' ', '_')]:.1%}" for d in (old, new))
         assert f"| {row} | {error} | {shares} |" in design
+
+
+def test_the_design_guide_gives_the_measured_cost_of_a_safer_bound():
+    design = page("docs/DESIGN.md")
+    first = {
+        "conversions, 20%": "Conversions, 20%",
+        "conversions, 20%, 10 decisions per user": "the same, 10 decisions per user",
+        "failures, 1%": "Failures, 1%",
+        "failures, 0.3%": "Failures, 0.3%",
+        "failures, 1%, only 10% of decisions change": "Failures, 1%, only a tenth of the "
+        "decisions change",
+        "failures, 1%, 20 decisions per user": "Failures, 1%, 20 decisions per user",
+        "shop, failures, very active users": "Failures, a few very active users*",
+        "cost, 30% of decisions, mild": "Costs, mild",
+        "cost, 5% of decisions, a few huge": "Costs, a few huge",
+        "shop, costs, very active users": "Costs, a few very active users*",
+        "shop, huge costs, some customers": "Costs, a few huge, only some customers get a rare "
+        "action*",
+        "shop, revenue, huge orders": "Revenue, a few huge orders*",
+        "shop, common conversions": "Conversions, common*",
+        "ranked lists, failures, 1%": "Ranked lists, failures, 1%",
+        "compare, conversions, 20%": "`compare`, conversions, 20%",
+        "compare, failures, 1%": "`compare`, failures, 1%",
+    }
+    saved = {r["model"]: r for r in measured("approval-cost-budget-1")["results"]}
+    assert set(saved) == set(first)
+    for model, row in first.items():
+        r = saved[model]
+        more = r["more_room"]
+        needs = (
+            "none"
+            if f"{more:.0%}" == "0%"
+            else f"{more:.0%}"
+            if more < 1
+            else f"{1 + more:.0f} times as much"
+        )
+        assert f"| {row} | {' | '.join(f'{a:.1%}' for a in r['approved'])} | {needs} |" in design
+    second = {
+        "conversions, 20%": "Conversions, 20%",
+        "failures, 1%": "Failures, 1%",
+        "failures, 1%, only 10% of decisions change": "Failures, 1%, only a tenth of the "
+        "decisions change",
+        "shop, failures, very active users": "Failures, a few very active users",
+        "cost, 30% of decisions, mild": "Costs, mild",
+        "cost, 5% of decisions, a few huge": "Costs, a few huge",
+        "shop, huge costs, some customers": "**Costs, a few huge, only some customers get a rare "
+        "action**",
+        "shop, costs, very active users": "Costs, a few very active users",
+        "shop, revenue, huge orders": "Revenue, a few huge orders",
+        "corner, logged 2%": "Harm in 1% of the traffic, action logged there at 2%",
+        "large customers, one makes a quarter": "300 customers, the largest makes a quarter",
+        "large customers, same action each time": "the same, and each gets the same action every "
+        "time",
+        "large customers, one makes 40%": "300 customers, the largest makes 40%",
+        "large customers, one makes 40%, other tastes, same action": "the same, other tastes, "
+        "same action every time",
+        "large customers, one makes 9%": "300 customers, the largest makes 9%",
+        "large customers, 3,000 of them": "3,000 customers, a few very large",
+    }
+    old, new = (
+        {r["model"]: r["approved"] for r in measured(f"approval-cost-{v}")["results"]}
+        for v in ("2.9.0", "2.10.0")
+    )
+    for model, row in second.items():
+        shares = [
+            f"{now:.1%}" if before < 1 else "not reached"
+            for before, now in zip(old[model], new[model], strict=True)
+        ]
+        assert f"| {row} | {' | '.join(shares)} |" in design
+
+
+def test_the_design_guide_gives_the_measured_rare_harm():
+    design = page("docs/DESIGN.md")
+    one, three = (measured(f"rare-harm-budget-{n}")["results"] for n in (1, 3))
+    rows = [(a, b) for a, b in zip(one, three, strict=True) if "approved" in a]
+    assert len(rows) == 4
+    for a, b in rows:
+        row = re.search(rf"\| {a['today']:.1%} and {a['new']:.1%} \| [\d.]+% \| (.*?) \|\s", design)
+        assert row, a
+        assert f"{row[0]}{b['approved']:.1%} |" in design
+        assert row[1] == f"{a['approved']:.1%}"
+
+
+def test_the_design_guide_gives_the_measured_forecasts():
+    design = page("docs/DESIGN.md")
+    old, new = (
+        {r["log"]: r["passed"] for r in measured(name)["results"]}
+        for name in ("check-forecast-before", "check-forecast")
+    )
+    rows = {
+        "cost, 30% of decisions, mild": "Costs, mild",
+        "cost, 5% of decisions, a few huge": "Costs, a few huge",
+        "cost, mild, 20 decisions per user": "Costs, mild, 20 decisions per user",
+    }
+    for log, now in new.items():
+        shares = " | ".join(f"{p:.1%}" for p in (*old[log], *now))
+        assert f"| {rows.get(log, log[0].upper() + log[1:])} | {shares} |" in design
+    tenth, huge = [p[0] for p in new.values()], new["cost, 5% of decisions, a few huge"]
+    others = [p for passed in new.values() if passed != huge for p in passed[1:]]
+    assert f"from {min(others):.1%} to {max(others):.1%} passed" in design
+    assert f"with a few huge costs only {huge[1]:.1%}" in design
+    assert min(tenth) == huge[0]
+    rare = [p[0] for log, p in new.items() if re.match(r"failures, (0\.5|1|2)%", log)]
+    assert f"and with rare failures {min(rare):.1%} to {max(rare):.1%}" in design
+    assert f"With a few huge costs, {huge[0]:.1%} passed instead of 80%" in design
+
+
+def test_the_design_guide_gives_the_other_measured_rates():
+    design = page("docs/DESIGN.md")
+    said = [r for r in measured("opinions")["results"] if "method" in r]
+    held = {(r["world"], r["method"]): r["coverage"] for r in said}
+    error = {(r["world"], r["method"]): r["rmse"] for r in said}
+    worlds = ("good overlap", "weak overlap")
+    for method, row in (("doubly_robust", "DR (decides)"), ("snips", "SNIPS"), ("ips", "IPS")):
+        errors = " | ".join(f"{error[w, method]:.4f}" for w in worlds)
+        ranges = ", ".join(f"{held[w, method]:.1%}" for w in worlds)
+        assert f"| {row} | {errors} | {ranges} |" in design
+
+    approved, blocked, *worse = measured("rechecks")["results"]
+    for r, row in ((approved, "ever wrongly approved"), (blocked, "ever wrongly blocked")):
+        assert f"| {row} | {r['here']:.1%} | {r['full_error']:.1%} |" in design
+    for r in worse:
+        points = f"{r['worse_by'] * 100:g} point{'s' if r['worse_by'] < 0.01 else ''}"
+        logs = "the first log" if r["after_logs"] == 1 else f"{r['after_logs']:g} logs"
+        assert f"| {points} | {r['blocked']:.0%} | {logs} |" in design
+
+    limit = next(r for r in measured("improve")["results"] if "at its limit" in r["scenario"])
+    told = f"Of {limit['suggested']} suggestions placed exactly at their limit"
+    assert told in design
+    assert f"the gate approved {limit['approved']:.1%}." in design
+
+    lists = measured("choices-lists-5000")
+    rates = {f"{r['false_approval']:.1%}" for r in lists["results"] if "broken" not in r["case"]}
+    assert len(rates) == 1
+    assert f"were approved in {rates.pop()} of {lists['trials']:,} logs" in design
+
+    many = measured("stress-5000")
+    common = next(r for r in many["results"] if r["case"] == "yes/no, common")
+    assert (
+        f"{common['approved']:.1%} approved and {common['blocked']:.1%} blocked in "
+        f"{many['trials']:,} logs" in design
+    )

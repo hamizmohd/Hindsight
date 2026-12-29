@@ -1,7 +1,7 @@
 {
  "script": "opinions_calibration.py",
- "version": "2.8.0",
- "code": "9fe8e29c85ba",
+ "version": "2.10.0",
+ "code": "8980064e0fb1",
  "trials": 1000,
  "seed": 9000,
  "results": [
@@ -10,7 +10,7 @@
    "method": "doubly_robust",
    "bias": -7.086327295974431e-05,
    "rmse": 0.002961089119594686,
-   "coverage": 0.905
+   "coverage": 0.907
   },
   {
    "world": "good overlap",
@@ -63,7 +63,7 @@
    "method": "doubly_robust",
    "bias": -0.0003160391618414892,
    "rmse": 0.01963261222454268,
-   "coverage": 0.933
+   "coverage": 0.946
   },
   {
    "world": "weak overlap",
@@ -116,7 +116,7 @@
    "method": "doubly_robust",
    "bias": -0.0010885909433521245,
    "rmse": 0.003044069601923462,
-   "coverage": 0.832
+   "coverage": 0.836
   },
   {
    "world": "wrong probabilities",

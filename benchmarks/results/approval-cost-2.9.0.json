@@ -377,10 +377,10 @@
   {
    "model": "large customers, each likes other models",
    "room": [
-    0.0361393778172839,
-    0.06940386287385676,
-    0.10524089677160715,
-    0.13930010834428297
+    0.040697206610015704,
+    0.07798264420698182,
+    0.12354477492002476,
+    0.21355799048786414
    ],
    "approved": [
     0.5,
@@ -395,6 +395,38 @@
    "room": [
     0.03118338908109116,
     0.06984490483117024,
+    Infinity,
+    Infinity
+   ],
+   "approved": [
+    0.5,
+    0.8,
+    1.0,
+    1.0
+   ],
+   "more_room": 0.0
+  },
+  {
+   "model": "large customers, other tastes, same action each time",
+   "room": [
+    0.06611127598421959,
+    0.172644802042347,
+    Infinity,
+    Infinity
+   ],
+   "approved": [
+    0.5,
+    0.8,
+    1.0,
+    1.0
+   ],
+   "more_room": 0.0
+  },
+  {
+   "model": "large customers, one makes 40%, other tastes, same action",
+   "room": [
+    0.09893124123465583,
+    0.3652948300351546,
     Infinity,
     Infinity
    ],
