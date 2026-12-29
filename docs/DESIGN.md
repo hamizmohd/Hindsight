@@ -82,7 +82,8 @@ model either. The same bound decides for groups, ranked lists, numbers, and the 
 **Very large customers.** If one customer makes a quarter of all decisions, the error is measured with a few values only,
 however long the log is. The factor *z* then has to be larger. It comes from a t distribution, and since 2.10.0 its
 degrees of freedom say how evenly the variance is spread over the customers (`freedom` in the same file), where it was
-always 199 before. With users of similar size nothing changes.
+always 199 before. With users of similar size nothing changes. If each customer always gets the same action, the customer
+as a whole is a single draw, and the count is about half as large.
 
 Measured with the model exactly at its limit, where at most 5% may be wrong
 (`python benchmarks/stress.py`, 2,000 logs per row, the same logs for both versions):
@@ -391,7 +392,9 @@ For a metric that should rise, that is a user whose successes all vanish. The bo
 How many events one user can have is not the average number of decisions. If 2% of the users make 50 decisions and the
 others one, the average is 2, but every second decision comes from a user with 50. The log tells how many decisions the
 user behind an average decision has (`busy` in `src/hindsight/skew.py`), and the bound allows for that many. A plan for
-twice as many decisions as the log shows doubles it.
+twice as many decisions as the log shows doubles it. In a ranked list with a result for each position, every position
+counts. **One very active user in the log can therefore make a sound rollout wait much longer.** The reason for the hold
+says so. If that user is a robot, take it out of the log and the rollout.
 
 In 3,000 rollouts per case with 1 such user in 300, 1,000 or 3,000, all exactly at the limit, at most 0.3% completed. Of
 four kinds of sound models all rollouts completed (`python benchmarks/rollout_repeats.py --trials 3000`).

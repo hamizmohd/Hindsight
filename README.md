@@ -1,8 +1,8 @@
 # Hindsight
 
 [![CI](https://github.com/hamizmohd/Hindsight/actions/workflows/ci.yml/badge.svg)](https://github.com/hamizmohd/Hindsight/actions/workflows/ci.yml)
-![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
-[![MIT licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue) [![MIT
+licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
 **Should the new model go live? Hindsight answers from decisions you already logged, before any customer sees it.**
 
@@ -46,7 +46,8 @@ The real improvement always fell inside the predicted interval. Measured with ve
 
 The real dashboard, recorded with simulated customers:
 
-[![A verdict: the cheaper language-model router is approved](docs/images/report.png)](https://hamizmohd.github.io/Hindsight/#/evaluations/2f31ebba488277f9e2cdfc6bc27546be)
+[![A verdict: the cheaper language-model router is
+approved](docs/images/report.png)](https://hamizmohd.github.io/Hindsight/#/evaluations/2f31ebba488277f9e2cdfc6bc27546be)
 
 ## Try it
 
@@ -57,7 +58,7 @@ python -m pip install https://github.com/hamizmohd/Hindsight/archive/refs/heads/
 python -m hindsight serve
 ```
 
-Open <http://localhost:8321> and take the tour: five short steps on simulated data. Ctrl+C stops it.
+Open <http://localhost:8321> and take the tour: five steps on simulated data. Ctrl+C stops it.
 Everything is saved in `hindsight.db`, in the folder you started it from. This code may be newer than the
 last [release](https://github.com/hamizmohd/Hindsight/releases). If your system says that its Python is "externally
 managed", use [an environment of its own](docs/GUIDE.md#install).
@@ -80,7 +81,7 @@ One row for each decision, with what was chosen, what came of it, and the propen
 |---|---|---|---|---|---|
 | d1 | u1 | bundle | 0.22 | 0.4 | 1 |
 
-**Propensity** is the probability with which your live system picked its action. Log it at the moment of decision.
+**Propensity** is the probability with which your live system picked its action. Log it with the decision.
 The system must sometimes try other actions, or no method can answer reliably.
 
 You also need the new model's probabilities for the same decisions, and a short policy file that says what it must
@@ -98,7 +99,8 @@ python -m hindsight check --logs demo/logs.csv --policy demo/policy.toml
 - **It can be wrong.** A model exactly at your limit was approved in 4.8% of 2,000 simulated logs that judged one
   candidate each, and in 1.2% with the default of three. In 90 of 98 harder cases, nearly all with one candidate per
   log, wrong approvals stayed within 5%. The other 8, all with costs or revenue, gave 11% to 20% wrong verdicts: the
-  amounts were larger, or varied more, under an action that the log rarely showed.
+  amounts were larger, or varied more, under an action that the log rarely showed. Harder yes/no cases found
+  later are nearly all repaired.
 - **Use decisions the model did not learn from.** Otherwise a harmful one can be approved.
 - **It judges only the groups you name.** Harm to a tiny group that the old system never explored can go unnoticed.
 - **It cannot see slow effects**, such as customers tiring of offers.
