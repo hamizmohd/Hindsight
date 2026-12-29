@@ -285,3 +285,77 @@ def test_the_design_guide_gives_the_measured_small_groups_and_large_customers():
     assert f"Now it is at most {now:.1%}, with one exception" in changes
     before, now = (max(worst["stress-corner"][i], worst["stress-costs"][i]) for i in (0, 1))
     assert f"up to {before:.1%} were approved before, and at most {now:.1%} now" in changes
+
+
+def test_the_design_guide_gives_the_measured_hard_cases():
+    design = page("docs/DESIGN.md")
+    old, new = (
+        {r["case"]: r for r in measured(name)["results"]}
+        for name in ("stress-before-2.8.0", "stress-2000")
+    )
+    for row, case, error in (
+        ("Rare failure, only a tenth of the decisions change", "part moves, 10%", "approved"),
+        (
+            "the same, towards an action the log rarely shows",
+            "part moves, 10%, rarer action",
+            "approved",
+        ),
+        (
+            "Very rare failure, and every weight is another one",
+            "shop, very rare failure",
+            "approved",
+        ),
+        (
+            "Failures of one user come together, 100 decisions each",
+            "users, 100 decisions",
+            "approved",
+        ),
+        ("Rare events that are counted", "count, rare", "approved"),
+        ("Costs with a few huge values", "money, cost, huge values", "approved"),
+        (
+            "the same, only some customers get a rare action",
+            "shop, huge costs, some customers",
+            "approved",
+        ),
+        ("Costs, a few very active users", "shop, costs, very active users", "approved"),
+        (
+            "More frequent costs just where the choice changes",
+            "part moves, larger costs there",
+            "approved",
+        ),
+        (
+            "Costs four times larger under a new action, 60 seen with it",
+            "shop, costs 4 times larger, some customers",
+            "approved",
+        ),
+        (
+            "**Costs that differ more under a new action, 360 seen**",
+            "unseen, wider costs, 360 seen",
+            "approved",
+        ),
+        (
+            "**Costs that are larger and differ more under a new action, 100 seen**",
+            "unseen, larger costs with the new action",
+            "approved",
+        ),
+        (
+            "**the same, 10 seen, only a tenth of the decisions change**",
+            "unseen, larger costs, part moves",
+            "approved",
+        ),
+        (
+            "**Revenue that differs more under a new action, 20 orders seen**",
+            "unseen, wider revenue",
+            "blocked",
+        ),
+        ("Revenue with a few huge values", "money, revenue, huge values", "blocked"),
+        ("20 groups with rare conversions", "groups, 20 rare conversions", "blocked"),
+        ("`compare`, rare failures", "pair, rare", "wrong winner"),
+        (
+            "Ranked lists, rare failure, few lists change",
+            "lists, rare, part moves",
+            "approved",
+        ),
+    ):
+        shares = " | ".join(f"{d[case][error.replace(' ', '_')]:.1%}" for d in (old, new))
+        assert f"| {row} | {error} | {shares} |" in design

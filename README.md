@@ -98,7 +98,7 @@ python -m hindsight check --logs demo/logs.csv --policy demo/policy.toml
 - **An approval means "safe enough to start a gradual rollout"**, not "skip the A/B test".
 - **It can be wrong.** A model exactly at your limit was approved in 4.8% of 2,000 simulated logs that judged one
   candidate each, and in 1.2% with the default of three. In 90 of 98 harder cases, nearly all with one candidate per
-  log, wrong approvals stayed within 5%. The other 8, all with costs or revenue, gave 11% to 20% wrong verdicts: the
+  log, wrong approvals stayed within 5%. The other 8, all with costs or revenue, gave 8% to 20% wrong verdicts: the
   amounts were larger, or varied more, under an action that the log rarely showed. Harder yes/no cases found
   later are nearly all repaired.
 - **Use decisions the model did not learn from.** Otherwise a harmful one can be approved.

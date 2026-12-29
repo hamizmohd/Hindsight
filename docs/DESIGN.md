@@ -91,23 +91,23 @@ Measured with the model exactly at its limit, where at most 5% may be wrong
 | Situation | Error | 2.8.0 | now |
 |---|---|---|---|
 | Rare failure, only a tenth of the decisions change | approved | 9.1% | 1.9% |
-| the same, towards an action the log rarely shows | approved | 13.2% | 2.9% |
+| the same, towards an action the log rarely shows | approved | 13.2% | 2.8% |
 | Very rare failure, and every weight is another one | approved | 18.8% | 0.0% |
-| Failures of one user come together, 100 decisions each | approved | 10.8% | 1.9% |
+| Failures of one user come together, 100 decisions each | approved | 10.8% | 1.8% |
 | Rare events that are counted | approved | 10.1% | 2.5% |
 | Costs with a few huge values | approved | 19.4% | 0.1% |
 | the same, only some customers get a rare action | approved | 32.6% | 0.0% |
 | Costs, a few very active users | approved | 17.0% | 0.0% |
 | More frequent costs just where the choice changes | approved | 26.8% | 0.1% |
-| Costs four times larger under a new action, 60 seen with it | approved | 18.9% | 2.5% |
-| **Costs that differ more under a new action, 360 seen** | approved | 15.7% | 10.7% |
-| **Costs that are larger and differ more under a new action, 100 seen** | approved | 17.4% | 10.3% |
-| **the same, 10 seen, only a tenth of the decisions change** | approved | 32.8% | 21.8% |
-| **Revenue that differs more under a new action, 20 orders seen** | blocked | 39.8% | 16.4% |
+| Costs four times larger under a new action, 60 seen with it | approved | 18.9% | 1.6% |
+| **Costs that differ more under a new action, 360 seen** | approved | 15.7% | 9.3% |
+| **Costs that are larger and differ more under a new action, 100 seen** | approved | 17.4% | 9.4% |
+| **the same, 10 seen, only a tenth of the decisions change** | approved | 32.8% | 21.2% |
+| **Revenue that differs more under a new action, 20 orders seen** | blocked | 39.8% | 15.8% |
 | Revenue with a few huge values | blocked | 20.2% | 0.1% |
 | 20 groups with rare conversions | blocked | 50.5% | 0.0% |
 | `compare`, rare failures | wrong winner | 6.7% | 1.9% |
-| Ranked lists, rare failure, few lists change | approved | 14.5% | 2.5% |
+| Ranked lists, rare failure, few lists change | approved | 14.5% | 1.4% |
 
 The rows in bold break the promise. They belong to eight of the 98 cases, all of one kind, which is explained under
 [Known limits](#known-limits). In the other 90, no wrong approval was more frequent than 5% beyond chance. Common yes/no
@@ -707,7 +707,7 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   propensity 1 are always caught. Log honest propensities.
 - **Costs or revenue that are larger, or differ more, under a new action than elsewhere.** If that action was rarely
   logged, a lucky log shows none of its largest amounts, and little hints at them. In the eight cases measured, up to
-  about 360 amounts were seen under the new action, and a model exactly at its limit was judged wrongly in 11% to 20% of
+  about 360 amounts were seen under the new action, and a model exactly at its limit was judged wrongly in 8% to 20% of
   5,000 logs instead of 5%: approved for costs, blocked for revenue. Log such an action more often before you judge it,
   or set a stricter limit for the metric.
   The report warns if the actions that the new model prefers have fewer than 500 amounts each and get at least a tenth
