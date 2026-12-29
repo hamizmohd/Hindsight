@@ -43,7 +43,10 @@ def approved(
     report["policy"] = {"columns": {"cluster": cluster}}
     report["diagnostics"] = {"decisions": 5000, "independent_units": 1000}
     # This run looks like one of a server, which would hold it. Otherwise a real one closes it.
-    with patch("hindsight.database._OnlyServer.alive", return_value=True):
+    with (
+        patch("hindsight.database._OnlyServer.alive", return_value=True),
+        patch("hindsight.postgres._Presence.alive", return_value=True),
+    ):
         run = store.begin(
             origin=origin,
             name=name,
@@ -91,9 +94,16 @@ def start(client, store, **kw):
 
 def test_a_server_that_looks_for_lost_runs_leaves_those_of_these_tests_alone(tmp_path, monkeypatch):
     # It looks every 5 seconds, and now and then that was just between the two halves of `approved`.
+    finish = Store.finish
+
+    def later(*args):
+        time.sleep(0.1)
+        finish(*args)
+
+    monkeypatch.setattr(Store, "finish", later)
     monkeypatch.setattr("hindsight.api.WATCH_SECONDS", 0.001)
     with TestClient(create_app(tmp_path / "r.db"), base_url=BASE):
-        for each in range(30):
+        for each in range(5):
             approved(Store(tmp_path / "r.db"), name=f"m{each}")
 
 
