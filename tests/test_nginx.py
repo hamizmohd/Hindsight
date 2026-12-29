@@ -12,7 +12,8 @@ from pathlib import Path
 
 import httpx
 import pytest
-from test_proxy import Fixed, Model, free, running
+from ports import reserved_port
+from test_proxy import Fixed, Model, running
 from test_rollout_api import PLAN, approved, arm
 from test_route_command import USERS, until
 
@@ -47,10 +48,35 @@ def end(process, seconds=20):
     raise AssertionError(f"nginx did not stop within {seconds} seconds and was killed")
 
 
+def test_offline_port_stays_reserved(offline_port):
+    with socket.socket() as other, pytest.raises(OSError):
+        other.bind(("127.0.0.1", offline_port))
+
+
 @contextmanager
 def nginx(folder, old, new, decides):
     """The settings as we ship them. Only the addresses change."""
-    port, second, text = free(), free(), SETTINGS.read_text(encoding="utf-8")
+    with reserved_port() as port, reserved_port() as second:
+        command = configure_nginx(folder, old, new, decides, port, second)
+    # nginx -t binds the listener ports too. Release both together before checking.
+    checked = subprocess.run([*command, "-t"], capture_output=True, text=True, timeout=30)
+    assert checked.returncode == 0 and "[warn]" not in checked.stderr, checked.stderr
+    process = subprocess.Popen(command, stderr=subprocess.DEVNULL)
+
+    def listens():
+        with socket.socket() as s:
+            return s.connect_ex(("127.0.0.1", port)) == 0
+
+    try:
+        assert until(listens), (folder / "logs/error.log").read_text()
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as visitor:
+            yield visitor
+    finally:
+        end(process)
+
+
+def configure_nginx(folder, old, new, decides, port, second):
+    text = SETTINGS.read_text(encoding="utf-8")
     for given, here in {
         "127.0.0.1:8323": f"127.0.0.1:{second}",
         "10.0.0.5:9000": f"127.0.0.1:{old}",
@@ -68,21 +94,7 @@ def nginx(folder, old, new, decides):
         f"events {{}}\nhttp {{\naccess_log off;\n{places}include hindsight.conf;\n}}\n",
         encoding="utf-8",
     )
-    command = [str(NGINX), "-p", f"{folder.as_posix()}/", "-c", "nginx.conf"]
-    checked = subprocess.run([*command, "-t"], capture_output=True, text=True, timeout=30)
-    assert checked.returncode == 0 and "[warn]" not in checked.stderr, checked.stderr
-    process = subprocess.Popen(command, stderr=subprocess.DEVNULL)
-
-    def listens():
-        with socket.socket() as s:
-            return s.connect_ex(("127.0.0.1", port)) == 0
-
-    try:
-        assert until(listens), (folder / "logs/error.log").read_text()
-        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as visitor:
-            yield visitor
-    finally:
-        end(process)
+    return [str(NGINX), "-p", f"{folder.as_posix()}/", "-c", "nginx.conf"]
 
 
 @pytest.fixture
@@ -138,7 +150,7 @@ def test_a_models_errors_and_redirects_reach_the_visitor(world):
 
 
 @needs_nginx
-def test_without_a_decision_everyone_gets_the_current_model(tmp_path):
+def test_without_a_decision_everyone_gets_the_current_model(tmp_path, offline_port):
     async def fails(scope, receive, send):
         status = int(dict(scope["headers"]).get(b"x-status", b"500"))
         claim = [(b"x-hindsight-arm", b"candidate"), (b"x-hindsight-counts", b"yes")]
@@ -149,7 +161,7 @@ def test_without_a_decision_everyone_gets_the_current_model(tmp_path):
     silent = socket.create_server(("127.0.0.1", 0))  # takes the question and never answers
     with running(old) as a, running(new) as b, running(fails) as broken, silent:
         for name, port in {
-            "down": free(),
+            "down": offline_port,
             "silent": silent.getsockname()[1],
             "broken": broken,
         }.items():
@@ -166,12 +178,12 @@ def test_without_a_decision_everyone_gets_the_current_model(tmp_path):
 
 
 @needs_nginx
-def test_when_the_new_model_is_down_the_current_one_answers(tmp_path):
+def test_when_the_new_model_is_down_the_current_one_answers(tmp_path, offline_port):
     old, router = Model(b"old"), Fixed()
     with (
         running(old) as a,
         running(Decider(router, header="X-User-Id")) as c,
-        nginx(tmp_path, a, free(), c) as visitor,
+        nginx(tmp_path, a, offline_port, c) as visitor,
     ):
         for n in range(3):
             path, body = f"/a%2Fb/%20c?q=%C3%A9&n={n}", os.urandom(300_000)
@@ -190,13 +202,13 @@ def test_when_the_new_model_is_down_the_current_one_answers(tmp_path):
 
 
 @needs_nginx
-def test_visitors_are_served_when_nobody_hears_of_the_fallback(tmp_path):
+def test_visitors_are_served_when_nobody_hears_of_the_fallback(tmp_path, offline_port):
     router = Fixed()
     router.fell_back = lambda: 1 / 0  # the server then answers 500
     with (
         running(Model(b"old")) as a,
         running(Decider(router, header="X-User-Id")) as c,
-        nginx(tmp_path, a, free(), c) as visitor,
+        nginx(tmp_path, a, offline_port, c) as visitor,
     ):
         assert visitor.get("/", headers=user("new-1")).content == b"old"
 
@@ -210,7 +222,7 @@ def test_visitors_cannot_invent_a_fallback(world):
 
 
 @needs_nginx
-def test_a_dead_new_model_behind_nginx_stops_the_rollout_from_going_on(tmp_path):
+def test_a_dead_new_model_behind_nginx_stops_the_rollout_from_going_on(tmp_path, offline_port):
     store = Store(tmp_path / "a.db")
     rollout = service.start_rollout(store, approved(store), {**PLAN, "stages": [0.5]}, "ana")["id"]
     key = create_key(store, "nginx", "router", "cli")["secret"]
@@ -219,7 +231,7 @@ def test_a_dead_new_model_behind_nginx_stops_the_rollout_from_going_on(tmp_path)
         running(create_app(tmp_path / "a.db", token="t" * 32)) as hindsight,
         Router(f"http://127.0.0.1:{hindsight}", rollout, key=key, refresh=0.2) as router,
         running(Decider(router, header="X-User-Id")) as c,
-        nginx(tmp_path, a, free(), c) as visitor,
+        nginx(tmp_path, a, offline_port, c) as visitor,
     ):
         assert {visitor.get("/", headers=user(u)).content for u in USERS} == {b"old"}
         sent = sum(assign(u, rollout, 0.5) == "candidate" for u in USERS)
@@ -236,7 +248,7 @@ def test_a_dead_new_model_behind_nginx_stops_the_rollout_from_going_on(tmp_path)
 
 @needs_nginx
 @pytest.mark.parametrize("dead", [True, False])
-def test_results_that_are_quicker_than_nginx_wait_for_it(tmp_path, monkeypatch, dead):
+def test_results_that_are_quicker_than_nginx_wait_for_it(tmp_path, monkeypatch, dead, offline_port):
     """nginx says nothing about a request that arrived, so only silence can show that it did."""
     monkeypatch.setattr("hindsight.proxy.SILENCE", 3.0)
     store = Store(tmp_path / "a.db")
@@ -248,7 +260,7 @@ def test_results_that_are_quicker_than_nginx_wait_for_it(tmp_path, monkeypatch, 
         running(create_app(tmp_path / "a.db", token="t" * 32)) as hindsight,
         Router(f"http://127.0.0.1:{hindsight}", rollout, key=key, refresh=0.2) as router,
         running(Decider(router, header="X-User-Id")) as c,
-        nginx(tmp_path, a, free() if dead else b, c) as visitor,
+        nginx(tmp_path, a, offline_port if dead else b, c) as visitor,
     ):
         begun = time.monotonic()
         for user_id in USERS:
@@ -271,7 +283,7 @@ def test_results_that_are_quicker_than_nginx_wait_for_it(tmp_path, monkeypatch, 
 
 
 @needs_nginx
-def test_a_streamed_answer_is_not_held_back_by_the_fallback(tmp_path):
+def test_a_streamed_answer_is_not_held_back_by_the_fallback(tmp_path, offline_port):
     done = threading.Event()
 
     async def streams(scope, receive, send):
@@ -286,7 +298,7 @@ def test_a_streamed_answer_is_not_held_back_by_the_fallback(tmp_path):
     with (
         running(streams) as a,
         running(Decider(Fixed(), header="X-User-Id")) as c,
-        nginx(tmp_path, a, free(), c) as visitor,
+        nginx(tmp_path, a, offline_port, c) as visitor,
     ):
         with visitor.stream("GET", "/", headers=user("new-1")) as answer:
             assert next(answer.iter_raw()) == b"first"  # before the model has finished
@@ -295,7 +307,7 @@ def test_a_streamed_answer_is_not_held_back_by_the_fallback(tmp_path):
 
 @needs_nginx
 @pytest.mark.parametrize("down", [False, True])
-def test_websockets_reach_their_model(tmp_path, down):
+def test_websockets_reach_their_model(tmp_path, down, offline_port):
     met = []
     with socket.create_server(("127.0.0.1", 0)) as new:
 
@@ -309,7 +321,7 @@ def test_websockets_reach_their_model(tmp_path, down):
                 )
                 met.append(conn.recv(100))
 
-        ports = [free(), new.getsockname()[1]]
+        ports = [offline_port, new.getsockname()[1]]
         thread = threading.Thread(target=talk, daemon=True)
         thread.start()
         with (

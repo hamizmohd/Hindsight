@@ -2,7 +2,7 @@
 
 import pytest
 from test_fallbacks import A, B, begin, give, say, view, visit
-from test_proxy import Model, free, running
+from test_proxy import Model, running
 from test_rollout_api import arm
 
 from hindsight import following, service
@@ -75,7 +75,7 @@ def test_pending_requests_are_unknown(store):
 
 
 @pytest.mark.parametrize("stages", [[0.5, 0.6], [0.5]])
-def test_a_real_router_that_reports_rarely_is_waited_for(tmp_path, store, stages):
+def test_a_real_router_that_reports_rarely_is_waited_for(tmp_path, store, stages, offline_port):
     rollout = begin(store, stages=stages)
     key = create_key(store, "edge", "router", "cli")["secret"]
     with (
@@ -86,7 +86,7 @@ def test_a_real_router_that_reports_rarely_is_waited_for(tmp_path, store, stages
             Proxy(
                 router,
                 control=f"http://127.0.0.1:{old}",
-                candidate=f"http://127.0.0.1:{free()}",
+                candidate=f"http://127.0.0.1:{offline_port}",
                 header="X-User",
             )
         ) as port,

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 from tamper import edit
-from test_proxy import Model, free, running
+from test_proxy import Model, running
 from test_rollout_api import PLAN, approved, arm
 from test_route_command import USERS, until
 from test_store import BEFORE_KINDS
@@ -50,7 +50,7 @@ def visit(port):
 
 
 @pytest.mark.parametrize("stages", [[0.5, 0.6], [0.5]])
-def test_a_dead_new_model_never_advances_or_completes(tmp_path, store, stages):
+def test_a_dead_new_model_never_advances_or_completes(tmp_path, store, stages, offline_port):
     """Every visitor is answered by the current model, and the results look excellent."""
     rollout = begin(store, stages=stages)
     key = create_key(store, "edge", "router", "cli")["secret"]
@@ -62,7 +62,7 @@ def test_a_dead_new_model_never_advances_or_completes(tmp_path, store, stages):
             Proxy(
                 router,
                 control=f"http://127.0.0.1:{old}",
-                candidate=f"http://127.0.0.1:{free()}",
+                candidate=f"http://127.0.0.1:{offline_port}",
                 header="X-User",
             )
         ) as port,
