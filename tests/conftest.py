@@ -6,6 +6,7 @@ for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
 
 import pytest
+from ports import reserved_port
 
 import hindsight.cli
 import hindsight.database
@@ -89,3 +90,10 @@ def make_policy():
         )
 
     return build
+
+
+@pytest.fixture
+def offline_port():
+    # If nginx takes the absent decider's port, it sends decision requests to itself.
+    with reserved_port() as port:
+        yield port

@@ -252,10 +252,10 @@ def free():
         return taken.getsockname()[1]
 
 
-def test_when_a_model_is_down():
+def test_when_a_model_is_down(offline_port):
     old = Model(b"old")
     with running(old) as a:
-        down = f"http://127.0.0.1:{free()}"
+        down = f"http://127.0.0.1:{offline_port}"
         there = f"http://127.0.0.1:{a}"
         with running(Proxy(router := Fixed(), control=there, candidate=down, cookie="uid")) as port:
             # The current model answers, once, but the request still counts for the new one.
@@ -330,7 +330,9 @@ def test_it_is_known_at_once_whether_the_new_model_was_reached():
     assert (router.reached, router.fallbacks) == (1, 0)
 
 
-def test_who_leaves_while_the_new_model_does_not_answer_the_door_did_not_reach_it(monkeypatch):
+def test_who_leaves_while_the_new_model_does_not_answer_the_door_did_not_reach_it(
+    monkeypatch, offline_port
+):
     """Otherwise a dead machine looks fine wherever visitors have little patience."""
     router, trying = Fixed(), threading.Event()
 
@@ -339,7 +341,7 @@ def test_who_leaves_while_the_new_model_does_not_answer_the_door_did_not_reach_i
         await asyncio.sleep(60)
 
     monkeypatch.setattr("hindsight.upstream.Client._open", nobody)
-    down = f"http://127.0.0.1:{free()}"
+    down = f"http://127.0.0.1:{offline_port}"
     with running(Proxy(router, control=down, candidate=down, cookie="u")) as port:
         link = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
         link.request("GET", "/", headers={"Cookie": "u=new"})

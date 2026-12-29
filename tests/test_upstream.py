@@ -8,7 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 import pytest
-from test_proxy import Fixed, Model, ask, free, running
+from ports import reserved_port
+from test_proxy import Fixed, Model, ask, running
 
 from hindsight import upstream
 from hindsight.proxy import Proxy
@@ -41,11 +42,16 @@ def scripted(*turns):
 
 @contextmanager
 def front(new, old=None, **kw):
-    app = Proxy(
-        Fixed(), candidate=new, control=old or f"http://127.0.0.1:{free()}", header="X-User", **kw
-    )
-    with running(app) as port:
-        yield port
+    with reserved_port() as offline:
+        app = Proxy(
+            Fixed(),
+            candidate=new,
+            control=old or f"http://127.0.0.1:{offline}",
+            header="X-User",
+            **kw,
+        )
+        with running(app) as port:
+            yield port
 
 
 def head(link):
