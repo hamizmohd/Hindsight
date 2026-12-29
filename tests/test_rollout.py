@@ -380,6 +380,27 @@ def test_a_user_who_fails_every_time_may_not_have_been_seen_yet():
     assert decide(PLAN, failed, history).action is Action.COMPLETE
 
 
+def test_a_user_who_loses_every_success_may_not_have_been_seen_yet():
+    # Nearly all of 20 decisions succeed. With the new model 1 user in 1,000 loses all of them,
+    # which is just the limit. At a last step of 5%, 2,700 users of the new model may show none.
+    plan = RolloutPlan(stages=(0.01, 0.05))
+    solved = (LiveMetric("solved", 1.0, -0.02, 20.0),)
+
+    def users(n, lacking, none=0):
+        full = n - lacking - none
+        return ArmTotals(n, (20 * full + 19 * lacking,), (400 * full + 361 * lacking,))
+
+    history = [
+        StageTotals(0.01, users(500, 2), users(49_500, 198)),
+        StageTotals(0.05, users(2_700, 11), users(91_300, 365)),
+    ]
+    decision = decide(plan, solved, history)
+    assert decision.action is Action.HOLD
+    assert decision.metrics[0].outcome == "uncertain"
+    history[-1] = StageTotals(0.05, users(60_500, 242, 6), users(1_189_500, 4_758))
+    assert decide(plan, solved, history).action is Action.COMPLETE
+
+
 def test_repeated_failures_at_the_limit_rarely_complete():
     failed, wrong = (LiveMetric("failed", -1.0, -0.02, 20.0),), 0
     for seed in range(60):

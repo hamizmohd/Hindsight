@@ -24,7 +24,18 @@ from .opinions import Opinions, OpinionSums
 from .quantiles import t_ppf
 from .segments import Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
-from .skew import ORDER, Skew, Weights, clumping, excess, freedom, margin, outcome_skew, powers
+from .skew import (
+    ORDER,
+    Skew,
+    Weights,
+    busy,
+    clumping,
+    excess,
+    freedom,
+    margin,
+    outcome_skew,
+    powers,
+)
 
 HIST_EDGES = np.array([0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100])
 CELLS = 1 << 14  # groups of whole units, fine enough to show how skewed the weights are
@@ -65,6 +76,7 @@ class Diagnostics:
     unsupported_actions: tuple[str, ...]
     miscalibrated_actions: tuple[tuple[str, float], ...]  # action, observed/expected frequency
     weight_histogram: tuple[int, ...]
+    busy_unit: float  # decisions of the unit behind an average decision, see skew.py
 
 
 @dataclass(frozen=True)
@@ -275,7 +287,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         max_weight = max(max_weight, float(w.max()))
         histogram += np.bincount(np.searchsorted(HIST_EDGES, w, "right"), minlength=len(histogram))
 
-    used = count > 0
+    used, busy_unit = count > 0, busy(count)
     if used.sum() < 2:
         raise ContractError("All decisions fall in one cluster, so uncertainty cannot be measured")
     count, weight = count[used], weight[used]
@@ -368,6 +380,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
                 source.actions, inverse, n_loo, taken, n, policy.evidence
             ),
             weight_histogram=tuple(int(v) for v in histogram),
+            busy_unit=busy_unit,
         ),
     )
 

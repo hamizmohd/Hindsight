@@ -3,9 +3,11 @@
 python benchmarks/rollout_repeats.py --trials 3000 --json benchmarks/results/rollout-repeats.json
 
 A user who meets 20 decisions can fail 20 times, and while the rollout is small nobody may have met
-such a user yet. Every rollout goes through ``decide``: 1,000 users arrive, it looks, and the share
-of the new model grows when it says so. The first cases are exactly at their limit, so every
-completion is wrong. The others are sound models, and show how much longer they have to wait.
+such a user yet. The same holds for one whose successes all vanish, and for the few users who decide
+far more often than the others. Every rollout goes through ``decide``: 1,000 users arrive, it
+looks, and the share of the new model grows when it says so. The first cases are exactly at their
+limit, so every completion is wrong. The others are sound models, and show how much longer they
+have to wait.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from saving import save
 from hindsight.rollout import Action, ArmTotals, LiveMetric, RolloutPlan, StageTotals, decide
 
 PLAN = RolloutPlan()
+SHORT, SHORTEST = RolloutPlan(stages=(0.01, 0.05, 0.25)), RolloutPlan(stages=(0.01, 0.05))
 BATCH = 1000  # users per look, both arms together
 LOOKS = 150
 CHUNK = 25  # rollouts per job
@@ -41,6 +44,18 @@ class World:
     once: float = 0.0  # share of all users who fail once, whichever model they have
     each: float = 0.0  # chance of a failure in every decision, whichever model
     room: float = 0.0  # how far the limit is beyond the truth, per user
+    rises: bool = False  # successes are counted: whoever fails lacks one
+    busy: float = 0.0  # share of users who have many decisions, while the others have one
+    many: int = 0  # how many those have. The users who fail again and again are among them
+    plan: RolloutPlan = PLAN
+
+    @property
+    def most(self) -> float:
+        """What a log says of the busy users, see `busy` in skew.py."""
+        if not self.busy:
+            return float(self.decisions)
+        size, square = 1 + self.busy * (self.many - 1), 1 + self.busy * (self.many**2 - 1)
+        return square / size
 
     def users(self, rng: np.random.Generator, n: int, new: bool) -> NDArray[np.float64]:
         """Users, failures and their squares."""
@@ -48,10 +63,16 @@ class World:
         often = rng.binomial(n, self.harmed) if new else 0
         total, square = once + often * self.times, once + often * self.times**2
         if self.each:
-            how_many = np.bincount(rng.binomial(self.decisions, self.each, n))
+            size = self.decisions
+            if self.busy:
+                size = np.where(rng.random(n) < self.busy, self.many, self.decisions)
+            how_many = np.bincount(rng.binomial(size, self.each, n))
             values = np.arange(len(how_many))
             total += int(how_many @ values)
             square += int(how_many @ values**2)
+        if self.rises:  # from the number of failures to that of successes
+            square = n * self.decisions**2 - 2 * self.decisions * total + square
+            total = n * self.decisions - total
         return np.array([n, total, square], dtype=float)
 
 
@@ -67,27 +88,48 @@ AT_LIMIT = {
     "1 user in 1,000 fails 40 times, 20 on average": World(20, 0.001, 40, 0.004),
     "1 user in 1,000 fails 20 times, 5% of all once": World(20, 0.001, 20, 0.05),
     "one decision per user, 1 user in 1,000 fails": World(1, 0.001, 1, 0.004),
+    "1 user in 1,000 loses 20 of 20 successes": World(20, 0.001, 20, 0.004, rises=True),
+    "the same, last step 25%": World(20, 0.001, 20, 0.004, rises=True, plan=SHORT),
+    "the same, last step 5%": World(20, 0.001, 20, 0.004, rises=True, plan=SHORTEST),
+    "1 user in 3,000 loses 20 of 20, last step 5%": World(
+        20, 1 / 3000, 20, 0.004, rises=True, plan=SHORTEST
+    ),
+    "5% have 20 decisions, 1 user in 1,000 fails always": World(
+        1, 0.001, 20, 0.004, busy=0.05, many=20
+    ),
+    "2% have 50 decisions, 1 user in 1,000 fails always": World(
+        1, 0.001, 50, 0.004, busy=0.02, many=50
+    ),
+    "1% have 200 decisions, 1 user in 1,000 fails always": World(
+        1, 0.001, 200, 0.004, busy=0.01, many=200
+    ),
 }
 SOUND = {
     "one decision, 1% fail, limit 0.5 points": World(1, each=0.01, room=0.005),
     "3 decisions, 5% fail, limit 1 point": World(3, each=0.05, room=0.03),
     "5 decisions, 0.5% fail, limit 0.3 points": World(5, each=0.005, room=0.015),
     "20 decisions, 1% fail, limit 0.5 points": World(20, each=0.01, room=0.1),
+    "3 decisions, 20% buy, limit 2 points": World(3, each=0.8, room=0.06, rises=True),
+    "20 decisions, 99% succeed, limit 0.5 points": World(20, each=0.01, room=0.1, rises=True),
+    "2% have 50 decisions, 1% fail, limit 0.5 points": World(
+        1, each=0.01, room=0.0099, busy=0.02, many=50
+    ),
 }
 
 
 def rollout(world: World, rng: np.random.Generator) -> tuple[str, int]:
     """How it ended, and after how many looks."""
     limit = -world.harmed * world.times - world.room
-    failed = (LiveMetric("failed", -1.0, limit, float(world.decisions)),)
+    sign = 1.0 if world.rises else -1.0
+    metric = (LiveMetric("result", sign, limit, world.most),)
     arms, history, stage = np.zeros((2, 3)), [], 0
     for look in range(LOOKS):
-        new = int(rng.binomial(BATCH, PLAN.stages[stage]))
+        new = int(rng.binomial(BATCH, world.plan.stages[stage]))
         arms[0] += world.users(rng, new, new=True)
         arms[1] += world.users(rng, BATCH - new, new=False)
         totals = [ArmTotals(int(n), (t,), (s,)) for n, t, s in arms.tolist()]
-        history = [*history[:stage], StageTotals(PLAN.stages[stage], *totals)]
-        action = decide(PLAN, failed, history).action
+        history = [*history[:stage], StageTotals(world.plan.stages[stage], *totals)]
+        action = decide(world.plan, metric, history).action
         if action in (Action.COMPLETE, Action.ROLLBACK):
             return action.value, look + 1
         if action is Action.ADVANCE:

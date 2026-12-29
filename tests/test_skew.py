@@ -14,7 +14,16 @@ from stress import UP, Corner, Lists, Numbers, Pair, Single, count, money, yes
 from hindsight.config import Metric, ReleasePolicy, Segments, Statistics
 from hindsight.data import ArraySource, Batch, hash_ints
 from hindsight.engine import estimate
-from hindsight.skew import clumping, excess, freedom, margin, outcome_skew, powers, weight_skew
+from hindsight.skew import (
+    busy,
+    clumping,
+    excess,
+    freedom,
+    margin,
+    outcome_skew,
+    powers,
+    weight_skew,
+)
 from hindsight.weighted import Accumulator
 
 LOGS = 120
@@ -163,6 +172,20 @@ def test_a_few_huge_customers_leave_little_to_measure_the_error_with(weighted):
         assert least < (m.estimate - m.low) / usual < most
     for g in uneven.segments:  # one group that holds everybody
         assert g.metrics[0].low == pytest.approx(uneven.metrics[0].dr.low)
+
+
+def test_how_many_decisions_a_busy_user_has():
+    rng = np.random.default_rng(0)
+
+    def seen(sizes):
+        return busy(np.bincount(rng.integers(200, size=len(sizes)), sizes, 200))
+
+    assert seen(np.ones(50_000)) == pytest.approx(1, abs=0.3)
+    assert seen(np.full(5_000, 20)) == pytest.approx(20, rel=0.3)
+    # 2% have 50 decisions and the others one. The average is 2, and half of all decisions are
+    # made by users who have 50.
+    assert seen(np.where(np.arange(20_000) % 50, 1, 50)) == pytest.approx(25.7, rel=0.3)
+    assert busy(np.zeros(200)) == 1
 
 
 def test_how_many_values_the_error_is_measured_with():

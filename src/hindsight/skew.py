@@ -75,6 +75,18 @@ def freedom(count: Float, together: float) -> float:
     return min(max(shared, 1.0), max(1 / square, 1.0), len(count) - 1.0)
 
 
+def busy(count: Float) -> float:
+    """How many decisions the user behind an average decision has, from the decisions per bucket.
+
+    That is the sum of squares over the users, divided by the sum. Users fall into buckets by
+    chance, so the squares of the buckets hold it, on top of the square of the average bucket.
+    """
+    n, buckets = float(count.sum()), len(count)
+    if n <= 0 or buckets < 2:
+        return 1.0
+    return max(1.0, float(((count - n / buckets) ** 2).sum()) / n * buckets / (buckets - 1))
+
+
 def powers(weight: Float, outcomes: Float) -> Float:
     """Sums of w^i y^j over the rows, for i and j up to 3: 4 x 4 x metrics."""
     w = weight[None] ** np.arange(ORDER)[:, None]

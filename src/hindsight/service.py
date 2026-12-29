@@ -32,7 +32,7 @@ from .database import Database, Row
 from .drift import check_recent, compare_contexts
 from .errors import ContractError
 from .following import STOPPED
-from .gate import Report, evaluate
+from .gate import PASSED, Report, evaluate
 from .improve import improve
 from .limits import never_missed, never_missed_in, refusal
 from .rollout import (
@@ -151,6 +151,7 @@ def judge_job(job: Job) -> dict[str, Any]:
         report["summary"] = (
             f"{refusal(found)} A re-check keeps the rules it began with, so this one cannot "
             "approve. Start a new evaluation with a limit that can be missed."
+            + report["summary"].removeprefix(PASSED)  # which groups are unproven, for example
         )
     return {**report, "inputs": _inputs(job)}
 
@@ -432,6 +433,16 @@ def _logged_per_unit(report: Mapping[str, Any]) -> float:
     return max(1.0, float(seen["decisions"] / max(seen["independent_units"], 1)))
 
 
+def _events_per_unit(factor: float, report: Mapping[str, Any]) -> float:
+    """How often a yes/no result can happen to one of the busier units. An average would hide what
+    a few users with very many decisions can do."""
+    logged = _logged_per_unit(report)
+    busy = float(report["diagnostics"].get("busy_unit") or logged)  # None before 2.10
+    if not report["policy"]["columns"].get("cluster") or busy < 1.3 * logged:  # that much is luck
+        busy = logged
+    return max(factor, busy, busy * factor / logged)
+
+
 def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any]) -> float:
     """Release limits are per decision, but live results are totals per unit, such as a user.
 
@@ -442,7 +453,17 @@ def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any
     logged = _logged_per_unit(report)
     if given is None:
         if not any(m["min_improvement"] for m in report["metrics"]):
-            return 1.0  # 0 is 0 in any unit
+            # 0 is 0 in any unit. But a user who fails 20 times must be expected, and without a
+            # column for users the log cannot tell how many decisions one has.
+            if (
+                report["policy"]["columns"].get("cluster")
+                or "rate" not in scales_of(dict(report)).values()
+            ):
+                return 1.0
+            raise ContractError(
+                "This log has no column for users, so the plan needs decisions_per_unit: how many "
+                "decisions one unit, such as a user, will meet. Say 1 if each has only one."
+            )
         raise ContractError(
             "This policy has limits per decision, so the plan needs decisions_per_unit: how many "
             f"decisions one unit, such as a user, will meet. In the log it was {logged:.3g}."
@@ -494,7 +515,7 @@ def start_rollout(
         if found := never_missed_in(report, scales):  # approved before 2.9.0
             raise Conflict(f"{refusal(found)} Evaluate the model again with another limit.")
         factor = _decisions_per_unit(plan, report)
-        events = max(factor, _logged_per_unit(report))  # the plan may not say it
+        events = _events_per_unit(factor, report)
         # From the saved report only, so a client can say what a unit is but not set the limits.
         metrics = [
             {

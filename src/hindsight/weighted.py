@@ -25,7 +25,7 @@ from .gate import Check, Report, Verdict, _decisions_needed, _evidence_checks, _
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
 from .sensitivity import Sensitivity
-from .skew import ORDER, Skew, Weights, clumping, excess, freedom, outcome_skew, powers
+from .skew import ORDER, Skew, Weights, busy, clumping, excess, freedom, outcome_skew, powers
 
 Bool = npt.NDArray[np.bool_]
 BALANCE_TAIL = 0.00135  # one test at this level is the engine's three standard errors
@@ -246,6 +246,7 @@ class Accumulator:
                     unsupported_actions=(),
                     miscalibrated_actions=(),
                     weight_histogram=tuple(int(v) for v in self.histogram),
+                    busy_unit=busy(self.count),
                 ),
             ),
             balance,

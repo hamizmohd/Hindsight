@@ -85,6 +85,9 @@ Units with several events
 
     ``s`` is taken as if ``L`` more users had been seen whose every decision went wrong. This is
     the same idea as in ``skew.py``. Without it, 16% of such models at their limit completed.
+    If a metric should rise, that user may also be one whose successes all vanish. How many events
+    one user can have is taken from the log, as the number of decisions that the user behind an
+    average decision has: a few busy users can do more harm than the average of all would allow.
     The upper bound, which rolls back, stays as it is. If every unit has one decision, so does the
     lower one. See ``benchmarks/rollout_repeats.py``.
 
@@ -412,9 +415,10 @@ def _sequence(
         arm, size = lumps
         seen = _divide(squares.sum(axis=(0, -1)), np.abs(totals.sum(axis=(0, -1))))
         # How far one unit moves the estimate per event, at the stage where that is most.
-        reach = _divide(counts[1 - arm], n).max(axis=-1) / safe
+        reach, other = (_divide(counts[1 - a], n).max(axis=-1) / safe for a in (arm, 1 - arm))
         spread, k = v / safe**2, squared[0]
-        one = np.maximum(size, seen) * reach
+        # In the other arm, a unit that lacks all the events it would have had does the same.
+        one = np.maximum(np.maximum(size, seen) * reach, seen * other)
         slope = _divide(seen * reach * spread + k * one**3, spread + k * one**2)
         half = k * slope / 2
         wider = half + np.sqrt(half**2 + k * spread)

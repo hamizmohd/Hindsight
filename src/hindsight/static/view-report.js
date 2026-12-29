@@ -177,7 +177,10 @@ function worst(r, read, hurt, open) {
   const all = (r.segments ?? []).flatMap((g) => g.metrics
     .filter((m) => m.outcome !== "not_judged" && isNum(m.limit)).map((m) => ({ g, m })));
   const small = smallGroups(r);
-  if (!all.length) return null;
+  if (!all.length) {
+    return small.length ? section("Groups not proven safe", `Too little evidence to judge in full, so harm there can go unseen: ${small.join(", ")}.`,
+      el("div", {}, el("button", { type: "button", class: "link", onclick: open }, "All groups"))) : null;
+  }
   const room = ({ m }) => (m.low - m.limit) / (m.high - m.low || 1);
   const rest = all.filter((x) => !hurt.some((h) => h.m === x.m)).sort((a, b) => room(a) - room(b));
   const scales = miniScales(all.map(({ m }) => ({ primary: { ...m, min_improvement: m.limit } })));
@@ -224,7 +227,8 @@ function launch(ctx, item) {
   if (!ctx.can("submitter")) return el("p", { class: "muted" }, "A submitter or admin can start the rollout.");
   const r = item.report, d = r.diagnostics;
   const cluster = r.policy.columns.cluster, unit = unitName(cluster ?? "user_id");
-  const needed = r.metrics.some((m) => m.min_improvement !== 0);
+  // Limits are per decision. And a user with many decisions can fail many times, which only the log or a person can say.
+  const needed = r.metrics.some((m) => m.min_improvement !== 0) || (!cluster && r.metrics.some((m) => item.scales?.[m.name] === "rate"));
   const loose = r.metrics.filter((m) => m.min_improvement < 0);
   const logged = cluster ? Number(Math.max(1, d.decisions / Math.max(1, d.independent_units)).toPrecision(3)) : 1;
   const stages = el("input", { type: "text", value: "1, 5, 25, 50" });

@@ -212,6 +212,9 @@ class SegmentStats:
                     error = float(se[m])
                     low = point - margin(critical, error, below)
                     high = point + margin(critical, error, above)
+                # One customer shows no spread between customers, so take that of its decisions.
+                across = self._gain_sq[g, m] / n - (total[m] / n) ** 2
+                rough = error or float(np.sqrt(max(across, 0.0) / n))
                 limit = metric.segment_min_improvement
                 outcome = "not_judged"
                 if judged[g, m] and limit is not None and low is not None and high is not None:
@@ -220,11 +223,11 @@ class SegmentStats:
                     elif events[g, m] >= policy.evidence.min_events:
                         outcome = "pass" if low > limit else "uncertain"
                 suspect = False
-                if limit is not None and error:
+                if limit is not None and rough:
                     if outcome == "uncertain":
-                        suspect = point < limit - SUSPECT * error
+                        suspect = point < limit - SUSPECT * rough
                     elif outcome == "not_judged" and n >= MIN_SUSPECT:
-                        suspect = point < limit - SUSPECT_SMALL * error
+                        suspect = point < limit - SUSPECT_SMALL * rough
                 results.append(
                     GroupMetric(metric.name, point, low, high, limit, outcome, error, suspect)
                 )

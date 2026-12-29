@@ -60,6 +60,21 @@ def test_a_plan_without_decisions_per_unit_uses_what_the_log_shows(app, monkeypa
     made = service.start_rollout(store, run, unsaid, "x")
     assert made["metrics"][0]["events_per_unit"] == 5
     assert made["metrics"][0]["min_improvement"] == 0
+    # Without a column for users the log cannot tell, so somebody has to.
+    alone = approved(store, name="alone")
+    with pytest.raises(ContractError, match=r"no column for users.*decisions_per_unit"):
+        service.start_rollout(store, alone, unsaid, "x")
+    made = service.start_rollout(store, alone, {**PLAN, "decisions_per_unit": 1}, "x")
+    assert made["metrics"][0]["events_per_unit"] == 1
+
+
+@pytest.mark.parametrize(
+    ("busy", "said", "expected"), [(25.7, 2, 25.7), (25.7, 4, 51.4), (2.4, 2, 2), (None, 2, 2)]
+)
+def test_a_few_busy_users_count_in_a_rollout(busy, said, expected):
+    seen = {"decisions": 2_000, "independent_units": 1_000, "busy_unit": busy}
+    report = {"diagnostics": seen, "policy": {"columns": {"cluster": "user_id"}}}
+    assert service._events_per_unit(said, report) == pytest.approx(expected)
 
 
 def test_a_split_mismatch_can_never_be_diluted(app):

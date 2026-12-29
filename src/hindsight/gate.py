@@ -250,6 +250,9 @@ def _drift(est: Estimates, recent: ContextDrift | None) -> tuple[list[str], list
     return stale, notes
 
 
+PASSED = "The candidate meets every requirement with the confidence this policy demands."
+
+
 def evaluate(
     source: Source,
     policy: ReleasePolicy,
@@ -302,13 +305,14 @@ def evaluate(
         )
     else:
         verdict = Verdict.APPROVE
-        summary = "The candidate meets every requirement with the confidence this policy demands."
-    summary += _group_note(policy, est)
+        summary = PASSED
+    note = _group_note(policy, est)
+    summary += note
     stale, notes = _drift(est, recent)
     if stale and verdict is Verdict.APPROVE:
         verdict = Verdict.INSUFFICIENT
         summary = "It passed on this log, but the log may no longer describe today's traffic. "
-        summary += " ".join(stale)
+        summary += " ".join(stale) + note
     elif stale or notes:
         summary += " " + " ".join(stale + notes)
     return Report(verdict, summary, tuple(checks), tuple(outcomes), needed, est, policy, recent)
