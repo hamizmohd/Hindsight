@@ -45,7 +45,13 @@ public final class KitRuns {
 
     private static void service(String url, String id, String metric, String other, String routerKey, String key)
             throws Exception {
-        Router router = router(url, id, routerKey);
+        // A busy test computer may answer late. If no answer comes at all, the test shows why.
+        Router router = Router.builder(url, id)
+                .key(routerKey)
+                .name("java")
+                .timeout(Duration.ofSeconds(30))
+                .warn(System.err::println)
+                .start();
         RolloutReporter reporter = RolloutReporter.builder(url, id, List.of(metric, other))
                 .window(Duration.ZERO)
                 .key(key)
