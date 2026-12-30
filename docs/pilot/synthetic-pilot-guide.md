@@ -7,9 +7,10 @@ Run from a Git checkout with the development dependencies installed. Use an unus
 ```sh
 python -m benchmarks.pilots.run --quick --output smoke.json
 python -m benchmarks.pilots.run --seed 98765 --output full.json
+python -m benchmarks.pilots.run --seed 91000000 --trials 2 --output repeat.json
 ```
 
-The quick run covers one policy per business, four incident tests and a concurrent restore. It exits nonzero on a mismatch. Full runs exit nonzero on operational failures and **retain** all policy discrepancies for analysis. Compare `expected` with `verdict` in each record before accepting any result. See the [measured findings](synthetic-pilot-results.md).
+The quick run covers one policy per decision system, four incident tests and a concurrent restore. Both modes write their results before exiting nonzero on any mismatch in `runs`. Inspect `expected` and `verdict` for every record. Full runs separately record the original unprotected tablet policy in `diagnostics` and print its discrepancy count. A diagnostic cannot authorize release. See the [measured findings](synthetic-pilot-results.md).
 
 ## Fictional responsibilities and acceptance criteria
 
@@ -20,6 +21,16 @@ The quick run covers one policy per business, four incident tests and a concurre
 | Moss Calendar | Offers | Raj | Emma | Leo | Increase retention, check engagement and customer concentration, protect existing and enterprise accounts, monitor changes |
 | Maple Ledger | Imports | Sam | Yun | Flo | Import supported files, reject invalid evidence, align IDs, run the CLI and inspect the decision |
 | Lantern Fleet | Reliability | Finn | Ada | Kit | Isolate projects, require approvals, handle rollout incidents and recover identical evaluations and valid audit chains |
+
+## Fix the policy before drawing data
+
+Kite Orchard requires a passing conversion result for tablets in **every** release evaluation. The optional diagnostic switches off only that requirement on the same log. In a real evaluation declare mandatory groups up front and use fresh evidence when rules change.
+
+Fable Switch compares two synthetic billing contracts. The fixed tariff guarantees at most six units per request. A metered supplier can charge up to one million. Both contracts use nonnegative costs and a logging floor from the planned randomized mixture, 0.28 at default settings. The metered control uses the efficient router's data generator under the wider ceiling. The extreme case uses the same metered rules but has two unusually expensive potential bills. With sufficiently many rows those bills could exceed the ceiling, in which case the simulator rejects the design. The simulator never selects a ceiling from the observed bills.
+
+For independent requests the bounded-cost check requires the inverse-weighted saving minus a Hoeffding margin to exceed the policy limit. With maximum cost B, propensity floor p, n requests and candidate-adjusted error level a, the margin is `(B/p) sqrt(log(1/a)/(2n))`. If a supplier cannot guarantee a ceiling, do not substitute the largest observed charge. Decline the evaluation or enforce a cap externally. The unexplored-route and missing-feedback scenarios deliberately violate data assumptions and must be refused independently of this calculation.
+
+Moss Calendar keeps the customer as its independent unit. Compare `users`, `largest_user_share` and `effective_users`. The last field estimates how many equally active customers would produce similar traffic concentration. It is a diagnostic, not an exact customer count.
 
 ## Changing the experiment
 

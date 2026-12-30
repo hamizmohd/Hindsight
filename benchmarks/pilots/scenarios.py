@@ -4,7 +4,7 @@ from dataclasses import asdict
 
 import numpy as np
 
-from hindsight.config import Columns, Drift, Metric, ReleasePolicy, Segments
+from hindsight.config import Columns, Drift, Metric, ReleasePolicy, Segments, rules_id
 from hindsight.data import ArraySource, Batch, hash_ints
 from hindsight.gate import evaluate
 
@@ -15,8 +15,7 @@ APPROVE = "approve"
 BLOCK = "block"
 REFUSE = "insufficient_evidence"
 
-# Predeclared acceptance outcomes. A default approval on the tiny group is a
-# safety discrepancy even though the default policy permits unproven groups.
+# Predeclared acceptance outcomes. Keep the original targets even on fresh seeds.
 CASES = {
     SHOP: {
         "better": APPROVE,
@@ -30,6 +29,7 @@ CASES = {
     },
     ROUTER: {
         "efficient": APPROVE,
+        "metered-control": REFUSE,
         "quality": BLOCK,
         "outage": BLOCK,
         "extreme": REFUSE,
@@ -50,6 +50,19 @@ CASES = {
 }
 
 
+def router_contract(case, exploration, controls):
+    """Price schedule and logger design, fixed before any simulated observations."""
+    # The metered control has the exact same data generator as the fixed-fee
+    # efficient route. Its contract still permits large unseen bills.
+    metered = case in ("metered-control", "extreme")
+    premium = 0.6 * (1 - exploration) / controls
+    general = 0.4 * (1 - exploration)
+    return {
+        "maximum": 1_000_000.0 if metered else 6.0,
+        "min_propensity": min(premium, general, exploration),
+    }
+
+
 def synthetic(
     company,
     case,
@@ -58,13 +71,16 @@ def synthetic(
     share=0.15,
     customers=None,
     exploration=0.3,
-    strict=False,
+    strict=None,
     *,
     controls=1,
     binary_scale=1.0,
     adoption=1.0,
 ):
     """Hold contexts fixed and change the policy. Positive effects always mean better."""
+    if strict is None:
+        strict = company == SHOP
+    contract = router_contract(case, exploration, controls) if company == ROUTER else None
     context, logger, test = map(np.random.default_rng, np.random.SeedSequence(seed).spawn(3))
     clustered = company == SAAS
     users = (customers or n // 3) if clustered else n
@@ -87,6 +103,7 @@ def synthetic(
                 direction="decrease" if lower else "increase",
                 min_improvement=limit,
                 segment_min_improvement=group,
+                bounded_cost=contract if name == "cost" else None,
             )
         )
         means.append((mean * binary_scale if binary else mean, binary))
@@ -124,6 +141,8 @@ def synthetic(
             cost = cost.copy()
             # A tiny set of requests typically unseen on the economy route.
             cost[:2, 2] = n * 0.75
+        if cost.max() > contract["maximum"]:
+            raise ValueError("Synthetic price exceeds the predeclared tariff ceiling")
         if case in ("quality", "feedback"):
             quality[:, 2] = 0.50
         if case == "specialist":
@@ -194,7 +213,8 @@ def synthetic(
     outcomes = np.column_stack(observations)
     keep = np.ones(n, dtype=bool)
     if case == "feedback":
-        keep = ~((a == 2) & (outcomes[:, 1] == 0))
+        # Splitting the premium arm shifts the economy route to the last index.
+        keep = ~((a == len(old) - 1) & (outcomes[:, 1] == 0))
     p = old[a]
     if case == "bad-probability":
         p = np.full(n, 0.5)
@@ -257,8 +277,14 @@ def synthetic(
         n=n,
         observed=int(keep.sum()),
         strict=strict,
+        rules_id=rules_id(policy),
+        bounded_cost=contract,
         users=len(np.unique(unit)),
         largest_user_share=float(np.unique(unit, return_counts=True)[1].max() / n),
+        effective_users=report.estimates.diagnostics.decisions
+        / report.estimates.diagnostics.busy_unit
+        if clustered
+        else None,
         logger=old.tolist(),
         expected=CASES[company][case],
         verdict=report.verdict.value,
@@ -266,6 +292,9 @@ def synthetic(
         metrics=summary,
         groups=groups,
         failed_checks=[c.name for c in report.checks if not c.passed],
+        cost_check=next(
+            (c.detail for c in report.checks if c.name == "Bounded cost improvement"), None
+        ),
     )
     if case == "shift":
         result["future_truth"] = float((1 - exploration) * -0.35 * adoption * binary_scale)

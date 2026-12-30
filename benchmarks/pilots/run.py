@@ -60,6 +60,7 @@ def main():
         parser.error("Choose an unused output path")
     print(NOTICE)
     runs = []
+    diagnostics = []
     version = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()  # noqa: S607
     report = dict(
         notice=NOTICE,
@@ -69,6 +70,7 @@ def main():
         numpy=np.__version__,
         settings={k: v for k, v in vars(args).items() if k != "output"},
         runs=runs,
+        diagnostics=diagnostics,
     )
     smoke = {SHOP: "tablet", ROUTER: "efficient", SAAS: "enterprise"}
     for company, cases in CASES.items():
@@ -88,7 +90,10 @@ def main():
                 )
                 runs.append(measure(synthetic, *params, **options))
                 if company == SHOP and case == "tiny":
-                    runs.append(measure(synthetic, *params, True, **options))
+                    # Replay the original unsafe policy separately. Its failure is
+                    # informative, but this policy cannot authorize a pilot release.
+                    print("Diagnostic without required evidence:", flush=True)
+                    diagnostics.append(measure(synthetic, *params, strict=False, **options))
     for company in SMALL, OPS:
         runs.append(measure(incidents, company, args.quick))
     with TemporaryDirectory() as d:
@@ -99,7 +104,10 @@ def main():
         f.write("\n")
     misses = [r for r in runs if r["verdict"] != r["expected"]]
     print(f"{len(misses)} of {len(runs)} results diverged from the safety targets")
-    if any(r["verdict"] == "fail" for r in runs) or (args.quick and misses):
+    if diagnostics:
+        gaps = sum(r["verdict"] != r["expected"] for r in diagnostics)
+        print(f"{gaps} of {len(diagnostics)} unprotected diagnostics missed their targets")
+    if misses:
         raise SystemExit(1)
 
 
