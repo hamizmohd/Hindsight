@@ -102,6 +102,7 @@ class Estimates:
     opinions: Opinions | None = None  # on the primary metric
     warnings: tuple[FewAmounts, ...] | None = None  # None if it was not checked
     sums: BucketSums | None = None  # internal; never part of a report
+    sparse_amounts: tuple[int, ...] = ()
 
 
 class _RewardModel:
@@ -218,7 +219,21 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     low, high = np.full(m, np.inf), np.full(m, -np.inf)
     yes_no = np.ones(m, dtype=bool)
     rows_read, total_outcome = 0, np.zeros(m)
+    contracts = [(j, x.bounded_cost) for j, x in enumerate(policy.metrics) if x.bounded_cost]
+    if contracts and source.clustered:
+        raise ContractError("bounded_cost needs independent decisions")
+    for _, contract in contracts:
+        if contract.min_propensity > 1 / k:
+            raise ContractError("Impossible min_propensity for this number of actions")
     for batch in source.batches():
+        for j, contract in contracts:
+            if np.any(batch.propensity < contract.min_propensity):
+                raise ContractError("Observed propensity below bounded_cost.min_propensity")
+            cost = batch.outcomes[:, j]
+            if np.any((cost < 0) | (cost > contract.maximum)):
+                raise ContractError(
+                    f"{policy.metrics[j].name} must lie between 0 and bounded_cost.maximum"
+                )
         if model is None:
             d = batch.features.shape[1] + 1
             if cfg.folds * k * d * d > 40_000_000:
@@ -356,6 +371,13 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
             (results[primary].dr.low, results[primary].dr.high),
         ),
         warnings=preferred.result(source.actions, [x.name for x in policy.metrics]),
+        # Binary rewards stay binary after changing units or reversing their sign.
+        # A row strictly between the extrema contributes to both counts.
+        sparse_amounts=tuple(
+            j
+            for j in preferred.sparse(policy.evidence.min_events)
+            if above[j] + below[j] > n or (low[j] != 0 and high[j] != 0)
+        ),
         sums=BucketSums(count, dr_sum, cell_weight, skew, max_weight),
         segments=groups.results(skew),
         sensitivity=analyse(

@@ -21,7 +21,7 @@ from .config import ReleasePolicy
 from .data import MAX_ROWS, Float, Hash, hash_ints, hash_strings
 from .engine import HIST_EDGES, Diagnostics, Estimates, Interval, MetricEstimate, around
 from .errors import ContractError
-from .gate import Check, Report, Verdict, _decisions_needed, _evidence_checks, _outcome
+from .gate import Check, Report, Verdict, _approval, _decisions_needed, _evidence_checks, _outcome
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
 from .sensitivity import Sensitivity
@@ -386,8 +386,7 @@ def judge(
             else " Collecting more data is unlikely to lead to approval."
         )
     else:
-        verdict = Verdict.APPROVE
-        summary = "The candidate meets every requirement with the confidence this policy demands."
+        verdict, summary = _approval(checks, est, policy, clustered)
     # In the summary too, so that every existing view and export shows it.
     summary += f" This answer assumes: {assumption}"
     report = Report(verdict, summary, tuple(checks), tuple(outcomes), needed, est, policy).to_dict()

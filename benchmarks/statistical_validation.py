@@ -16,7 +16,7 @@ from scipy.stats import binomtest
 from stress import CASES, UP, Customers, Single, money, yes
 
 from hindsight.data import ArraySource
-from hindsight.gate import evaluate
+from hindsight.gate import _evidence_checks, evaluate
 
 # A missing limit sets the null boundary exactly at the population effect.
 CASES_TO_RUN = {
@@ -32,6 +32,8 @@ CASES_TO_RUN = {
     "harm": (Single(10000, 0.5, yes(0.2), yes(0.16), UP), 0.0),
     "rare saving": (Single(20000, 0.1, money(0.05, 0.5), money(0.02, 0.5)), 0.0),
     "common saving": (Single(10000, 0.5, money(0.3, 0.5), money(0.2, 0.5)), 0.0),
+    "small shift harm": (CASES["unseen, larger costs, part moves"], 0.0),
+    "small shift saving": (Single(40000, 0.05, money(0.05, 0.5), money(0.01, 0.5), moved=0.1), 0.0),
 }
 
 
@@ -53,7 +55,9 @@ def one(job):
     if not np.isclose(direct_ips, metric.ips.estimate, rtol=1e-10, atol=1e-12):
         raise ValueError("IPS mismatch")
     approve, block = report.verdict == "approve", report.verdict == "block"
-    ok = all(c.passed for c in report.checks)
+    # Reconstruct the pre-screen verdict on exactly the same log and corrected truth.
+    ok = all(c.passed for c in _evidence_checks(est, policy, clustered, 0, True))
+    previous = ok and dr.low > policy.metrics[0].min_improvement
     # One metric, no groups or drift. Only the old Customers limit differed.
     old = 0.0 if clustered else policy.metrics[0].min_improvement
     withheld = bool(est.warnings) or (clustered and world.n / est.diagnostics.busy_unit < 30)
@@ -67,13 +71,15 @@ def one(job):
         "coverage": dr.low <= truth <= dr.high,
         "old_approve": ok and dr.low > old,
         "old_block": ok and dr.high < old,
+        "previous_approve": previous,
+        "approval_withheld": previous and not approve,
         "approve": approve,
         "block": block,
         "refuse": not (approve or block),
         "withheld": withheld,
-        "screen_approve": approve and not withheld,
+        "screen_approve": previous and not withheld,
         "screen_block": block and not withheld,
-        "screen_refuse": withheld or not (approve or block),
+        "screen_refuse": withheld or not (previous or block),
     }
 
 
@@ -83,12 +89,15 @@ def main():
     parser.add_argument("--seed", type=int, default=71000000)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--json", type=Path)
+    parser.add_argument("--case", action="append", choices=CASES_TO_RUN)
     args = parser.parse_args()
     if min(args.trials, args.workers) < 1 or args.seed < 0:
         parser.error("Use positive trial and worker counts and a nonnegative seed")
     rows = []
     with ProcessPoolExecutor(args.workers) as pool:
         for name, (world, limit) in CASES_TO_RUN.items():
+            if args.case and name not in args.case:
+                continue
             start = time.perf_counter()
             jobs = [(name, args.seed + i) for i in range(args.trials)]
             runs = list(pool.map(one, jobs, chunksize=4))
@@ -109,7 +118,7 @@ def main():
                 name,
                 *(
                     round(row[k], 4)
-                    for k in ("approve", "block", "coverage", "withheld", "seconds")
+                    for k in ("approve", "block", "coverage", "approval_withheld", "seconds")
                 ),
                 flush=True,
             )

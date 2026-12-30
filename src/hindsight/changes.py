@@ -51,6 +51,7 @@ _WORDS: dict[str, tuple[str, int]] = {
     "choice": ("What one decision is", 0),
 }
 _METRIC: dict[str, tuple[str, int]] = {
+    "bounded_cost": ("cost and logging guarantees", 0),
     "role": ("role", 0),
     "direction": ("better direction", 0),
     "min_improvement": ("smallest acceptable improvement", 1),
@@ -112,6 +113,8 @@ def _metrics(old: ReleasePolicy, new: ReleasePolicy) -> list[Change]:
                 if value != theirs[key]:
                     label, harder = _METRIC.get(key, (key, 0))
                     effect = _effect(value, theirs[key], harder)
+                    if key == "bounded_cost" and None in (value, theirs[key]):
+                        effect = "stricter" if value is None else "looser"
                     found.append(Change(f"{name}: {label}", _say(value), _say(theirs[key]), effect))
     return found
 

@@ -32,10 +32,18 @@ class Columns(_Strict):
     features: tuple[str, ...] = Field(default=(), max_length=64)
 
 
+class BoundedCost(_Strict):
+    """External guarantees for every possible action, never fitted from the log."""
+
+    maximum: float = Field(gt=0)
+    min_propensity: float = Field(gt=0, le=1)
+
+
 class Metric(_Strict):
     name: str = Field(min_length=1, max_length=100)
     role: Literal["primary", "guardrail"]
     direction: Literal["increase", "decrease"] = "increase"
+    bounded_cost: BoundedCost | None = None
     min_improvement: float = Field(
         description="Smallest acceptable improvement per decision, in the metric's units. "
         "Negative values tolerate that much harm."
@@ -175,6 +183,12 @@ class ReleasePolicy(_Strict):
         if sum(m.role == "primary" for m in self.metrics) != 1:
             raise ValueError("exactly one metric must have role = 'primary'")
         c = self.columns
+        for cost_metric in self.metrics:
+            if cost_metric.bounded_cost is not None:
+                if cost_metric.direction != "decrease":
+                    raise ValueError("bounded_cost needs direction = 'decrease'")
+                if c.cluster is not None or self.choice or self.evidence.restricted_actions:
+                    raise ValueError("bounded_cost needs independent decisions with full support")
         if len(set(c.features)) != len(c.features):
             raise ValueError("feature names must be unique")
         if set(names) & set(c.features):
@@ -232,6 +246,8 @@ def rules_id(policy: ReleasePolicy) -> str:
         if rules[name] is None:
             del rules[name]
     for metric in rules["metrics"]:
+        if metric["bounded_cost"] is None:
+            del metric["bounded_cost"]
         if metric["segment_min_improvement"] is None:
             del metric["segment_min_improvement"]
     return hashlib.sha256(json.dumps(rules, sort_keys=True).encode()).hexdigest()

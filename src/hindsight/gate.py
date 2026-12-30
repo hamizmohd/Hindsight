@@ -16,6 +16,7 @@ from .quantiles import norm_ppf, t_ppf
 from .segments import Group
 
 Z_LIMIT = 4.0
+MIN_EFFECTIVE_UNITS = 30
 
 
 class Verdict(StrEnum):
@@ -53,6 +54,7 @@ class Report:
             "version": __version__,
             "name": self.policy.name,
             "verdict": self.verdict.value,
+            **({"approval_screen": 1} if self.verdict is Verdict.APPROVE else {}),
             "summary": self.summary,
             **(
                 {"required_group_gaps": _unmet_groups(self.policy, self.estimates)}
@@ -172,6 +174,65 @@ def _evidence_checks(
             ),
         )
     return checks
+
+
+def _approval_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> list[Check]:
+    """Additional evidence for an approval only. Never erase an established violation."""
+    checks = []
+    d = est.diagnostics
+    if clustered:
+        effective = d.decisions / d.busy_unit
+        if effective < MIN_EFFECTIVE_UNITS:
+            checks.append(
+                Check(
+                    "Enough independent traffic",
+                    False,
+                    f"Traffic is concentrated in about {effective:.1f} equally sized units "
+                    "by effective count. Collect traffic from more independent customers "
+                    f"until the effective count reaches at least {MIN_EFFECTIVE_UNITS}.",
+                )
+            )
+    sparse = [policy.metrics[i].name for i in est.sparse_amounts]
+    if sparse:
+        checks.append(
+            Check(
+                "Enough amounts on preferred actions",
+                False,
+                f"Too few amounts for {', '.join(sparse)} on actions receiving more than 10% "
+                f"of the estimated shift in total. Collect at least {policy.evidence.min_events} "
+                "informative amounts per such action where its probability increases.",
+            )
+        )
+    for metric, result in zip(policy.metrics, est.metrics, strict=True):
+        bound = metric.bounded_cost
+        if bound is None:
+            continue
+        # X = cost * (1 - candidate/logged) lies in [B*(1-1/p), B].
+        # For independent decisions Hoeffding therefore uses range B/p.
+        margin = (bound.maximum / bound.min_propensity) * math.sqrt(
+            -math.log(policy.statistics.effective_alpha) / (2 * d.decisions)
+        )
+        lower = result.ips.estimate - margin
+        checks.append(
+            Check(
+                "Bounded cost improvement",
+                bool(lower > metric.min_improvement),
+                f"{metric.name} has a conservative lower improvement bound of {lower:.6g}. "
+                f"It must exceed {metric.min_improvement:g}. Verify the cost ceiling and logging "
+                "floor independently. Collect more decisions if the bound is too wide.",
+            )
+        )
+    return checks
+
+
+def _approval(
+    checks: list[Check], est: Estimates, policy: ReleasePolicy, clustered: bool
+) -> tuple[Verdict, str]:
+    extra = _approval_checks(est, policy, clustered)
+    checks.extend(extra)
+    if gaps := [check.detail for check in extra if not check.passed]:
+        return Verdict.INSUFFICIENT, "Approval withheld. " + " ".join(gaps)
+    return Verdict.APPROVE, PASSED
 
 
 def _outcome(metric: Metric, effect: Interval) -> str:
@@ -330,8 +391,7 @@ def evaluate(
             f"{', '.join(doubtful)}. This is not proven, and it cannot be ruled out."
         )
     else:
-        verdict = Verdict.APPROVE
-        summary = PASSED
+        verdict, summary = _approval(checks, est, policy, source.clustered)
     note = _group_note(policy, est)
     if note and verdict is Verdict.APPROVE:
         summary = PASSED_WITH_GAPS
