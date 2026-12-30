@@ -1,6 +1,7 @@
 """Size, crowding and crashes: does it hold up outside a demo?
 
     python benchmarks/scale.py size --rows 3000000
+    python benchmarks/scale.py shapes --rows 20000
     python benchmarks/scale.py crowd
     python benchmarks/scale.py crash
 
@@ -135,6 +136,69 @@ def size(rows: int) -> None:
         args = [sys.executable, "-c", code, here, *map(str, paths), str(Path(tmp, "s.db"))]
         print(f"{rows:,} decisions, {mb:.0f} MiB of Parquet", flush=True)
         subprocess.run(args, check=True)  # noqa: S603
+
+
+def shapes(rows: int) -> None:
+    """Change feature width, action count and customer shares on matched observations."""
+    from dataclasses import replace
+
+    from hindsight.config import parse_policy
+    from hindsight.data import ArraySource, hash_ints
+    from hindsight.gate import evaluate
+    from hindsight.simulate import simulate
+
+    if rows > 100_000:
+        raise ValueError("Use at most 100,000 rows for the in-memory shape comparison")
+    sim = simulate(rows, 97531, candidate_sharpness=2.0, decisions_per_unit=5)
+    base = sim.data
+    noise = np.random.default_rng(97).normal(size=(rows, 12))
+    variants = np.random.default_rng(98).integers(4, size=rows)
+    for wide, split, skew in (
+        (False, False, False),
+        (True, False, False),
+        (False, True, False),
+        (True, True, False),
+        (False, False, True),
+    ):
+        units = sim.units.copy()
+        if skew:
+            # Merge whole clusters. The true decision-weighted effect is unchanged.
+            units[units < 3 * len(np.unique(units)) // 4] = 0
+        features = np.column_stack((base.features, noise)) if wide else base.features
+        data = replace(
+            base,
+            features=features,
+            action=base.action * 4 + variants if split else base.action,
+            propensity=base.propensity / 4 if split else base.propensity,
+            candidate=np.repeat(base.candidate / 4, 4, axis=1) if split else base.candidate,
+            unit=hash_ints(units),
+            segments=(sim.units % 3)[:, None],
+            segment_values=(("phone", "tablet", "desktop"),),
+        )
+        names = json.dumps([f"x{i}" for i in range(features.shape[1])])
+        policy = parse_policy(POLICY.replace('["x0", "x1", "x2", "x3"]', names))
+        start = time.perf_counter()
+        report = evaluate(ArraySource(data, clustered=True), policy)
+        elapsed = time.perf_counter() - start
+        effect = report.estimates.metrics[0].dr
+        print(
+            json.dumps(
+                dict(
+                    rows=rows,
+                    users=len(np.unique(units)),
+                    features=features.shape[1],
+                    actions=data.candidate.shape[1],
+                    skew=skew,
+                    seconds=round(elapsed, 4),
+                    peak_mib=round(peak_mb()),
+                    verdict=report.verdict,
+                    truth=sim.true_uplift[0],
+                    gain=effect.estimate,
+                    covered=bool(effect.low <= sim.true_uplift[0] <= effect.high),
+                )
+            ),
+            flush=True,
+        )
 
 
 class Server:
@@ -339,7 +403,7 @@ def survive(server: Server, rounds: int) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("test", choices=["size", "crowd", "crash"])
+    p.add_argument("test", choices=["size", "shapes", "crowd", "crash"])
     p.add_argument("--rows", type=int, default=3_000_000)
     p.add_argument("--clients", type=int, default=40)
     p.add_argument("--seconds", type=float, default=15)
@@ -347,6 +411,8 @@ def main() -> None:
     a = p.parse_args()
     if a.test == "size":
         size(a.rows)
+    elif a.test == "shapes":
+        shapes(a.rows)
     elif a.test == "crowd":
         crowd(a.clients, a.seconds)
     else:

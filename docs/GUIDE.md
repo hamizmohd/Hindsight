@@ -5,6 +5,7 @@
 - [Check the log first](#check-the-log-first)
 - [Get the verdict](#get-the-verdict)
 - [Require evidence for a group](#require-evidence-for-a-group)
+- [Check exposure to large costs](#check-exposure-to-large-costs)
 - [Confirm a verdict](#confirm-a-verdict)
 - [Let someone else agree first](#let-someone-else-agree-first)
 - [Keep your release rules in versions](#keep-your-release-rules-in-versions)
@@ -143,6 +144,37 @@ error budget by the number of eligible group and metric tests. Eligibility depen
 on observed events, so this adjustment gives no demonstrated familywise guarantee.
 Use independent units, logged randomization, complete outcomes and a fixed candidate.
 Review [known estimation risks](statistical-validation.md) before acting.
+
+## Check exposure to large costs
+
+The development version can require independent evidence that average costs
+will fall even when the log might have missed expensive requests. For example,
+suppose an enforced tariff caps every request at six units, and the logger
+randomizes over three actions with each probability at least 0.25. Put the
+following in the policy before collecting the evaluation log.
+
+```toml
+[[metrics]]
+name = "cost"
+role = "primary"
+direction = "decrease"
+min_improvement = 0.0
+bounded_cost = { maximum = 6.0, min_propensity = 0.25 }
+```
+
+Both guarantees must hold for **all** eligible actions in every context.
+Never use a maximum or minimum inferred from a sample. Verify the logger and
+the enforced total cost including retries, taxes and failures. The gate rejects
+observed contradictions. It cannot detect an unlogged exception. When a credible
+ceiling or exploration floor is unavailable, withhold deployment authorization
+and evaluate under a controlled design.
+
+Use this only for independent, single-action decisions with full support and
+complete outcomes. The candidate and evaluation horizon must be fixed in advance.
+Clustered, restricted-action, list and continuous policies cannot use this option.
+The additional lower bound applies to average cost improvement, excluding group
+and individual guarantees. It may require much more data than the model estimate.
+See [how approval checks work](DESIGN.md#approval-evidence).
 
 ## Confirm a verdict
 

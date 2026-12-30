@@ -1,8 +1,9 @@
 # Engineering readiness review
 
 **Ready for limited technical evaluation only.** Keep deployment decisions outside
-Hindsight. On one cost boundary the gate approved 64 of 256 logs. On another
-it blocked 46 of 256 revenue logs at their limit. These errors matter even when
+Hindsight. The new safeguards withheld 64 previously unsafe approvals in a
+256-log replay. Other cost boundaries still show excess approvals, and a
+fresh revenue experiment blocked 44 of 256 logs at their limit. These errors matter even when
 a test suite is green. There is no company endorsement or external validation.
 
 - [Statistical validation](statistical-validation.md) and [strict group policy](GUIDE.md#require-evidence-for-a-group)
@@ -32,20 +33,25 @@ dominant customers or underpowered groups as requiring independent confirmation.
 | Gate | Status | Evidence and open conditions |
 |---|---|---|
 | Statistical integrity | FAIL | Rare costs, revenue and dominant customers miss directional error targets. Strict groups reduce a narrower risk. |
-| Software correctness | PARTIAL | Windows with nginx passed 1,386 tests, skipped 29, five warnings. Local branch-inclusive coverage 94.56%. Hosted jobs and combined 95% threshold remain unverified. |
-| Installation and distribution | PASS | Both clean installs passed the Windows 3.12 checks below. All 91 packaged files including 29 static files and type marker matched source in both local archives. |
-| Operational readiness | PARTIAL | SQLite migration, restore, retry and crash tests passed. PostgreSQL, containers and production failover remain open. |
+| Software correctness | PARTIAL | Windows with nginx and Go passed 1,405 tests, skipped 25, four warnings. Combined local branch-inclusive coverage reached 96.02% against a 95% target. Hosted jobs remain unverified. |
+| Installation and distribution | PASS | Local wheel checked on Windows Python 3.11 and 3.12. All 91 packaged files including 29 static files and type marker matched source in both local archives. |
+| Operational readiness | PARTIAL | SQLite recovery and isolated PostgreSQL 14 and 18 recovery passed. Containers and production failover remain open. |
 | Usability | PARTIAL | Local keyboard tour and public recording checked. Human and assistive technology trials remain open. |
 | Performance | PARTIAL | Four sizes through three million and format comparisons. Insufficient memory headroom for ten million. |
-| Synthetic pilots | PASS | Five fictional teams completed with three discrepancies retained and investigated. This grade covers completion of the experiments only. |
+| Synthetic pilots | PASS | All 24 policy targets matched on four seeds. Optional tablet checks still allowed four unsafe approvals in the unprotected comparison. |
 | Independent AI review | PASS | Fresh statistical, engineering and onboarding reviews challenged results, recovery, regressions and product claims. Findings and follow-up below. |
 | Documentation | PARTIAL | Link and example checks passed. The new policy is development-only. Unassisted onboarding and third-party runbook review remain open. |
 
-The 29 skips comprised 23 PostgreSQL cases, four Go cases, one fork case
-and one filesystem link permission case. FastAPI's TestClient warned about
-the deprecated HTTPX integration. The Windows compatibility lane passed 83
-local checks with NumPy 1.26.4, SciPy 1.12.0 and PyArrow 15.0.2. Ruff lint
-and format checks passed and mypy checked all 61 source modules. No hosted
+The 25 skips comprised 23 PostgreSQL cases rerun separately on both server
+versions, one fork case and one filesystem link permission case. FastAPI's
+TestClient warned about the deprecated HTTPX integration. The expanded Windows
+compatibility lane passed 167 local checks with NumPy 1.26.4, SciPy 1.12.0
+and PyArrow 15.0.2. The extra file and rollout tests exposed two calls
+unavailable on PyArrow 15, `concat_batches` and `RecordBatch.append_column`.
+The readers now combine chunks and extend the schema using supported APIs.
+Coverage combined the full run and the two PostgreSQL runs. The server
+coverage files were identical and counted once. Ruff lint and format checks
+passed and mypy checked all 61 source modules. No hosted
 workflow was triggered. The final tour and count wording received targeted
 checks alongside the full run.
 
@@ -82,6 +88,14 @@ and the dashboard, app script and report module returned HTTP 200 on loopback.
 Each installation returned 0 for better, 1 for hidden harm, 2 for broken logging
 and 3 for a missing input. Six audit events verified in each example database.
 
+The first local bounded-cost CLI test failed on both Python versions. A NumPy
+boolean could not be serialized to JSON. The gate now returns a Python boolean
+and tests round-trip both outcomes through strict JSON. On 12,000 independent
+synthetic decisions the rebuilt wheel approved with a guaranteed ceiling of 6,
+withheld approval at 1,000,000 and rejected a ceiling of 1 below observed costs.
+The two valid reports passed audit verification on Python 3.11.6 and 3.12.5.
+The public package does not include these development changes.
+
 A fresh AI onboarding reviewer reproduced the hidden-harm example and identified
 overconfident tour text, repeated report link names and an apparent discrepancy
 between 10,000 users in the file and 9,998 independent units. The latter comes
@@ -111,10 +125,10 @@ The overall judgment weights decision risk above polish.
 | Originality | — | 8 | Offline gate and rollout history together | Compare with alternatives on the same tasks |
 | Architecture | — | 8 | Shared engine across CLI and API | Verify parity for every choice type |
 | Code quality | — | 8 | Typed package and narrow changes | Reduce duplication of policy explanations |
-| Statistical reliability | — | 5 | Strong power in simple controls | Resolve 25% boundary approvals on fresh tail scenarios |
+| Statistical reliability | — | 5 | Rare-shift and concentration screens prevented unsafe approvals | Establish error control for other heavy tails and measure lost power |
 | Mathematical transparency | — | 8 | Known targets and paired screens | Independently derive group error control |
 | Test quality | — | 8 | Broad regression and property tests | Repeat multi-service CI and combined coverage |
-| Security and operations | — | 6 | SQLite restore and access tests | Drill identity failures and PostgreSQL restore |
+| Security and operations | — | 6 | SQLite and PostgreSQL restore and access tests | Drill identity failures and database-host loss |
 | Performance | — | 7 | Measured to three million rows | Repeat under controlled contention |
 | Scalability | — | 6 | Streaming reads, bounded group count | Measure larger ID joins and multi-host load |
 | Documentation | — | 8 | Reproduction commands and failure examples | Test the guide with newcomers |
@@ -129,9 +143,12 @@ The overall judgment weights decision risk above polish.
 
 ## Proposed 2.11.0 release
 
-A minor version fits the additive policy syntax. Draft release notes follow.
+A minor version fits the additive policy syntax and more conservative approval rules. Draft release notes follow.
 
-> Hindsight can now require evidence on named groups before approving a candidate.
+> Hindsight can now require evidence on named groups and a conservative lower
+> bound on cost savings. Insufficient amounts on preferred actions or concentrated
+> customer traffic can now turn an approval into a refusal. Recheck older
+> approvals carrying amount warnings or dominated by a few customers.
 > Reports flag unresolved group safety, and SQLite audit and copy commands reject
 > unrecognized sources. New synthetic benchmarks document where rare costs and
 > customer concentration can lead to unreliable verdicts. Review these limitations

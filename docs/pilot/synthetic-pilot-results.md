@@ -13,6 +13,12 @@ retains full metrics for the affected cases and router controls. Run the
 identifies the base checkout with local changes. Seed 91000000 also appeared
 in focused tests. Seed 91000001 was reserved for verification.
 
+A fourth run at revision `7f542c0` with `--seed 95000000` also matched all 27
+targets, including both incident suites and the restore. The three affected
+cases and the metered control returned insufficient evidence. The optional
+tablet diagnostic again approved. This brings the policy total to 96/96
+across four seeds, with four unsafe approvals in the unprotected comparison.
+
 All three affected candidates received insufficient evidence on each seed.
 At 91000000 the ordinary intervals already prevented approval for the
 extreme and dominant cases. At 91000001 the new checks withheld both.

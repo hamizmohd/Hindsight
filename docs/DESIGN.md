@@ -704,6 +704,40 @@ key on one line in `allowed`, and run:
 ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature < statement
 ```
 
+## Approval evidence
+
+These checks in the development version apply when the candidate would otherwise
+pass. They can withhold approval. They leave established violations and the
+underlying intervals unchanged.
+
+1. For nonbinary single-action outcomes, count nonzero, non-usual amounts per
+   action on rows where the logged action gains probability. Let w be candidate
+   probability divided by logged propensity. Estimate traffic gained per action
+   by summing positive w − 1 contributions. If actions below
+   `evidence.min_events` (default 20) together account for more than 10% of that
+   estimated gain, withhold approval. Zero observed gains cannot establish
+   support. This is a diagnostic minimum, with no nominal error guarantee.
+2. For clustered observations, including lists and numeric choices, divide
+   the row count by the estimated number of rows belonging to a typical row's
+   customer. This approximates the reciprocal sum of squared customer traffic
+   shares. Below 30, withhold approval. The threshold follows the existing
+   minimum for occupied buckets. Bucket collisions make this estimate noisy.
+   Equal counts do not demonstrate independence.
+3. For an optional [bounded cost](GUIDE.md#check-exposure-to-large-costs),
+   assume independent decisions, honest probabilities, complete feedback,
+   full support, cost C in [0,B] and logged probabilities at least p everywhere.
+   Conditional on context, X = C(1 − w) has expectation equal to logged cost
+   minus candidate cost. Its range is [B(1 − 1/p), B]. With n decisions and
+   one-sided candidate budget a = alpha / candidate_budget, Hoeffding gives
+   a lower bound mean(X) − (B/p) sqrt(log(1/a)/(2n)). Require this to exceed
+   the policy limit as well as the ordinary doubly robust lower bound. Requiring
+   both cannot increase the bounded test's false approval probability. This
+   reasoning concerns the aggregate cost metric only. It does not validate
+   the other estimates or the probability of falsely blocking a good model.
+
+The first two checks are heuristics. The third depends on enforceable external
+guarantees. Do not apply any as evidence that unseen losses are impossible.
+
 ## Known limits
 
 - **Hidden groups under 0.5% of decisions.** If the old system never explored for a tiny group and
@@ -714,11 +748,12 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   about 360 amounts were seen under the new action, and a model exactly at its limit was judged wrongly in 8% to 20% of
   5,000 logs instead of 5%: approved for costs, blocked for revenue. Log such an action more often before you judge it,
   or set a stricter limit for the metric.
-  The report warns if the actions that the new model prefers have fewer than 500 amounts each and get at least a tenth
+  The report warns if the actions that the new model prefers have fewer than 500 amounts each and get more than a tenth
   of the changed decisions together (`src/hindsight/amounts.py`). An amount is a result other than 0 and other than the
   metric's most frequent one. In 300 logs of each case, the warning appeared in 100% of the logs of the eight bad
-  cases, and also in 92.3% of the logs of 26 sound cases with costs, revenue or counts. So it is a reason to look, and
-  not a finding, and it changes no verdict: refusing instead would withhold nearly every sound approval in such cases.
+  cases, and also in 92.3% of the logs of 26 sound cases with costs, revenue or counts.
+  The 500-amount warning remains advisory. The separate approval checks above
+  address more severe gaps. These historical rates predate the checks.
   **Above 500 it is no all-clear.** With 1,000 and 2,000 amounts that differ this much, 6% to 10% of the verdicts were
   still wrong. A rule that looks at how uneven the amounts are was tried and dropped: the logs that mislead look even
   (`python benchmarks/rare_amounts.py --trials 300`).

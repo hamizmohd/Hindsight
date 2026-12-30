@@ -2,8 +2,15 @@
 
 ## Unreleased
 
+- Withhold otherwise passing releases when too few informative amounts support
+  actions gaining traffic or too few customers carry the traffic. The default
+  verdict can change on these logs. Existing blocks remain blocks.
+- Add an optional independent cost bound with externally guaranteed maximum
+  cost and minimum logging probability. Reevaluate older approvals with amount
+  warnings or extreme concentration before starting a rollout.
+- Restore CSV and ranked-list evaluation on PyArrow 15 when joining input batches.
 - Require positive evidence for selected group and metric combinations with
-  `segments.required`. Existing policies retain their verdict rules and identities.
+  `segments.required`. Unused policy fields preserve historical rule identities.
   Approval summaries flag inconclusive group checks.
 - Reject empty or unrelated SQLite files before initializing an audit or copy source.
 - Correct the simulated customer benchmark for clipped probabilities. Production

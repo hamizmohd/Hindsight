@@ -44,9 +44,30 @@ This short SQLite exercise says little about network partitions or sustained loa
 could cause paging. Stop at three million here. Ten million and larger were
 not run. Use an isolated host with several GiB of spare RAM and temporary storage,
 monitor both during each step and stop before paging. Temporary disk high water,
-long-run leaks, a matched large-log baseline, skew, feature and
-action count sweeps remain unmeasured. The [pilot results](pilot/synthetic-pilot-results.md)
+long-run leaks and a matched large-log baseline remain unmeasured.
+The [pilot results](pilot/synthetic-pilot-results.md)
 exercise different shapes and concurrency without isolating their performance costs.
+
+## Matched in-memory comparisons
+
+Run `python benchmarks/scale.py shapes --rows 20000`. Each row uses the same
+20,000 simulated decisions and a true gain of 0.04232. The wider input adds
+12 noise features. Splitting each action into four equally likely variants
+preserves the candidate-to-logger probability ratio. The last case merges
+3,000 of 4,000 users into one customer with 75% of traffic.
+
+| Features | Actions | Users | Seconds | Cumulative peak MiB | Gain | Decision |
+|---:|---:|---:|---:|---:|---:|---|
+| 4 | 6 | 4,000 | 1.4017 | 103 | 0.04450 | Approve |
+| 16 | 6 | 4,000 | 0.0557 | 111 | 0.04460 | Approve |
+| 4 | 24 | 4,000 | 0.0605 | 118 | 0.04455 | Approve |
+| 16 | 24 | 4,000 | 0.0792 | 122 | 0.04476 | Approve |
+| 4 | 6 | 1,001 | 0.0623 | 122 | 0.04457 | Insufficient evidence |
+
+All five intervals covered the simulated gain. The concentration check withheld
+approval despite a similar estimate. The first evaluation included cold startup.
+These single timings share one process and cannot establish speedups or isolate
+memory use per configuration.
 
 ## Matched input comparison
 

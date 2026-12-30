@@ -2,22 +2,85 @@
 
 **AI-simulated pilot using synthetic data. This is not a real customer deployment.**
 
-In one stress case the candidate met its configured cost limit exactly, yet the gate
-approved it on 64 of 256 logs (25%). With three dominant customers the reported
-interval covered the population effect on just 77.7% of logs. Treat these cases
+Before the approval checks, a candidate exactly at the cost limit passed on
+64 of 256 logs (25%). The new gate withheld all 64. With three dominant customers
+the reported interval covered the population effect on just 77.7% of logs. Treat these cases
 as unsafe for unattended decisions. A large number of rows alone cannot establish
 how much an unseen loss could cost or how new large customers will respond.
+
+## Approval checks and paired replay
+
+The [replay](../benchmarks/results/approval-replay.json) used seeds 71000000–71000255.
+In the small-shift world only about ten nonzero bills supported the changed action.
+All 256 logs now give insufficient evidence. Zero observed false approvals has a
+two-sided 95% Wilson upper endpoint of 1.48% under this generator. The original
+interval coverage remains 74.6%. For three dominant customers, 29 approvals
+became refusals and 28 blocks remained. For rare but real savings, 255 approvals
+and one refusal stayed unchanged. The earlier blanket warning rule withheld
+all 255 true approvals.
+
+In the [fresh 12-case run](../benchmarks/results/approval-holdout.json) with
+seeds 93000000–93000255, small-shift approvals fell from 57 to zero, short-shop
+approvals from 38 to zero and dominant-customer approvals from 22 to zero.
+All 256 rare-saving cases passed. Unresolved errors include 28 approvals in 256
+360-cost boundary logs, 44 blocks in 256 rare-revenue logs and 31 blocks in 256
+dominant-customer logs. These checks address specific routes to approval.
+They do not correct the underlying uncertainty model or guarantee performance
+on a different distribution. See [assumptions and formulas](DESIGN.md#approval-evidence).
+
+The JSON field `previous_approve` uses the corrected threshold and the ordinary
+evidence checks on exactly the same estimates. `approval_withheld` counts lost
+approvals. The older `withheld` and `screen_*` fields describe the rejected
+blanket rule. Cases reuse seeds. Do not pool their rates.
+
+### Final independent seed range
+
+The [final run](../benchmarks/results/approval-final.json) used 256 logs per
+case, seeds 94000000–94000255, after correcting the treatment of rescaled
+binary outcomes. Each row gives counts. The first eight rows put the limit
+exactly at the population effect. The other six test a zero threshold.
+
+| Case | Previous approvals | Approve | Block | Insufficient | Interval covers truth |
+|---|---:|---:|---:|---:|---:|
+| Higher costs | 27 | 27 | 4 | 225 | 225 |
+| 60 costs | 34 | 34 | 2 | 220 | 220 |
+| 360 costs | 29 | 29 | 2 | 225 | 225 |
+| Rare revenue | 0 | 0 | 40 | 216 | 215 |
+| Short shop | 43 | 0 | 2 | 254 | 211 |
+| Small shift | 51 | 0 | 1 | 255 | 203 |
+| Dominant | 15 | 0 | 22 | 234 | 219 |
+| Balanced | 23 | 23 | 11 | 222 | 222 |
+| Benefit | 256 | 256 | 0 | 0 | 224 |
+| Harm | 0 | 0 | 256 | 0 | 230 |
+| Rare saving | 255 | 254 | 0 | 2 | 236 |
+| Common saving | 256 | 256 | 0 | 0 | 224 |
+| Small shift harm | 3 | 0 | 23 | 233 | 203 |
+| Small shift saving | 196 | 0 | 0 | 256 | 254 |
+
+With the same small-shift losses and a zero threshold the candidate is truly
+harmful. The screen prevented three erroneous approvals. Only 23 logs
+established harm. A refusal must never be interpreted as a successful release.
+For the last row the new action incurs a cost 1% of the time with log standard
+deviation 0.5. The gain is about 0.00431 units per decision. With only about
+two bills expected on that action in the changed contexts, the rule withheld
+all 196 previously valid approvals. This is a substantial loss of power.
+Collect more randomized observations in those contexts. Do not lower the
+evidence floor in response to an observed refusal. Even 360 amounts can leave
+material tail risk. The ordinary interval cannot certify an unknown cost ceiling.
 
 ## Reproduce
 
 From a development installation, run
 
 ```sh
-python benchmarks/statistical_validation.py --trials 256 --seed 71000000 --workers 3 --json validation.json
+python benchmarks/statistical_validation.py --trials 256 --seed 71000000 --workers 1 --case "small shift" --case dominant --case "rare saving" --json replay.json
+python benchmarks/statistical_validation.py --trials 256 --seed 93000000 --workers 2 --json fresh.json
+python benchmarks/statistical_validation.py --trials 256 --seed 94000000 --workers 1 --json final.json
 python -m pytest tests/test_stress_truth.py
 ```
 
-The [recorded run](../benchmarks/results/statistical-validation.json) includes
+The runner now includes the two additional small-shift controls, so the fresh
+command also generates those rows when repeated. The [historical baseline](../benchmarks/results/statistical-validation.json) includes
 the package version, source fingerprint at save time, runtime and pointwise
 95% Wilson intervals for each rate. Timing includes data generation, checks
 and process startup in the first case. This was a shared Windows development
@@ -49,7 +112,7 @@ allows a rate up to about 5.7% by a two-sided 95% Wilson interval. Overall
 metric estimates matched exactly in every pair. A required group can still
 pass on misleading data or a miscalibrated interval.
 
-## Design
+## Historical baseline design and results
 
 Each case has 256 independent synthetic logs using seeds 71000000 through 71000255.
 Cases share seed numbers, so do not pool results. Development used seeds 900000
