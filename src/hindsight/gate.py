@@ -17,6 +17,7 @@ from .segments import Group
 
 Z_LIMIT = 4.0
 MIN_EFFECTIVE_UNITS = 30
+APPROVAL_SCREEN = 2
 
 
 class Verdict(StrEnum):
@@ -54,7 +55,7 @@ class Report:
             "version": __version__,
             "name": self.policy.name,
             "verdict": self.verdict.value,
-            **({"approval_screen": 1} if self.verdict is Verdict.APPROVE else {}),
+            **({"approval_screen": APPROVAL_SCREEN} if self.verdict is Verdict.APPROVE else {}),
             "summary": self.summary,
             **(
                 {"required_group_gaps": _unmet_groups(self.policy, self.estimates)}
@@ -176,8 +177,8 @@ def _evidence_checks(
     return checks
 
 
-def _approval_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> list[Check]:
-    """Additional evidence for an approval only. Never erase an established violation."""
+def _support_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> list[Check]:
+    """Explain insufficient support even when the interval itself is inconclusive."""
     checks = []
     d = est.diagnostics
     if clustered:
@@ -200,9 +201,15 @@ def _approval_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> 
                 False,
                 f"Too few amounts for {', '.join(sparse)} on actions receiving more than 10% "
                 f"of the estimated shift in total. Collect at least {policy.evidence.min_events} "
-                "informative amounts per such action where its probability increases.",
+                "informative amounts per such action where its probability increases. "
+                "Plan a fresh randomized sample in the affected contexts before collecting data.",
             )
         )
+    return checks
+
+
+def _approval_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> list[Check]:
+    checks = _support_checks(est, policy, clustered)
     for metric, result in zip(policy.metrics, est.metrics, strict=True):
         bound = metric.bounded_cost
         if bound is None:
@@ -210,7 +217,7 @@ def _approval_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> 
         # X = cost * (1 - candidate/logged) lies in [B*(1-1/p), B].
         # For independent decisions Hoeffding therefore uses range B/p.
         margin = (bound.maximum / bound.min_propensity) * math.sqrt(
-            -math.log(policy.statistics.effective_alpha) / (2 * d.decisions)
+            -math.log(policy.statistics.effective_alpha) / (2 * est.diagnostics.decisions)
         )
         lower = result.ips.estimate - margin
         checks.append(
@@ -374,6 +381,24 @@ def evaluate(
             f"Required group evidence is incomplete for {', '.join(unmet)}. "
             "Verify group labels and collect fresh independent observations with enough "
             "events and action coverage in each required group."
+        )
+    elif unsure and (gaps := _support_checks(est, policy, source.clustered)):
+        checks.extend(gaps)
+        verdict = Verdict.INSUFFICIENT
+        summary = "Approval withheld. " + " ".join(check.detail for check in gaps)
+    elif (
+        unsure
+        and est.nominal
+        and any(
+            outcome == "uncertain" and _outcome(metric, before) != "uncertain"
+            for outcome, metric, before in zip(outcomes, policy.metrics, est.nominal, strict=True)
+        )
+    ):
+        verdict = Verdict.INSUFFICIENT
+        summary = (
+            f"Uncertainty about {', '.join(unsure)} crosses the limit after accounting "
+            "for large amounts or concentrated traffic. Use fresh independent observations "
+            "to check the effect before deciding."
         )
     elif unsure:
         verdict = Verdict.INSUFFICIENT

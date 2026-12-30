@@ -32,7 +32,7 @@ from .database import Database, DatabaseLocked, Row
 from .drift import check_recent, compare_contexts
 from .errors import ContractError
 from .following import STOPPED
-from .gate import MIN_EFFECTIVE_UNITS, PASSED, PASSED_WITH_GAPS, Report, evaluate
+from .gate import APPROVAL_SCREEN, MIN_EFFECTIVE_UNITS, PASSED, PASSED_WITH_GAPS, Report, evaluate
 from .improve import improve
 from .limits import never_missed, never_missed_in, refusal
 from .rollout import (
@@ -499,7 +499,7 @@ def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any
 
 def _check_prior_approval(report: Mapping[str, Any]) -> None:
     """Older reports lack the full preferred-action counts used by today's screen."""
-    if report.get("approval_screen"):
+    if report.get("approval_screen") == APPROVAL_SCREEN:
         return
     seen = report["diagnostics"]
     busy = seen.get("busy_unit")
@@ -510,6 +510,9 @@ def _check_prior_approval(report: Mapping[str, Any]) -> None:
         raise Conflict(
             "This approval predates the checks for rarely logged amounts. Evaluate again."
         )
+    raise Conflict(
+        "This approval uses a different uncertainty calculation. Evaluate again on fresh data."
+    )
 
 
 def start_rollout(

@@ -26,15 +26,18 @@ from .segments import Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
 from .skew import (
     ORDER,
+    AmountStress,
     Skew,
     Weights,
     busy,
     clumping,
+    cluster_scale,
     excess,
     freedom,
     margin,
     outcome_skew,
     powers,
+    tail_padding,
 )
 
 HIST_EDGES = np.array([0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100])
@@ -103,6 +106,7 @@ class Estimates:
     warnings: tuple[FewAmounts, ...] | None = None  # None if it was not checked
     sums: BucketSums | None = None  # internal; never part of a report
     sparse_amounts: tuple[int, ...] = ()
+    nominal: tuple[Interval, ...] = ()  # before tail and concentration sensitivity
 
 
 class _RewardModel:
@@ -216,6 +220,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     temporal = TemporalDrift.for_policy(policy, policy.drift.blocks) if policy.drift else None
     primary = next(j for j, x in enumerate(policy.metrics) if x.role == "primary")
     majority = Majority(m)
+    stress = AmountStress(m)
     low, high = np.full(m, np.inf), np.full(m, -np.inf)
     yes_no = np.ones(m, dtype=bool)
     rows_read, total_outcome = 0, np.zeros(m)
@@ -242,6 +247,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         model.update(batch, _bucket(batch, g) % cfg.folds)
         groups.discover(batch)
         majority.add(batch.outcomes)
+        stress.add(batch.outcomes)
         low = np.minimum(low, batch.outcomes.min(axis=0))
         high = np.maximum(high, batch.outcomes.max(axis=0))
         yes_no &= ((batch.outcomes == 0) | (batch.outcomes == 1)).all(axis=0)
@@ -261,6 +267,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     inverse = np.zeros((g, k))  # sum of 1/propensity where action a was taken
     taken, mass, max_weight = np.zeros(k), np.zeros(k), 0.0
     forced, above, below = 0.0, np.zeros(m), np.zeros(m)
+    usual_count = np.zeros(m, dtype=np.int64)
     seen = np.zeros(1 << 22, dtype=bool)  # linear counting sketch of distinct units
     histogram = np.zeros(len(HIST_EDGES) + 1, dtype=np.int64)
     table, gain_sq = np.zeros((ORDER, ORDER, m)), np.zeros(m)
@@ -276,6 +283,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         forced += float((1 - batch.candidate[rows, batch.action])[certain].sum())
         above += (batch.outcomes != low).sum(axis=0)
         below += (batch.outcomes != high).sum(axis=0)
+        usual_count += (batch.outcomes == majority.value).sum(axis=0)
         seen[(batch.unit >> np.uint64(42)).astype(np.int64)] = True
         direct = np.einsum("nk,nkm->nm", batch.candidate, q)
         taken_q = q[rows, batch.action]
@@ -304,6 +312,8 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         histogram += np.bincount(np.searchsorted(HIST_EDGES, w, "right"), minlength=len(histogram))
 
     used, busy_unit = count > 0, busy(count)
+    # Include empty buckets in the collision correction used by busy().
+    scale = cluster_scale(count, cfg.effective_alpha) if source.clustered else 1.0
     if used.sum() < 2:
         raise ContractError("All decisions fall in one cluster, so uncertainty cannot be measured")
     count, weight = count[used], weight[used]
@@ -325,6 +335,10 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         weights=clumping(np.repeat(weight[:, None], m, axis=1), count, table[2, 0]),
     )
     results = []
+    nominal = []
+    # Preserve binary classification under rescaling and sign reversal.
+    # A row strictly between the extrema contributes to both counts.
+    amounts = {j for j in range(m) if above[j] + below[j] > n or (low[j] != 0 and high[j] != 0)}
     for j, metric in enumerate(policy.metrics):
         sign = metric.sign
         r, ips, dr = reward[:, j], ips_sum[:, j], dr_sum[:, j]
@@ -343,7 +357,22 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         # A few very large customers leave less to measure the error with.
         values = freedom(count, float(skew.together[j]), float(skew.weights[j]))
         stricter = t_ppf(1 - cfg.effective_alpha, values)
-        effect = around(sign * dr_point, stricter, se, slopes)
+        nominal.append(around(sign * dr_point, stricter, se, slopes))
+        effect = around(sign * dr_point, stricter * scale, se, slopes)
+        if j in amounts and usual_count[j] > n / 2:
+            size = stress.size(j, rows_read, high[j] - low[j], cfg.effective_alpha)
+            pad = tail_padding(size, max_weight, n, cfg.effective_alpha)
+            base = majority.value[j]
+            # Departures on either side of a common baseline, including refunds.
+            left, right = (low[j] < base, high[j] > base)
+            if sign < 0:
+                left, right = right, left
+            effect = Interval(
+                effect.estimate,
+                se,
+                effect.low - (pad if left else 0.0),
+                effect.high + (pad if right else 0.0),
+            )
         results.append(
             MetricEstimate(
                 logged_mean=float(logged),
@@ -371,15 +400,12 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
             (results[primary].dr.low, results[primary].dr.high),
         ),
         warnings=preferred.result(source.actions, [x.name for x in policy.metrics]),
-        # Binary rewards stay binary after changing units or reversing their sign.
-        # A row strictly between the extrema contributes to both counts.
         sparse_amounts=tuple(
-            j
-            for j in preferred.sparse(policy.evidence.min_events)
-            if above[j] + below[j] > n or (low[j] != 0 and high[j] != 0)
+            j for j in preferred.sparse(policy.evidence.min_events) if j in amounts
         ),
+        nominal=tuple(nominal),
         sums=BucketSums(count, dr_sum, cell_weight, skew, max_weight),
-        segments=groups.results(skew),
+        segments=groups.results(skew, clustered=source.clustered),
         sensitivity=analyse(
             outcomes,
             results[primary].logged_mean,

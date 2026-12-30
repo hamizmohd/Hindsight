@@ -6,9 +6,11 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
+from confirmation import SAVING, randomized, run
 from statistical_validation import CASES_TO_RUN
 
 from hindsight.changes import changes
@@ -17,7 +19,66 @@ from hindsight.data import ArraySource
 from hindsight.errors import ContractError
 from hindsight.gate import Verdict, evaluate
 from hindsight.service import _check_prior_approval
+from hindsight.skew import tail_padding
 from hindsight.store import Conflict
+
+
+@pytest.mark.parametrize(
+    "case,seed,was_approval",
+    [
+        ("60 costs", 94000002, True),
+        ("360 costs", 94000006, True),
+        ("rare revenue", 94000002, False),
+        ("dominant", 94000010, False),
+        ("balanced", 94000015, True),
+    ],
+)
+def test_boundary_misses_are_now_covered(case, seed, was_approval):
+    world, _ = CASES_TO_RUN[case]
+    data, policy = world.data(seed)
+    report = evaluate(ArraySource(data, clustered=case in ("dominant", "balanced")), policy)
+    before = report.estimates.nominal[0]
+    if was_approval:
+        assert before.low > world.truth
+    else:
+        assert before.high < world.truth
+    after = report.estimates.metrics[0].dr
+    assert before.estimate == after.estimate
+    assert after.low <= world.truth <= after.high
+    assert report.verdict is Verdict.INSUFFICIENT
+    assert report.decisions_needed is None
+
+
+def test_missing_amount_stress_uses_excess_weight_and_allocated_risk():
+    assert tail_padding(500, 1, 10000, 0.05) == 0
+    assert tail_padding(500, 3, 10000, 0.05 / 3) == pytest.approx(0.1 * math.log(60))
+
+
+def test_single_refund_does_not_disable_cost_protection():
+    world, _ = CASES_TO_RUN["60 costs"]
+    batch, policy = world.data(94000002)
+    y = batch.outcomes.copy()
+    y[np.flatnonzero((batch.action == 0) & (y[:, 0] == 0))[0], 0] = -0.01
+    report = evaluate(ArraySource(replace(batch, outcomes=y)), policy)
+    assert report.estimates.nominal[0].low > world.truth
+    assert report.estimates.metrics[0].dr.low <= world.truth
+    assert report.verdict is Verdict.INSUFFICIENT
+
+
+def test_confirmation_logs_the_actual_marginal_probability():
+    data = randomized(SAVING, 101000001, 10000)
+    moved = data.candidate[:, 1] == 1.0
+    assert moved.any() and (~moved).any()
+    chance = np.where(moved, 0.525, 0.05)
+    np.testing.assert_allclose(data.propensity, np.where(data.action, chance, 1 - chance))
+    assert abs(data.action[moved].mean() - 0.525) < 0.05
+
+
+def test_fresh_sample_can_confirm_savings_without_releasing_harm():
+    original, fresh = 94000001, 101000001
+    saved = run(("saving", original, fresh, 100000))
+    assert saved[:2] == ("approve", True)
+    assert run(("harm", original, fresh, 100000))[0] == "block"
 
 
 @pytest.mark.parametrize(
@@ -28,7 +89,8 @@ def test_previously_approved_boundary_is_withheld(case, seed, reason):
     world, _ = CASES_TO_RUN[case]
     data, policy = world.data(seed)
     report = evaluate(ArraySource(data, clustered=case == "dominant"), policy)
-    assert report.metric_outcomes == ("pass",)
+    assert report.estimates.nominal[0].low > policy.metrics[0].min_improvement
+    assert report.metric_outcomes == ("uncertain",)
     assert report.verdict is Verdict.INSUFFICIENT
     assert reason in report.summary
 
@@ -104,8 +166,12 @@ def test_unscreened_approvals_need_a_new_evaluation_if_evidence_is_at_risk():
     with pytest.raises(Conflict, match="concentrated"):
         _check_prior_approval(report)
     report["diagnostics"]["busy_unit"] = 10
-    _check_prior_approval(report)
+    for stamp in (None, 1, True, 3):
+        with pytest.raises(Conflict, match="fresh data"):
+            _check_prior_approval(dict(report, approval_screen=stamp))
     report["warnings"] = [{"metric": "cost"}]
     with pytest.raises(Conflict, match="rarely logged"):
         _check_prior_approval(report)
-    _check_prior_approval(dict(report, approval_screen=1))
+    with pytest.raises(Conflict, match="rarely logged"):
+        _check_prior_approval(dict(report, approval_screen=1))
+    _check_prior_approval(dict(report, approval_screen=2))

@@ -57,7 +57,8 @@ def one(job):
     approve, block = report.verdict == "approve", report.verdict == "block"
     # Reconstruct the pre-screen verdict on exactly the same log and corrected truth.
     ok = all(c.passed for c in _evidence_checks(est, policy, clustered, 0, True))
-    previous = ok and dr.low > policy.metrics[0].min_improvement
+    raw = est.nominal[0]
+    previous = ok and raw.low > policy.metrics[0].min_improvement
     # One metric, no groups or drift. Only the old Customers limit differed.
     old = 0.0 if clustered else policy.metrics[0].min_improvement
     withheld = bool(est.warnings) or (clustered and world.n / est.diagnostics.busy_unit < 30)
@@ -69,17 +70,22 @@ def one(job):
         "mean_low": dr.low,
         "mean_high": dr.high,
         "coverage": dr.low <= truth <= dr.high,
-        "old_approve": ok and dr.low > old,
-        "old_block": ok and dr.high < old,
+        "old_approve": ok and raw.low > old,
+        "old_block": ok and raw.high < old,
+        "previous_coverage": raw.low <= truth <= raw.high,
+        "previous_block": ok and raw.high < policy.metrics[0].min_improvement,
         "previous_approve": previous,
+        "checkpoint_withheld": previous
+        and (bool(est.sparse_amounts) or (clustered and world.n / est.diagnostics.busy_unit < 30)),
         "approval_withheld": previous and not approve,
         "approve": approve,
         "block": block,
         "refuse": not (approve or block),
         "withheld": withheld,
         "screen_approve": previous and not withheld,
-        "screen_block": block and not withheld,
-        "screen_refuse": withheld or not (previous or block),
+        "screen_block": ok and raw.high < policy.metrics[0].min_improvement and not withheld,
+        "screen_refuse": withheld
+        or not (previous or (ok and raw.high < policy.metrics[0].min_improvement)),
     }
 
 
