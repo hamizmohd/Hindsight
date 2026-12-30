@@ -172,6 +172,9 @@ logs per row for 2.9.0 and 3,000 for now):
 | 3,000 customers, a few very large | 6.0% | 3.0% | 5.9% | 3.5% |
 | **Three of 16% with opposite tastes** | 11.5% | 10.6% | 12.3% | 10.5% |
 
+The last row used a zero limit. Clipping probabilities makes the true effect about +0.000668.
+See the [corrected benchmark](statistical-validation.md) before interpreting this historical comparison.
+
 The two rows in bold are still wrong too often. What the two corrections cost, for models that 2.9.0 approved in exactly
 50%, 80%, 95% and 99% of 1,000 logs (`python benchmarks/approval_cost.py`, budget of 1). "Not reached" means
 that 2.9.0 did not approve so often however good the model was:
@@ -720,7 +723,7 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   still wrong. A rule that looks at how uneven the amounts are was tried and dropped: the logs that mislead look even
   (`python benchmarks/rare_amounts.py --trials 300`).
 - **Three equally large customers with opposite tastes.** If each makes 16% of the decisions, and gains or loses 10 points
-  under the new model, a model exactly at its limit is approved in 10.6% of 3,000 logs and blocked in 10.5%, almost as
+  under the new model, a model near its limit was approved in 10.6% of 3,000 logs and blocked in 10.5%, almost as
   often as with 2.9.0. So few customers cannot show how much customers differ. Look at the largest ones by themselves,
   for example as named groups.
 - **Harm to every second decision of a small group.** If the log rarely shows it, a model exactly at its limit is blocked

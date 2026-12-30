@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Require positive evidence for selected group and metric combinations with
+  `segments.required`. Existing policies retain their verdict rules and identities.
+  Approval summaries flag inconclusive group checks.
+- Reject empty or unrelated SQLite files before initializing an audit or copy source.
+- Correct the simulated customer benchmark for clipped probabilities. Production
+  estimates are unchanged. Add five synthetic pilots and measured calibration limits.
+- Exercise rollout count boundaries on Windows with NumPy 1.26 as well as current NumPy.
+
 ## 2.10.2 (30 December 2026)
 
 The README now links to PyPI and shows how to install the published package with

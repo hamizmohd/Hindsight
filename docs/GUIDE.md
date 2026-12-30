@@ -4,6 +4,7 @@
 - [Use your own data](#use-your-own-data)
 - [Check the log first](#check-the-log-first)
 - [Get the verdict](#get-the-verdict)
+- [Require evidence for a group](#require-evidence-for-a-group)
 - [Confirm a verdict](#confirm-a-verdict)
 - [Let someone else agree first](#let-someone-else-agree-first)
 - [Keep your release rules in versions](#keep-your-release-rules-in-versions)
@@ -110,6 +111,38 @@ hindsight evaluate --logs demo/logs.csv --candidate demo/candidate.csv --policy 
 
 In a deployment pipeline the exit code is the decision: 0 approve, 1 block, 2 not enough evidence. 3 means an error,
 never a verdict.
+
+## Require evidence for a group
+
+In the development checkout, generate `python -m hindsight demo better --out example`.
+Replace its existing `[segments]` table with the following. Keep the metrics and
+their `segment_min_improvement` values. Use a fresh database for practice.
+
+```toml
+[segments]
+columns = ["device", "country"]
+min_decisions = 500
+required = [{ column = "device", value = "tablet", metrics = ["converted", "complained"] }]
+```
+
+Use the TOML upload or a saved policy. The visual form does not author these rules.
+Version 2.10.2 cannot read them. Set the rule **before** evaluating any candidate
+on a log. Changing it changes the rules ID and requires fresh evidence.
+
+By default, inconclusive group findings can coexist with approval. With this rule
+both tablet lower bounds must exceed their respective limits. A missing, pooled,
+too small or uncertain group prevents approval. Check labels, then collect more
+independent observations, events and action coverage. Clear violations still
+block when overall evidence checks pass. Single columns only. The 50 largest
+values per column are separate, and pooled or missing labels cannot be required.
+
+Groups need enough decisions, 30 occupied buckets, effective sample size of at
+least 100 and adequate weight balance. Passing also needs `evidence.min_events`
+(default 20). A harm finding can use five events. The gate divides the candidate's
+error budget by the number of eligible group and metric tests. Eligibility depends
+on observed events, so this adjustment gives no demonstrated familywise guarantee.
+Use independent units, logged randomization, complete outcomes and a fixed candidate.
+Review [known estimation risks](statistical-validation.md) before acting.
 
 ## Confirm a verdict
 

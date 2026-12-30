@@ -11,16 +11,16 @@ licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 
 ## The problem
 
-Your system makes decisions: which offer to show, what price to ask, which language model to ask. Now there is
-a new model. An A/B test is slow, and a bad model costs money while it runs. Averaging the old log only
-shows what followed the old model's choices.
+A new model could change which offer a customer sees or which language model handles a request.
+An A/B test takes time and exposes customers to mistakes. Averaging the old log only shows
+what followed the old model's choices.
 
 If the old system sometimes tried other options, its log can still answer. Hindsight gives more weight to decisions that
 the new model would make more often, estimates what would have happened, and gives one of three verdicts:
 
 | Verdict | Meaning | Exit code |
 |---|---|---|
-| **Approve** | Every requirement is met with the confidence you asked for | 0 |
+| **Approve** | The release rules passed. Some groups can still lack evidence | 0 |
 | **Block** | A requirement would be missed, or a group you named would be harmed | 1 |
 | **Not enough evidence** | The log cannot support an answer, and the report says why | 2 |
 
@@ -41,7 +41,7 @@ from its own display log.
 | All | 0.35% | 0.50% | 0.50% | Approve |
 
 The real improvement always fell inside the predicted interval. Measured with version 2.10.0 and one candidate per log.
-[More tests](docs/EVIDENCE.md)
+[More tests](docs/EVIDENCE.md) · [When the estimates fail](docs/statistical-validation.md) · [Readiness review](docs/readiness.md)
 
 ## See it in your browser
 

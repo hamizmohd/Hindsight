@@ -120,18 +120,20 @@ def size(rows: int) -> None:
         paths = write_large(Path(tmp), rows)
         mb = sum(p.stat().st_size for p in paths) / 2**20
         code = (
-            "import sys,time; sys.path.insert(0, sys.argv[1]); from pathlib import Path\n"
+            "import sys,time,json; sys.path.insert(0, sys.argv[1]); from pathlib import Path\n"
             "from scale import peak_mb\n"
             "from hindsight.service import prepare, execute\nfrom hindsight.store import Store\n"
-            "l, c, p, db = map(Path, sys.argv[2:6]); base = peak_mb(); t = time.time()\n"
-            "s = Store(db); j = prepare(s, l, c, p.read_text(), 'cli'); a = time.time()\n"
-            "r = execute(s, j); b = time.time()\n"
-            "print(f\"{r['verdict']}: fingerprint {a - t:.1f} s, judge {b - a:.1f} s, \""
-            'f"peak memory {peak_mb():.0f} MB ({base:.0f} MB before any data)")'
+            "l, c, p, db = map(Path, sys.argv[2:6]); base = peak_mb()\n"
+            "cpu = time.process_time(); t = time.perf_counter()\n"
+            "s = Store(db); j = prepare(s, l, c, p.read_text(), 'cli'); a = time.perf_counter()\n"
+            "r = execute(s, j); b = time.perf_counter()\n"
+            "print(f\"{r['verdict']}: fingerprint {a - t:.3f} s, judge {b - a:.3f} s, \""
+            'f"CPU {time.process_time()-cpu:.3f}s, JSON {len(json.dumps(r).encode())} bytes, "'
+            'f"peak memory {peak_mb():.0f} MiB ({base:.0f} MiB before any data)")'
         )
         here = str(Path(__file__).parent)
         args = [sys.executable, "-c", code, here, *map(str, paths), str(Path(tmp, "s.db"))]
-        print(f"{rows:,} decisions, {mb:.0f} MB of Parquet", flush=True)
+        print(f"{rows:,} decisions, {mb:.0f} MiB of Parquet", flush=True)
         subprocess.run(args, check=True)  # noqa: S603
 
 

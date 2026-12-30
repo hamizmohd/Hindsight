@@ -1,0 +1,165 @@
+# Engineering readiness review
+
+**Ready for limited technical evaluation only.** Keep deployment decisions outside
+Hindsight. On one cost boundary the gate approved 64 of 256 logs. On another
+it blocked 46 of 256 revenue logs at their limit. These errors matter even when
+a test suite is green. There is no company endorsement or external validation.
+
+- [Statistical validation](statistical-validation.md) and [strict group policy](GUIDE.md#require-evidence-for-a-group)
+- [Five synthetic teams](pilot/synthetic-pilot-results.md) and [repeatable scenarios](pilot/synthetic-pilot-guide.md)
+- [Performance measurements](performance.md) and [operations](operational-readiness.md)
+- [Shadow evaluation checklist](pilot/readiness-checklist.md) and [review questions](pilot/review-request.md)
+
+## Scope and decision record
+
+The baseline was main at `3764dca` after v2.10.2. The Windows suite passed
+1,340 tests and skipped 43. The count fixture used platform-width integers.
+Windows NumPy 1.26 overflowed before exercising valid large counts. Explicit
+64-bit fixtures now reach the production limit check. This required no production
+count change. An unrelated SQLite database could pass verification after implicit
+initialization. Audit and copy now check the original schema before opening a store.
+Recognition alone cannot verify data completeness.
+
+A policy with optional segment checks can still approve despite weak group evidence.
+Positive proof is now mandatory only for predeclared group and metric pairs.
+Missing results, pooling and uncertain intervals prevent approval. Existing harm
+tests keep priority. Historical reports stay unchanged. Reevaluate on fresh data
+when adopting the requirement. Treat past approvals involving rare amounts,
+dominant customers or underpowered groups as requiring independent confirmation.
+
+## Acceptance gates
+
+| Gate | Status | Evidence and open conditions |
+|---|---|---|
+| Statistical integrity | FAIL | Rare costs, revenue and dominant customers miss directional error targets. Strict groups reduce a narrower risk. |
+| Software correctness | PARTIAL | Windows with nginx passed 1,386 tests, skipped 29, five warnings. Local branch-inclusive coverage 94.56%. Hosted jobs and combined 95% threshold remain unverified. |
+| Installation and distribution | PASS | Both clean installs passed the Windows 3.12 checks below. All 91 packaged files including 29 static files and type marker matched source in both local archives. |
+| Operational readiness | PARTIAL | SQLite migration, restore, retry and crash tests passed. PostgreSQL, containers and production failover remain open. |
+| Usability | PARTIAL | Local keyboard tour and public recording checked. Human and assistive technology trials remain open. |
+| Performance | PARTIAL | Four sizes through three million and format comparisons. Insufficient memory headroom for ten million. |
+| Synthetic pilots | PASS | Five fictional teams completed with three discrepancies retained and investigated. This grade covers completion of the experiments only. |
+| Independent AI review | PASS | Fresh statistical, engineering and onboarding reviews challenged results, recovery, regressions and product claims. Findings and follow-up below. |
+| Documentation | PARTIAL | Link and example checks passed. The new policy is development-only. Unassisted onboarding and third-party runbook review remain open. |
+
+The 29 skips comprised 23 PostgreSQL cases, four Go cases, one fork case
+and one filesystem link permission case. FastAPI's TestClient warned about
+the deprecated HTTPX integration. The Windows compatibility lane passed 83
+local checks with NumPy 1.26.4, SciPy 1.12.0 and PyArrow 15.0.2. Ruff lint
+and format checks passed and mypy checked all 61 source modules. No hosted
+workflow was triggered. The final tour and count wording received targeted
+checks alongside the full run.
+
+## AI review
+
+A separate statistical reviewer independently integrated the dominant case,
+reproduced the first seed of all 12 scenarios, and verified Wilson intervals,
+six multiplicity flags and the lost approvals. The package fingerprint in the
+recorded run predates later edits and excludes benchmark scripts. The reviewer
+also identified outcome-dependent eligibility for group tests. The guide explains
+why this limits error guarantees. Those 12 worlds cannot validate group coverage.
+
+A fresh engineering reviewer reproduced a partial table that passed the first
+database probe. Requiring the original columns and a real table resolved this
+and a view impostor in tests. The same review caught misleading policy comparisons.
+Adding mandatory pairs now reads as stricter and dropping them as looser.
+Substitutions remain unranked. No new runtime dependencies or migrations.
+
+These are AI reviews. The business scenarios measure decisions under specified
+costs and logging assumptions. They cannot measure adoption, avoided losses or
+operator trust. A human statistician must challenge the estimand, tail bounds and
+group design. An operator needs to rehearse restore with their own controls.
+A new user should demonstrate an unaided import and explain a refusal.
+
+## Installation and usability evidence
+
+In two fresh Python 3.12 environments, the public `python -m pip install hindsight-gate`
+and a wheel built from the working tree both passed `pip check`. All 91 installed
+package files compared with the public tag matched after newline normalization.
+The public and development builds share the version string until a release is
+approved. Keep them isolated. The source archive built into the wheel and both
+artifacts passed strict Twine checks. Both command entry points printed help,
+and the dashboard, app script and report module returned HTTP 200 on loopback.
+Each installation returned 0 for better, 1 for hidden harm, 2 for broken logging
+and 3 for a missing input. Six audit events verified in each example database.
+
+A fresh AI onboarding reviewer reproduced the hidden-harm example and identified
+overconfident tour text, repeated report link names and an apparent discrepancy
+between 10,000 users in the file and 9,998 independent units. The latter comes
+from estimating distinct units by hash occupancy. The tour now qualifies approval
+and names each link, and the UI and check detail label the estimate.
+
+Browser verification on the development checkout took about five seconds from
+the first tour button to its report link, excluding installation and reading.
+Keyboard activation for the next three steps yielded block, insufficient evidence
+and insufficient evidence. Focus moved to each uniquely named report link.
+Simulated good then harmful traffic triggered a rollback at 1%, with a 0% routing
+instruction and an explicit lack of router confirmation. All 12 events verified.
+The separate public v2.10.2 example showed its simulated read-only banner,
+two of each verdict, a frozen recording time and an intentional rollback at 25%.
+Screen reader, zoom, device, contrast and human completion-time testing remain open.
+
+## Scorecard
+
+Scores are reviewer judgments out of ten. No comparable numerical assessment was
+recorded for these dimensions, so each prior score is unavailable. A 9 requires
+repeatable evidence in the intended environments and no major open risk in that
+area. A 7 allows bounded gaps. A 5 indicates a material gap affecting deployment.
+The overall judgment weights decision risk above polish.
+
+| Area | Prior | Now | Evidence | Weakness and next check |
+|---|---|---:|---|---|
+| Originality | — | 8 | Offline gate and rollout history together | Compare with alternatives on the same tasks |
+| Architecture | — | 8 | Shared engine across CLI and API | Verify parity for every choice type |
+| Code quality | — | 8 | Typed package and narrow changes | Reduce duplication of policy explanations |
+| Statistical reliability | — | 5 | Strong power in simple controls | Resolve 25% boundary approvals on fresh tail scenarios |
+| Mathematical transparency | — | 8 | Known targets and paired screens | Independently derive group error control |
+| Test quality | — | 8 | Broad regression and property tests | Repeat multi-service CI and combined coverage |
+| Security and operations | — | 6 | SQLite restore and access tests | Drill identity failures and PostgreSQL restore |
+| Performance | — | 7 | Measured to three million rows | Repeat under controlled contention |
+| Scalability | — | 6 | Streaming reads, bounded group count | Measure larger ID joins and multi-host load |
+| Documentation | — | 8 | Reproduction commands and failure examples | Test the guide with newcomers |
+| User experience | — | 7 | Guided rollback and group warnings | Test assistive technology and strict policy discovery |
+| Installation | — | 8 | Two clean environments and working entry points | Repeat on Linux and other supported Python versions |
+| Maintainability | — | 7 | Reused group outcomes and set comparison | Keep visual policy builder aligned with TOML |
+| Developer experience | — | 7 | Reusable CLI fixtures and local smoke tests | Simplify provisioning optional services |
+| Reproducibility | — | 8 | Seeds, paired logs, compact JSON | Pin runner and dependency provenance together |
+| Production readiness | — | 5 | Recovery and simulated rollback exercised | Establish operator objectives and statistical eligibility |
+| Open-source maturity | — | 7 | Tagged package and manual publishing safeguards | Obtain external review and support evidence |
+| Overall quality | — | 7 | Useful local technical evaluation | Require calibration and recovery evidence before expansion |
+
+## Proposed 2.11.0 release
+
+A minor version fits the additive policy syntax. Draft release notes follow.
+
+> Hindsight can now require evidence on named groups before approving a candidate.
+> Reports flag unresolved group safety, and SQLite audit and copy commands reject
+> unrecognized sources. New synthetic benchmarks document where rare costs and
+> customer concentration can lead to unreliable verdicts. Review these limitations
+> before relying on an earlier approval.
+
+Before release, resolve the outstanding gates, review the [changelog](../CHANGELOG.md),
+set the same version in pyproject.toml and src/hindsight/__init__.py, date the
+changelog, and run these checks in a clean checkout with development tools.
+
+```sh
+python -m pytest
+ruff check .
+ruff format --check .
+mypy
+python -m build
+python -m twine check --strict dist/*
+```
+
+After explicit owner approval, require green hosted Windows, Linux, PostgreSQL,
+SDK, example and coverage jobs for the release revision. Review the tag and
+GitHub release. Manually dispatch Publish on PyPI at v2.11.0 with input 2.11.0.
+Review the tagged README links and artifacts before approving the pypi environment.
+Keep trusted publishing enabled. Verify a clean install using
+`python -m pip install hindsight-gate==2.11.0` only after publication.
+Repeat the README examples, check the served dashboard and audit a disposable DB.
+
+Back up and verify before upgrading. Test on a restored copy. To roll back,
+isolate writers, retain the current history, reinstall 2.10.2 in a new environment
+and reconcile against the matching pre-upgrade snapshot. Older readers reject
+required rules. Keep those releases paused until reviewed. Never drop protections
+silently to restore compatibility.
