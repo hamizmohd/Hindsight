@@ -95,9 +95,9 @@ def cluster_scale(count: Float, alpha: float) -> float:
     return math.sqrt(effective / quantile)
 
 
-def tail_padding(span: float, peak: float, n: float, alpha: float) -> float:
-    """Stress missing extremes of one observed range at peak excess weight."""
-    return float(missed(alpha) * max(0.0, peak - 1) * span / n)
+def tail_padding(size: float, exposure: float, n: float, alpha: float) -> float:
+    """Stress a missing extreme at peak directional distance from weight one."""
+    return float(missed(alpha) * max(0.0, exposure) * size / n)
 
 
 class AmountStress:

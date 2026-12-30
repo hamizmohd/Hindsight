@@ -50,8 +50,18 @@ def test_boundary_misses_are_now_covered(case, seed, was_approval):
 
 
 def test_missing_amount_stress_uses_excess_weight_and_allocated_risk():
-    assert tail_padding(500, 1, 10000, 0.05) == 0
-    assert tail_padding(500, 3, 10000, 0.05 / 3) == pytest.approx(0.1 * math.log(60))
+    assert tail_padding(500, 0, 10000, 0.05) == 0
+    assert tail_padding(500, 2, 10000, 0.05 / 3) == pytest.approx(0.1 * math.log(60))
+
+
+def test_cost_losing_traffic_affects_the_upper_gain_bound():
+    world, _ = CASES_TO_RUN["common saving"]
+    batch, policy = world.data(94000006)
+    estimates = evaluate(ArraySource(batch), policy).estimates
+    before, after = estimates.nominal[0], estimates.metrics[0].dr
+    # With 50/50 logging and a deterministic candidate, weights are 0 and 2.
+    assert after.high > before.high
+    assert after.high - before.high == pytest.approx(before.low - after.low)
 
 
 def test_single_refund_does_not_disable_cost_protection():

@@ -32,6 +32,7 @@ from .config import ReleasePolicy
 from .data import MAX_ACTIONS, Float, _columns_of, _missing, _read, _slices
 from .engine import _calibration, _leave_one_out
 from .errors import ContractError
+from .gate import MIN_EFFECTIVE_UNITS
 from .limits import HINT, in_words, never_missed
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
@@ -40,6 +41,7 @@ from .skew import (
     AmountStress,
     Skew,
     Weights,
+    busy,
     clumping,
     cluster_scale,
     excess,
@@ -225,12 +227,16 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         ),
     ]
     if c.cluster:
+        effective = n / busy(count)
         findings.append(
             _finding(
-                persons >= need.min_clusters and int(used.sum()) >= 30,
+                persons >= need.min_clusters
+                and int(used.sum()) >= 30
+                and effective >= MIN_EFFECTIVE_UNITS,
                 "Enough separate units",
                 f"Decisions come from {persons:,} different values of {c.cluster}; "
-                f"{need.min_clusters:,} required.",
+                f"{need.min_clusters:,} required. With traffic concentration, the effective "
+                f"count is about {effective:,.1f}. At least {MIN_EFFECTIVE_UNITS} are required.",
             )
         )
     else:
@@ -298,9 +304,15 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
             pad = 0.0
             varying = at_low[j] + at_high[j] < n or (low[j] != 0 and high[j] != 0)
             base = majority.value[j]
-            if varying and (low[j] < base if metric.sign > 0 else high[j] > base):
+            if varying and np.isfinite(base):
                 size = stress.size(j, n, high[j] - low[j], alpha)
-                pad = tail_padding(size, 1 / smallest, n, alpha)
+                # The reference can avoid the logged action (weight zero)
+                # or choose it with certainty (weight 1 / propensity).
+                bad, good = low[j] < base, high[j] > base
+                if metric.sign < 0:
+                    bad, good = good, bad
+                exposure = max(1 / smallest - 1 if bad else 0, 1 if good else 0)
+                pad = tail_padding(size, exposure, n, alpha)
             proof = {
                 s: (
                     -scale

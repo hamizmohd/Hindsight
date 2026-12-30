@@ -96,6 +96,20 @@ def titles(result, level):
     return {f["title"] for f in result["findings"] if f["level"] == level}
 
 
+def test_many_distinct_customers_can_still_have_insufficient_independent_traffic(files, tmp_path):
+    policy = load_policy(files[2])
+    column = policy.columns.cluster
+    assert column
+
+    def concentrate(table):
+        ids = [str(max(0, i - 9000)) for i in range(table.num_rows)]
+        return replaced(table, column, ids)
+
+    result = check_log(rewrite(files, tmp_path, concentrate), policy)
+    assert result["units"] == 3000
+    assert "Enough separate units" in titles(result, "bad")
+
+
 def test_a_log_without_exploration_is_refused(files, tmp_path):
     logs = rewrite(files, tmp_path, lambda t: replaced(t, "propensity", [1.0] * t.num_rows))
     result = check_log(logs, load_policy(files[2]))

@@ -266,6 +266,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     reward, ips_sum, dr_sum = np.zeros((g, m)), np.zeros((g, m)), np.zeros((g, m))
     inverse = np.zeros((g, k))  # sum of 1/propensity where action a was taken
     taken, mass, max_weight = np.zeros(k), np.zeros(k), 0.0
+    min_weight = 1.0
     forced, above, below = 0.0, np.zeros(m), np.zeros(m)
     usual_count = np.zeros(m, dtype=np.int64)
     seen = np.zeros(1 << 22, dtype=bool)  # linear counting sketch of distinct units
@@ -309,6 +310,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         mass += batch.candidate.sum(axis=0)
         weight_sq += float(w @ w)
         max_weight = max(max_weight, float(w.max()))
+        min_weight = min(min_weight, float(w.min()))
         histogram += np.bincount(np.searchsorted(HIST_EDGES, w, "right"), minlength=len(histogram))
 
     used, busy_unit = count > 0, busy(count)
@@ -361,17 +363,19 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         effect = around(sign * dr_point, stricter * scale, se, slopes)
         if j in amounts and usual_count[j] > n / 2:
             size = stress.size(j, rows_read, high[j] - low[j], cfg.effective_alpha)
-            pad = tail_padding(size, max_weight, n, cfg.effective_alpha)
+            gained = tail_padding(size, max_weight - 1, n, cfg.effective_alpha)
+            lost = tail_padding(size, 1 - min_weight, n, cfg.effective_alpha)
             base = majority.value[j]
-            # Departures on either side of a common baseline, including refunds.
+            # A missed amount on an action losing traffic has the opposite
+            # effect. For mixed signs use the larger exposure on each side.
             left, right = (low[j] < base, high[j] > base)
             if sign < 0:
                 left, right = right, left
             effect = Interval(
                 effect.estimate,
                 se,
-                effect.low - (pad if left else 0.0),
-                effect.high + (pad if right else 0.0),
+                effect.low - max(gained if left else 0.0, lost if right else 0.0),
+                effect.high + max(gained if right else 0.0, lost if left else 0.0),
             )
         results.append(
             MetricEstimate(

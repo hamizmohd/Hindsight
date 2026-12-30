@@ -71,6 +71,7 @@ def main():
     parser.add_argument("--fresh", type=int, default=101000000)
     parser.add_argument("--rows", type=int, default=100000)
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--case", action="append", choices=WORLDS)
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args()
     if min(args.trials, args.rows, args.workers) < 1 or min(args.original, args.fresh) < 0:
@@ -80,6 +81,8 @@ def main():
     results = []
     with ProcessPoolExecutor(args.workers) as pool:
         for name, world in WORLDS.items():
+            if args.case and name not in args.case:
+                continue
             jobs = [
                 (name, args.original + i, args.fresh + i, args.rows) for i in range(args.trials)
             ]
