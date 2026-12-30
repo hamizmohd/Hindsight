@@ -412,13 +412,16 @@ def test_the_result_page_names_groups_with_too_little_evidence(tmp_path, minimum
     program = tmp_path / "say.mjs"
     program.write_text(
         "import './page.mjs';\n"
-        "const { worst } = await import('./static/view-report.js');\n"
+        "const { worst, plainReason } = await import('./static/view-report.js');\n"
         "const { reader } = await import('./static/format.js');\n"
-        f"const shown = worst({json.dumps(report.to_dict())}, reader, [], () => {{}});\n"
+        f"const report = {json.dumps(report.to_dict())};\n"
+        "const shown = worst(report, reader, [], () => {});\n"
+        "console.log(plainReason({report}, [], reader));\n"
         "console.log(shown ? shown.textContent : 'nothing');\n",
         encoding="utf-8",
     )
-    assert "g: b" in node(program)
+    shown = node(program)
+    assert "g: b" in shown and "Safety remains unproven" in shown
 
 
 def test_small_groups_never_block_but_clear_harm_there_withholds_an_approval():

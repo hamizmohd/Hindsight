@@ -259,6 +259,7 @@ def test_a_series_with_such_a_limit_can_block_but_not_approve(newer, tmp_path, m
     assert report["verdict"] == "insufficient_evidence"
     assert "'complained'" in report["summary"] and "new evaluation" in report["summary"]
     assert "meets every requirement" not in report["summary"]
+    assert "Overall requirements passed" not in report["summary"]
     assert "lack the evidence" in report["summary"] and "country=" in report["summary"]
     assert replay(json.loads(json.dumps(store.get(run))), *newer["good"])["differences"] == []
     assert again("aged")[1]["verdict"] == "block"

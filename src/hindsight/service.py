@@ -32,7 +32,7 @@ from .database import Database, DatabaseLocked, Row
 from .drift import check_recent, compare_contexts
 from .errors import ContractError
 from .following import STOPPED
-from .gate import PASSED, Report, evaluate
+from .gate import PASSED, PASSED_WITH_GAPS, Report, evaluate
 from .improve import improve
 from .limits import never_missed, never_missed_in, refusal
 from .rollout import (
@@ -152,7 +152,7 @@ def judge_job(job: Job) -> dict[str, Any]:
         report["summary"] = (
             f"{refusal(found)} A re-check keeps the rules it began with, so this one cannot "
             "approve. Start a new evaluation with a limit that can be missed."
-            + report["summary"].removeprefix(PASSED)  # which groups are unproven, for example
+            + report["summary"].removeprefix(PASSED).removeprefix(PASSED_WITH_GAPS)
         )
     return {**report, "inputs": _inputs(job)}
 

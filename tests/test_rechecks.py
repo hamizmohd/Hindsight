@@ -57,6 +57,20 @@ def again(store, files, series, which, name=None):
     return judge(store, files, which, rechecks.Batch(series["id"], name or which))
 
 
+def test_mandatory_evidence_survives_recheck(store, files):
+    strict = files["policy"].replace(
+        "[segments]",
+        '[segments]\nrequired = [{column="device", value="watch", metrics=["converted"]}]',
+    )
+    inputs = dict(files, policy=strict)
+    first, report = judge(store, inputs, "first")
+    series = rechecks.start(store, first, "ana")
+    _, newer = again(store, inputs, series, "good")
+    for result in (report, newer):
+        assert result["verdict"] == "insufficient_evidence"
+        assert "device=watch" in result["required_group_gaps"][0]
+
+
 def age(store, table, days, where="1 = 1"):
     then = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")
     with store.write() as db:

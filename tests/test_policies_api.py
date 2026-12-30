@@ -19,6 +19,30 @@ def body(limit=0.0, **more):
     return {"name": "offers", "policy": TEXT.format(limit), **more}
 
 
+def test_required_group_saved_cli_report_and_rollout(tmp_path, capsys):
+    logs, candidate, policy = write_demo("better", tmp_path / "in")
+    original = policy.read_text(encoding="utf-8")
+    strict = original.replace(
+        "[segments]",
+        '[segments]\nrequired = [{column="device", value="watch", metrics=["converted"]}]',
+    )
+    db = tmp_path / "a.db"
+    with TestClient(create_app(db), base_url="http://localhost") as client:
+        for text in (original, strict):
+            assert client.post("/api/policies", json=body(policy=text)).status_code == 201
+        assert "watch" in client.get("/api/policies/default/offers/changes?old=1&new=2").text
+    args = ["evaluate", "--logs", logs, "--candidate", candidate, "--saved-policy", "offers@2"]
+    assert main([*map(str, args), "--db", str(db)]) == 2
+    assert "device=watch" in capsys.readouterr().out
+    with TestClient(create_app(db), base_url="http://localhost") as client:
+        (item,) = client.get("/api/evaluations").json()
+        path = f"/api/evaluations/{item['id']}"
+        assert "watch" in client.get(path).json()["report"]["required_group_gaps"][0]
+        assert "watch" in client.get(path + "/report.md").text
+        assert client.post("/api/rollouts", json={"evaluation_id": item["id"]}).status_code == 409
+        assert client.get("/api/audit/verify").json()["ok"]
+
+
 def test_save_read_and_compare(client):
     assert client.post("/api/policies", json=body()).json()["version"] == 1
     second = client.post("/api/policies", json=body(-0.1, note="Too strict"))

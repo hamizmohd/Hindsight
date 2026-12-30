@@ -83,7 +83,14 @@ class Evidence(_Strict):
     )
 
 
+class RequiredGroup(_Strict):
+    column: str = Field(min_length=1)
+    value: str = Field(min_length=1)
+    metrics: tuple[str, ...] = Field(min_length=1, max_length=20)
+
+
 class Segments(_Strict):
+    required: tuple[RequiredGroup, ...] = Field(default=(), max_length=500)
     columns: tuple[str, ...] = Field(default=(), max_length=10)
     min_decisions: int = Field(
         default=500, ge=100, description="Smaller groups are reported but never judged."
@@ -192,6 +199,20 @@ class ReleasePolicy(_Strict):
         # A limit that can never be checked must not be silently ignored.
         if not groups and any(m.segment_min_improvement is not None for m in self.metrics):
             raise ValueError("segment_min_improvement needs [segments].columns")
+        limited = {m.name for m in self.metrics if m.segment_min_improvement is not None}
+        seen: set[tuple[str, str, str]] = set()
+        for rule in self.segments.required:
+            if rule.column not in groups or CROSS in rule.column:
+                raise ValueError("segments.required needs a single declared segment column")
+            if rule.value in {"(missing)", "(other)"}:
+                raise ValueError("segments.required cannot target missing or pooled labels")
+            for metric in rule.metrics:
+                if metric not in limited:
+                    raise ValueError(f"required metric {metric} needs segment_min_improvement")
+                key = (rule.column, rule.value, metric)
+                if key in seen:
+                    raise ValueError("duplicate required group metric")
+                seen.add(key)
         return self
 
 
@@ -199,6 +220,8 @@ def rules_id(policy: ReleasePolicy) -> str:
     """Identity of everything that affects the verdict. The display name does not."""
     rules = policy.model_dump(mode="json", exclude={"name"})
     # Fields added after v1 are left out when unused, so existing logs keep their identity.
+    if not policy.segments.required:
+        del rules["segments"]["required"]
     if not policy.segments.columns:
         del rules["segments"]
     elif not policy.segments.pairs:

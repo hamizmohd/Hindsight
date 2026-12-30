@@ -54,6 +54,11 @@ class Report:
             "name": self.policy.name,
             "verdict": self.verdict.value,
             "summary": self.summary,
+            **(
+                {"required_group_gaps": _unmet_groups(self.policy, self.estimates)}
+                if self.policy.segments.required and self.verdict is Verdict.INSUFFICIENT
+                else {}
+            ),
             "decisions_needed": self.decisions_needed,
             "confidence": self.estimates.confidence,
             "metrics": metrics,
@@ -162,7 +167,7 @@ def _evidence_checks(
             Check(
                 "Enough independent units",
                 d.independent_units >= need.min_clusters and d.occupied_buckets >= 30,
-                f"Decisions come from {d.independent_units:,} independent units; "
+                f"Decisions come from an estimated {d.independent_units:,} independent units. "
                 f"{need.min_clusters:,} required.",
             ),
         )
@@ -227,6 +232,19 @@ def _group_note(policy: ReleasePolicy, est: Estimates) -> str:
     return note
 
 
+def _unmet_groups(policy: ReleasePolicy, est: Estimates) -> list[str]:
+    """Require positive evidence using the existing multiplicity-adjusted group tests."""
+    outcomes = {(g.column, g.value, m.name): m.outcome for g in est.segments for m in g.metrics}
+    unmet = []
+    for rule in policy.segments.required:
+        for metric in rule.metrics:
+            outcome = outcomes.get((rule.column, rule.value, metric), "missing or pooled")
+            if outcome != "pass":
+                reason = outcome.replace("_", " ")
+                unmet.append(f"{rule.column}={rule.value} ({metric}, {reason})")
+    return unmet
+
+
 def _look_harmed(est: Estimates) -> list[str]:
     """Groups that look clearly worse than their limit, although that is not proven."""
     return [
@@ -251,6 +269,7 @@ def _drift(est: Estimates, recent: ContextDrift | None) -> tuple[list[str], list
 
 
 PASSED = "The candidate meets every requirement with the confidence this policy demands."
+PASSED_WITH_GAPS = "Overall requirements passed. Safety remains unproven for some groups."
 
 
 def evaluate(
@@ -288,6 +307,13 @@ def evaluate(
                 named += f" and {len(harmed) - 5} more"
             parts.append(f"It would harm a group beyond the allowed limit: {named}.")
         summary = " ".join(parts)
+    elif unmet := _unmet_groups(policy, est):
+        verdict = Verdict.INSUFFICIENT
+        summary = (
+            f"Required group evidence is incomplete for {', '.join(unmet)}. "
+            "Verify group labels and collect fresh independent observations with enough "
+            "events and action coverage in each required group."
+        )
     elif unsure:
         verdict = Verdict.INSUFFICIENT
         needed = _decisions_needed(policy, est, outcomes)
@@ -307,6 +333,8 @@ def evaluate(
         verdict = Verdict.APPROVE
         summary = PASSED
     note = _group_note(policy, est)
+    if note and verdict is Verdict.APPROVE:
+        summary = PASSED_WITH_GAPS
     summary += note
     stale, notes = _drift(est, recent)
     if stale and verdict is Verdict.APPROVE:

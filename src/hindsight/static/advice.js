@@ -39,6 +39,9 @@ export function nextSteps(item) {
   const failed = r.checks.filter((c) => !c.passed);
   if (failed.length) return [...new Set(failed.map((c) => FAILED[c.name]?.[1] ?? c.detail))];
   if (r.verdict === "approve") return [];
+  if (r.required_group_gaps?.length) {
+    return ["Check group labels and collect fresh independent decisions with enough events and action coverage for each required group."];
+  }
   const read = (m) => reader({ ...m, scale: item.scales?.[m.name] });
   if (r.verdict === "block") {
     const missed = r.metrics.filter((m) => m.outcome === "fail");
