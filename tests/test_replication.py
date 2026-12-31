@@ -230,3 +230,81 @@ def test_replicating_clustered_policy_cannot_treat_customers_as_independent_rows
     )
     with pytest.raises(ContractError, match="clustered source"):
         evaluate(replace(source, clustered=False), policy)
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_blank_customer_column_cannot_silently_split_rows(blank):
+    from hindsight.config import parse_policy
+    from hindsight.demo import POLICY
+    from hindsight.errors import ContractError
+    from hindsight.service import _check_prior_approval
+    from hindsight.store import Conflict
+
+    with pytest.raises(ContractError, match=r"columns\.cluster"):
+        parse_policy(POLICY.replace('"user_id"', f'"{blank}"'))
+    source, _, policy = setup_case("benefit")
+    report = evaluate(source, policy).to_dict()
+    report["policy"]["columns"]["cluster"] = blank
+    with pytest.raises(Conflict, match="blank customer"):
+        _check_prior_approval(report)
+
+
+def test_legacy_crossed_groups_must_be_unambiguous_to_roll_out():
+    from hindsight.service import _check_prior_approval
+    from hindsight.store import Conflict
+
+    source, _, policy = setup_case("benefit")
+    report = evaluate(source, policy).to_dict()
+    report["policy"]["segments"].update(columns=["a", "b"], pairs=True)
+    group = dict(column="a \u00d7 b", value="x \u00d7 y", metrics=[])
+    report["segments"] = [group]
+    _check_prior_approval(report)
+    group["value"] += " \u00d7 z"
+    with pytest.raises(Conflict, match="Ambiguous"):
+        _check_prior_approval(report)
+
+
+def test_stratum_imbalance_reports_actual_gap_without_relaxing_threshold():
+    from confirmation_checks import QUOTAS, quota
+
+    from hindsight.config import parse_policy
+
+    batch = quota(114000045, False, 40000)
+    report = evaluate(ArraySource(batch), parse_policy(QUOTAS))
+    assert report.verdict is Verdict.INSUFFICIENT
+    assert "tier=large" in report.summary and "Weights balance" in report.summary
+    assert "0.98871" in report.summary and "3.54 standard errors" in report.summary
+    assert "Sampling variation" in report.summary
+    assert "approval_screen" not in report.to_dict()
+
+
+def test_no_deployment_ranking_from_sample_quotas():
+    from confirmation_checks import QUOTAS, quota
+
+    from hindsight.compare import compare
+    from hindsight.config import parse_policy
+
+    policy = parse_policy(QUOTAS)
+    good, bad = [evaluate(ArraySource(quota(112000000, harm)), policy) for harm in (False, True)]
+    result = compare([("good", good), ("bad", bad)])
+    assert good.verdict is Verdict.APPROVE and result.pairs[0].difference.low > 0
+    assert result.recommended is None and result.pairs[0].better is None
+    assert "sampled proportions" in result.summary
+
+
+def test_preflight_checks_actual_quota_coverage(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from confirmation_checks import QUOTAS
+
+    from hindsight.config import parse_policy
+
+    log, _, _ = write_demo("better", tmp_path, 12000, "parquet")
+    base = pq.read_table(log)
+    for value in ("small", "unknown", None):
+        table = base.append_column("tier", pa.array(["large", value] * 6000))
+        pq.write_table(table, tmp_path / "study.parquet")
+        result = check_log(tmp_path / "study.parquet", parse_policy(QUOTAS))
+        assert not result["metrics"]
+        finding = next(f for f in result["findings"] if "stratum" in f["title"])
+        assert finding["level"] == ("weak" if value == "small" else "bad")

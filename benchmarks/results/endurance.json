@@ -1,0 +1,84 @@
+{
+  "openblas_threads": "1",
+  "openmp_threads": "1",
+  "rows_per_run": 10000,
+  "input_bytes": 1232285,
+  "report_bytes": 15885,
+  "verdict": "approve",
+  "warmup_runs": 5,
+  "warm_memory": {
+    "rss_mib": 106.3,
+    "private_commit_mib": 128.36
+  },
+  "windows": [
+    {
+      "runs": 50,
+      "rss_mib": 107.7,
+      "private_commit_mib": 129.19,
+      "median_ms": 240.37,
+      "p95_ms": 295.74,
+      "folder_bytes": 2448797
+    },
+    {
+      "runs": 100,
+      "rss_mib": 107.09,
+      "private_commit_mib": 130.13,
+      "median_ms": 230.58,
+      "p95_ms": 261.21,
+      "folder_bytes": 3382685
+    },
+    {
+      "runs": 150,
+      "rss_mib": 108.12,
+      "private_commit_mib": 129.51,
+      "median_ms": 241.54,
+      "p95_ms": 302.48,
+      "folder_bytes": 4308381
+    },
+    {
+      "runs": 200,
+      "rss_mib": 106.86,
+      "private_commit_mib": 129.71,
+      "median_ms": 242.38,
+      "p95_ms": 326.25,
+      "folder_bytes": 5238173
+    },
+    {
+      "runs": 250,
+      "rss_mib": 107.72,
+      "private_commit_mib": 131.91,
+      "median_ms": 238.5,
+      "p95_ms": 285.36,
+      "folder_bytes": 6167965
+    },
+    {
+      "runs": 300,
+      "rss_mib": 108.96,
+      "private_commit_mib": 133.16,
+      "median_ms": 230.58,
+      "p95_ms": 261.1,
+      "folder_bytes": 7093661
+    },
+    {
+      "runs": 350,
+      "rss_mib": 108.28,
+      "private_commit_mib": 132.76,
+      "median_ms": 207.09,
+      "p95_ms": 270.94,
+      "folder_bytes": 8019357
+    },
+    {
+      "runs": 400,
+      "rss_mib": 108.6,
+      "private_commit_mib": 133.06,
+      "median_ms": 203.29,
+      "p95_ms": 226.07,
+      "folder_bytes": 8949149
+    }
+  ],
+  "peak_mib": 119.03,
+  "wall_s": 93.465,
+  "cpu_s": 86.141,
+  "rows_per_s": 42797,
+  "events_verified": 810
+}

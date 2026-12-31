@@ -17,12 +17,15 @@ export async function compareView(ctx) {
     return;
   }
   const [a, b] = items;
+  const quotas = items.some((item) => item.report.policy?.segments?.stratified);
   const sameLog = a.logs_sha256 === b.logs_sha256;
   const names = [...new Set(items.flatMap((i) => i.report.metrics.map((m) => m.name)))];
 
   ctx.main.replaceChildren(
     el("div", { class: "stack tight" }, crumbs("#/evaluations", "Evaluations"), pageHead("Comparison")),
-    el("div", { class: `note ${sameLog ? "neutral" : "warn"}` }, el("p", {}, sameLog
+    el("div", { class: `note ${sameLog && !quotas ? "neutral" : "warn"}` }, el("p", {}, quotas
+      ? "Quota estimates reflect the sampled groups. Their proportions can differ in deployment, so these averages cannot identify a deployment winner."
+      : sameLog
       ? "Both were judged on the same log. Ranges that overlap do not prove the two are equal; for that, run hindsight compare."
       : "These were judged on different logs, so a difference may come from the data and not from the models.")),
     el("div", { class: "columns cards" }, items.map((item, i) => {

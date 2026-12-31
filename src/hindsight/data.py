@@ -377,6 +377,14 @@ class FileSource:
             mapped = []
             for value in encoded.dictionary.to_pylist():
                 label = MISSING if value is None or value == "" else value
+                if value in {MISSING, "(other)"}:
+                    raise ContractError(
+                        f"Segment '{name}' uses reserved label {value!r}. Rename it."
+                    )
+                if crossed and CROSS.strip() in label:
+                    raise ContractError(
+                        f"Rename values with a multiplication sign in '{name}' before crossing"
+                    )
                 if label not in codes:
                     if len(names) >= MAX_SEGMENT_VALUES:
                         raise ContractError(

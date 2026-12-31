@@ -2,6 +2,66 @@
 
 **AI-simulated pilot using synthetic data. This is not a real customer deployment.**
 
+## Independent synthetic challenge
+
+An independently written generator tested 16 scenarios on 128 fresh logs
+each. It uses binary outcomes, randomized action probabilities that vary
+with a feature and a candidate that always selects action one. The quota
+reference group gains 5.4 percentage points on average. The target group
+can lose even when the pooled effect is positive. Customer studies vary
+baseline and treatment effect by customer. Three customers account for half
+the decisions in the concentrated design. The one-sided error setting was
+5% with one candidate. The two-sided aggregate intervals are nominally 90%.
+
+| Scenario | Approve | Block | Inconclusive |
+|---|---:|---:|---:|
+| Equal quotas, target exactly at limit | 2 | 1 | 125 |
+| Unequal quotas, target exactly at limit | 0 | 1 | 127 |
+| Clear quota gain | 126 | 0 | 2 |
+| Clear quota loss | 0 | 127 | 1 |
+| Target loss masked by average gain | 0 | 31 | 97 |
+| Replicated customer boundary | 0 | 0 | 128 |
+| Replicated customer gain | 128 | 0 | 0 |
+| Replicated customer loss | 0 | 126 | 2 |
+
+Across the [16 scenarios](../benchmarks/results/independent-validation.json),
+all four directional errors occurred at exact equality. In the equal-quota
+case the pointwise Wilson 95% upper endpoint for 2 approvals in 128 is
+about 5.5%. Only 7 of 128 small quota gains passed, and just 6 of 128
+small losses were blocked. The sparse 2% exploration cases and concentrated
+gain all remained inconclusive. Coverage of the true aggregate effect ranged
+from 111 to 127 of 128 by scenario. These measurements cannot establish a
+uniform error bound.
+
+A [paired follow-up](../benchmarks/results/quota-confirmation.json) used
+fresh seeds starting at 122000000. Each cell gives counts of approvals,
+blocks and inconclusive results in that order.
+
+| Target effect | Logs | Quotas alone | Quotas with replication |
+|---|---:|---:|---:|
+| Zero, equal quotas | 512 | 6 / 15 / 491 | 0 / 1 / 511 |
+| Zero, unequal quotas | 512 | 0 / 4 / 508 | 0 / 0 / 512 |
+| Clear gain | 128 | 126 / 0 / 2 | 123 / 0 / 5 |
+| Clear loss | 128 | 0 / 128 / 0 | 0 / 128 / 0 |
+
+At equal quotas the ordinary directional rates were 1.17% for approval
+and 2.93% for blocking. Their pointwise Wilson 95% upper endpoints were
+2.53% and 4.78%. Replication withheld three additional valid approvals and
+still produced one false block at equality. No error rate is guaranteed
+to be zero. Keep insufficient evidence separate from a finding of harm.
+
+In the earlier 40,000-per-tier study, seed 114000045 yielded a mean weight
+of 0.98871 in the large tier. Its absolute gap of 0.01129 exceeded both
+0.005 and three estimated standard errors (observed 3.54). The simulator
+used correct probabilities. Random variation can still trigger a refusal.
+The retained regression checks both the verdict and its explanation.
+
+Run `python benchmarks/independent_validation.py --json independent.json`
+and `python benchmarks/quota_confirmation.py --json confirmation.json`.
+The latter compares the optional replication rule on identical fresh rows.
+Predeclare one rule before collecting real data. Selecting the more
+convenient result after the fact invalidates the decision procedure.
+
 ## Follow-up confirmation
 
 The [paired checks](../benchmarks/results/confirmation-checks.json) reproduce

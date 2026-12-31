@@ -151,6 +151,12 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
     text = {c.id, c.action, c.cluster}
     types = {n: pa.string() if n in text else pa.float64() for n in columns}
 
+    stratum = policy.segments.columns[0] if policy.segments.stratified else None
+    quotas = {rule.value: 0 for rule in policy.segments.required}
+    unexpected = False
+    if stratum is not None:
+        types[stratum] = pa.string()
+
     g, m, n = cfg.buckets, len(names), 0
     codes: dict[str, int] = {}
     # Sums of y and u y. The last column has a 1 for y, which leaves the weights themselves.
@@ -168,6 +174,13 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
     units: list[Any] = []
 
     for batch in _slices(_read(logs, types), ROWS):
+        if stratum is not None:
+            for item in batch.column(stratum).value_counts().to_pylist():
+                value = item["values"]
+                if value in quotas:
+                    quotas[value] += item["counts"]
+                else:
+                    unexpected = True
         require_text(batch, c.id, n, logs)
         require_text(batch, c.action, n, logs)
         unique.add(batch.column(c.id), np.arange(n, n + batch.num_rows))
@@ -285,7 +298,20 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         if few and k > 1 and not rate[i]:
             findings.append(Finding("weak", f"Few amounts of {name} for some actions", few))
 
-    if cfg.replicate:
+    if stratum is not None:
+        minimum = max(need.min_decisions, policy.segments.min_decisions)
+        smallest_quota = min(quotas.values())
+        findings.append(
+            Finding(
+                "bad" if unexpected or smallest_quota < minimum else "weak",
+                "Independent evidence required in every stratum",
+                f"The smallest declared stratum has {smallest_quota:,} decisions. "
+                f"Each needs at least {minimum:,} and must pass all checks independently. "
+                + ("The log also contains undeclared strata. " if unexpected else "")
+                + "A pooled power forecast cannot establish readiness.",
+            )
+        )
+    if cfg.replicate and stratum is None:
         findings.append(
             Finding(
                 "weak",
@@ -296,7 +322,7 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
             )
         )
     metrics = []
-    if k > 1 and int(used.sum()) > 1:
+    if stratum is None and k > 1 and int(used.sum()) > 1:
         off = table[0, 1] / n  # how far the first rows were from the mean
         away = np.append(off, 0.0)
         reference = _Reference(

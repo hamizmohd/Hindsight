@@ -1,0 +1,553 @@
+{
+ "script": "independent_validation.py",
+ "version": "2.10.2",
+ "code": "ab3307759a16",
+ "trials": 128,
+ "alpha": 0.05,
+ "limit": 0.0,
+ "reference_quota": 8000,
+ "cluster_decisions": 12000,
+ "customers": 300,
+ "smoke": false,
+ "provenance": "Synthetic independent challenge. No customer observations.",
+ "results": [
+  {
+   "name": "equal quotas",
+   "baseline": 0.5,
+   "exploration": 0.4,
+   "effect": 0,
+   "quota": 8000,
+   "concentrated": false,
+   "seed": 121000000,
+   "target_gain": 0.0,
+   "sample_mix_gain": 0.027,
+   "mean_estimate": 0.026426221695495758,
+   "covered": 115,
+   "failed_checks": {},
+   "approve": 2,
+   "approve_95": [
+    0.004295449710144079,
+    0.055180976679817195
+   ],
+   "block": 1,
+   "block_95": [
+    0.0013804318928742412,
+    0.04292625943886061
+   ],
+   "insufficient_evidence": 125,
+   "insufficient_evidence_95": [
+    0.9333562549485678,
+    0.9919975836032445
+   ],
+   "false_approvals": 2,
+   "false_blocks": 1,
+   "power": null
+  },
+  {
+   "name": "unequal quotas",
+   "baseline": 0.12,
+   "exploration": 0.1,
+   "effect": 0,
+   "quota": 1000,
+   "concentrated": false,
+   "seed": 121010000,
+   "target_gain": 0.0,
+   "sample_mix_gain": 0.048,
+   "mean_estimate": 0.04662007038428012,
+   "covered": 118,
+   "failed_checks": {},
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 1,
+   "block_95": [
+    0.0013804318928742412,
+    0.04292625943886061
+   ],
+   "insufficient_evidence": 127,
+   "insufficient_evidence_95": [
+    0.9570737405611394,
+    0.9986195681071257
+   ],
+   "false_approvals": 0,
+   "false_blocks": 1,
+   "power": null
+  },
+  {
+   "name": "local gain",
+   "baseline": 0.12,
+   "exploration": 0.1,
+   "effect": 0.004,
+   "quota": 8000,
+   "concentrated": false,
+   "seed": 121020000,
+   "target_gain": 0.0036000000000000003,
+   "sample_mix_gain": 0.0288,
+   "mean_estimate": 0.02992673993579299,
+   "covered": 112,
+   "failed_checks": {
+    "Within-stratum confirmation": 2
+   },
+   "approve": 7,
+   "approve_95": [
+    0.02674020138134635,
+    0.10858490029974709
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 121,
+   "insufficient_evidence_95": [
+    0.8914150997002529,
+    0.9732597986186536
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.0546875
+  },
+  {
+   "name": "local harm",
+   "baseline": 0.12,
+   "exploration": 0.1,
+   "effect": -0.004,
+   "quota": 8000,
+   "concentrated": false,
+   "seed": 121030000,
+   "target_gain": -0.0036000000000000003,
+   "sample_mix_gain": 0.0252,
+   "mean_estimate": 0.025157769918072267,
+   "covered": 117,
+   "failed_checks": {
+    "Within-stratum confirmation": 1
+   },
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 6,
+   "block_95": [
+    0.02165784417192377,
+    0.09849752245094323
+   ],
+   "insufficient_evidence": 122,
+   "insufficient_evidence_95": [
+    0.9015024775490568,
+    0.9783421558280763
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.046875
+  },
+  {
+   "name": "clear gain",
+   "baseline": 0.5,
+   "exploration": 0.4,
+   "effect": 0.09,
+   "quota": 8000,
+   "concentrated": false,
+   "seed": 121040000,
+   "target_gain": 0.054,
+   "sample_mix_gain": 0.054,
+   "mean_estimate": 0.05398199051746429,
+   "covered": 114,
+   "failed_checks": {
+    "Within-stratum confirmation": 2
+   },
+   "approve": 126,
+   "approve_95": [
+    0.9448190233201829,
+    0.9957045502898559
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 2,
+   "insufficient_evidence_95": [
+    0.004295449710144079,
+    0.055180976679817195
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.984375
+  },
+  {
+   "name": "clear harm",
+   "baseline": 0.5,
+   "exploration": 0.4,
+   "effect": -0.09,
+   "quota": 8000,
+   "concentrated": false,
+   "seed": 121050000,
+   "target_gain": -0.054,
+   "sample_mix_gain": 0.0,
+   "mean_estimate": 0.00024058414028004654,
+   "covered": 111,
+   "failed_checks": {
+    "Weights balance": 1
+   },
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 127,
+   "block_95": [
+    0.9570737405611394,
+    0.9986195681071257
+   ],
+   "insufficient_evidence": 1,
+   "insufficient_evidence_95": [
+    0.0013804318928742412,
+    0.04292625943886061
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.9921875
+  },
+  {
+   "name": "masked harm",
+   "baseline": 0.12,
+   "exploration": 0.1,
+   "effect": -0.09,
+   "quota": 1000,
+   "concentrated": false,
+   "seed": 121060000,
+   "target_gain": -0.081,
+   "sample_mix_gain": 0.039,
+   "mean_estimate": 0.03883343255014066,
+   "covered": 115,
+   "failed_checks": {
+    "Weights balance": 1
+   },
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 31,
+   "block_95": [
+    0.17618737999242146,
+    0.3232113630861063
+   ],
+   "insufficient_evidence": 97,
+   "insufficient_evidence_95": [
+    0.6767886369138937,
+    0.8238126200075785
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.2421875
+  },
+  {
+   "name": "low support gain",
+   "baseline": 0.5,
+   "exploration": 0.02,
+   "effect": 0.09,
+   "quota": 1000,
+   "concentrated": false,
+   "seed": 121070000,
+   "target_gain": 0.0882,
+   "sample_mix_gain": 0.057800000000000004,
+   "mean_estimate": 0.05708560331066519,
+   "covered": 121,
+   "failed_checks": {},
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 128,
+   "insufficient_evidence_95": [
+    0.9708630437264916,
+    1.0
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.0
+  },
+  {
+   "name": "low support harm",
+   "baseline": 0.5,
+   "exploration": 0.02,
+   "effect": -0.09,
+   "quota": 1000,
+   "concentrated": false,
+   "seed": 121080000,
+   "target_gain": -0.0882,
+   "sample_mix_gain": 0.0382,
+   "mean_estimate": 0.03750522459278873,
+   "covered": 119,
+   "failed_checks": {},
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 128,
+   "insufficient_evidence_95": [
+    0.9708630437264916,
+    1.0
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.0
+  },
+  {
+   "name": "cluster boundary",
+   "baseline": 0.5,
+   "exploration": 0.4,
+   "effect": 0,
+   "quota": 0,
+   "concentrated": false,
+   "seed": 121090000,
+   "target_gain": 0.0,
+   "sample_mix_gain": 0.0,
+   "mean_estimate": 0.00018859908693081824,
+   "covered": 123,
+   "failed_checks": {
+    "Independent halves agree": 5,
+    "Weights balance": 1
+   },
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 128,
+   "insufficient_evidence_95": [
+    0.9708630437264916,
+    1.0
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": null
+  },
+  {
+   "name": "cluster local gain",
+   "baseline": 0.12,
+   "exploration": 0.1,
+   "effect": 0.004,
+   "quota": 0,
+   "concentrated": false,
+   "seed": 121100000,
+   "target_gain": 0.0036000000000000003,
+   "sample_mix_gain": 0.0036000000000000003,
+   "mean_estimate": 0.004667937807504645,
+   "covered": 118,
+   "failed_checks": {
+    "Independent halves agree": 13
+   },
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 128,
+   "insufficient_evidence_95": [
+    0.9708630437264916,
+    1.0
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.0
+  },
+  {
+   "name": "cluster local harm",
+   "baseline": 0.12,
+   "exploration": 0.1,
+   "effect": -0.004,
+   "quota": 0,
+   "concentrated": false,
+   "seed": 121110000,
+   "target_gain": -0.0036000000000000003,
+   "sample_mix_gain": -0.0036000000000000003,
+   "mean_estimate": -0.0023990059006765785,
+   "covered": 120,
+   "failed_checks": {
+    "Independent halves agree": 7,
+    "Weights balance": 1
+   },
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 128,
+   "insufficient_evidence_95": [
+    0.9708630437264916,
+    1.0
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.0
+  },
+  {
+   "name": "cluster gain",
+   "baseline": 0.5,
+   "exploration": 0.4,
+   "effect": 0.09,
+   "quota": 0,
+   "concentrated": false,
+   "seed": 121120000,
+   "target_gain": 0.054,
+   "sample_mix_gain": 0.054,
+   "mean_estimate": 0.053131544591515575,
+   "covered": 122,
+   "failed_checks": {},
+   "approve": 128,
+   "approve_95": [
+    0.9708630437264916,
+    1.0
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 0,
+   "insufficient_evidence_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 1.0
+  },
+  {
+   "name": "cluster harm",
+   "baseline": 0.5,
+   "exploration": 0.4,
+   "effect": -0.09,
+   "quota": 0,
+   "concentrated": false,
+   "seed": 121130000,
+   "target_gain": -0.054,
+   "sample_mix_gain": -0.054,
+   "mean_estimate": -0.05387263784019419,
+   "covered": 120,
+   "failed_checks": {
+    "Weights balance": 2
+   },
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 126,
+   "block_95": [
+    0.9448190233201829,
+    0.9957045502898559
+   ],
+   "insufficient_evidence": 2,
+   "insufficient_evidence_95": [
+    0.004295449710144079,
+    0.055180976679817195
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.984375
+  },
+  {
+   "name": "concentrated boundary",
+   "baseline": 0.5,
+   "exploration": 0.4,
+   "effect": 0,
+   "quota": 0,
+   "concentrated": true,
+   "seed": 121140000,
+   "target_gain": 0.0,
+   "sample_mix_gain": 0.0,
+   "mean_estimate": 0.0005366616011643053,
+   "covered": 127,
+   "failed_checks": {
+    "Enough independent traffic": 127,
+    "Independent halves agree": 1
+   },
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 128,
+   "insufficient_evidence_95": [
+    0.9708630437264916,
+    1.0
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": null
+  },
+  {
+   "name": "concentrated gain",
+   "baseline": 0.5,
+   "exploration": 0.4,
+   "effect": 0.09,
+   "quota": 0,
+   "concentrated": true,
+   "seed": 121150000,
+   "target_gain": 0.054,
+   "sample_mix_gain": 0.054,
+   "mean_estimate": 0.05421281801695507,
+   "covered": 126,
+   "failed_checks": {
+    "Enough independent traffic": 126,
+    "Weights balance": 2
+   },
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 128,
+   "insufficient_evidence_95": [
+    0.9708630437264916,
+    1.0
+   ],
+   "false_approvals": 0,
+   "false_blocks": 0,
+   "power": 0.0
+  }
+ ]
+}

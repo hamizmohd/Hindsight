@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Reject blank customer columns and ambiguous segment labels. Check stored
+  approvals for blank customer columns and ambiguous crossed groups before rollout.
+- Explain failed checks in each stratum and replication half. Check quota
+  coverage before evaluation and withhold pooled forecasts and rankings.
+  Remove approval metadata from inconclusive rechecks.
+- Default OpenBLAS and OpenMP to one thread at command startup, including
+  the server. Explicit thread counts and direct library imports are unaffected.
+
 - Require full-log raw IPS support for replicated customer approvals.
   Earlier replicated customer approvals need re-evaluation for new rollouts.
 - Add `segments.stratified` for fresh, independent samples drawn within

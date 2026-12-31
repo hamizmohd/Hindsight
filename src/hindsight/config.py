@@ -27,6 +27,7 @@ class Columns(_Strict):
     propensity: str = "propensity"
     cluster: str | None = Field(
         default=None,
+        pattern=r"\S",
         description="Unit whose decisions are correlated (e.g. user_id). Omit only if independent.",
     )
     features: tuple[str, ...] = Field(default=(), max_length=64)
@@ -212,6 +213,10 @@ class ReleasePolicy(_Strict):
             )
         if self.segments.pairs and not 2 <= len(groups) <= 5:
             raise ValueError("segments.pairs needs 2 to 5 segment columns")
+        if self.segments.pairs and any(CROSS.strip() in column for column in groups):
+            raise ValueError(
+                "Rename segment columns containing the multiplication sign before crossing"
+            )
         if self.choice and self.statistics.replicate:
             raise ValueError("replicate requires single-action decisions")
         if self.choice and (groups or self.drift or c.features):

@@ -197,6 +197,24 @@ the production average. Monitor actual traffic and group outcomes separately.
 This mode excludes clustered decisions, temporal drift and aggregate cost
 bounds. Retain those protections when the application needs them.
 
+For quota studies, `hindsight check` reports the smallest declared sample
+and flags missing or unexpected strata. It omits pooled power projections.
+`hindsight compare` shows differences in the sample but gives no deployment
+ranking. Even a large difference can reverse under different group proportions.
+
+If a group fails **Weights balance**, compare its mean importance weight with
+1. The check fails only if the gap exceeds both the configured absolute
+tolerance and three estimated standard errors. Verify that candidate
+actions were possible and probabilities reflect final actions after
+overrides. Chance can trigger this check even with accurate logging. Keep
+the inconclusive result and plan an independent study with a fixed stopping
+rule. Do not discard rows, relax thresholds or keep sampling until a pass.
+
+Use a nonblank customer column for repeated decisions. Reserve the literal
+labels `(missing)` and `(other)` for the report. When crossing columns,
+rename any column or value containing the multiplication sign (U+00D7)
+so distinct combinations retain distinct identities.
+
 ## Check exposure to large costs
 
 The development version can require independent evidence that average costs

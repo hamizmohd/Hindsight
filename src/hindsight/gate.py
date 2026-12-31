@@ -22,6 +22,7 @@ from .segments import MIN_BUCKETS, MIN_EFFECTIVE_SAMPLE, OTHER, Group
 Z_LIMIT = 4.0
 MIN_EFFECTIVE_UNITS = 30
 APPROVAL_SCREEN = 2
+SAMPLE_NOTE = " Aggregate estimates describe the sampled proportions only."
 
 
 class Verdict(StrEnum):
@@ -130,8 +131,11 @@ def _evidence_checks(
         Check(
             "Weights balance",
             abs(d.mean_weight - 1) <= need.max_balance_gap or abs(d.mean_weight_z) <= 3,
-            f"Average weight is {d.mean_weight:.3f} and should be 1. A gap means wrong "
-            "propensities or situations where the candidate's action was never possible.",
+            f"Average weight is {d.mean_weight:.5f}, expected 1. "
+            f"Gap {abs(d.mean_weight - 1):.5g} ({abs(d.mean_weight_z):.3g} standard errors). "
+            f"It must be at most {need.max_balance_gap:g} or within 3 standard errors. "
+            "Sampling variation can cause imbalance. Check logged probabilities and action "
+            "support before collecting fresh independent evidence.",
         ),
         Check(
             "Propensities match reality",
@@ -437,12 +441,14 @@ def _single(
         )
     elif unsure:
         verdict = Verdict.INSUFFICIENT
-        if not policy.statistics.replicate:
+        if not policy.statistics.replicate and not policy.segments.stratified:
             needed = _decisions_needed(policy, est, outcomes)
         summary = f"The evidence is too weak to decide on: {', '.join(unsure)}."
         summary += (
             f" About {needed:,} decisions would probably settle it."
             if needed
+            else " Each sampling stratum must independently pass."
+            if policy.segments.stratified
             else " Both independent halves must also pass."
             if policy.statistics.replicate
             else " Collecting more data is unlikely to lead to approval."
@@ -459,8 +465,6 @@ def _single(
     if note and verdict is Verdict.APPROVE:
         summary = PASSED_WITH_GAPS
     summary += note
-    if policy.segments.stratified:
-        summary += " Aggregate estimates describe the sampled proportions only."
     stale, notes = _drift(est, recent)
     if stale and verdict is Verdict.APPROVE:
         verdict = Verdict.INSUFFICIENT
@@ -468,6 +472,8 @@ def _single(
         summary += " ".join(stale) + note
     elif stale or notes:
         summary += " " + " ".join(stale + notes)
+    if policy.segments.stratified:
+        summary += SAMPLE_NOTE
     return Report(verdict, summary, tuple(checks), tuple(outcomes), needed, est, policy, recent)
 
 
@@ -536,6 +542,11 @@ class _Stratum:
                 )
 
 
+def _explain_part(part: Report) -> str:
+    details = [c.detail for c in part.checks if not c.passed]
+    return " ".join([part.summary.removesuffix(SAMPLE_NOTE), *details])
+
+
 def _confirm_strata(source: Source, full: Report) -> Report:
     """Never borrow fitted outcomes, tail protection or action support across strata."""
     metrics = tuple(
@@ -555,7 +566,7 @@ def _confirm_strata(source: Source, full: Report) -> Report:
             Check(
                 "Within-stratum confirmation",
                 part.verdict is Verdict.APPROVE,
-                f"{group.column}={group.value}. {part.summary}",
+                f"{group.column}={group.value}. {_explain_part(part)}",
             )
         )
     if gaps := [c.detail for c in checks if not c.passed]:
@@ -563,9 +574,7 @@ def _confirm_strata(source: Source, full: Report) -> Report:
             full,
             checks=(*full.checks, *checks),
             verdict=Verdict.INSUFFICIENT,
-            summary="Approval withheld. "
-            + " ".join(gaps)
-            + " Aggregate estimates describe the sampled proportions only.",
+            summary="Approval withheld. " + " ".join(gaps) + SAMPLE_NOTE,
         )
     return replace(full, checks=(*full.checks, *checks))
 
@@ -614,6 +623,7 @@ def evaluate(
         details.append(
             f"Half {side + 1} ({part.estimates.diagnostics.decisions:,} decisions) "
             f"returned {part.verdict.value}."
+            + (f" {_explain_part(part)}" if part.verdict is not full.verdict else "")
         )
         agreed &= part.verdict is full.verdict
         common.intersection_update(_failures(part))
@@ -628,6 +638,8 @@ def evaluate(
     summary = full.summary
     if not agreed:
         summary = "Decision withheld. " + detail + " Do not deploy."
+        if policy.segments.stratified:
+            summary += SAMPLE_NOTE
     elif common:
         summary = details[-1] + " Full log findings follow. " + full.summary
     checks = (*full.checks, check)

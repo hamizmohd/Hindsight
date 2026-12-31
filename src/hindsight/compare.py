@@ -93,7 +93,9 @@ def compare(named: Sequence[tuple[str, Report]]) -> Comparison:
             1 - error, freedom(first.count, float(skew.together[j]), float(skew.weights[j]))
         )
         effect = around(point, critical, se, slopes)
-        trusted = all(c.passed for r in (reports[a], reports[b]) for c in r.checks)
+        trusted = not policy.segments.stratified and all(
+            c.passed for r in (reports[a], reports[b]) for c in r.checks
+        )
         better = None
         if trusted and effect.low > 0:
             better = names[a]
@@ -102,6 +104,16 @@ def compare(named: Sequence[tuple[str, Report]]) -> Comparison:
         pairs.append(Pair(names[a], names[b], metric.name, effect, better))
 
     approved = [i for i, r in enumerate(reports) if r.verdict is Verdict.APPROVE]
+    if policy.segments.stratified:
+        return Comparison(
+            names,
+            reports,
+            tuple(pairs),
+            None,
+            ("No candidate was approved. " if not approved else "")
+            + "Pairwise differences describe the sampled proportions only. "
+            "Deployment proportions are unknown, so no ranking is available.",
+        )
     if not approved:
         return Comparison(names, reports, tuple(pairs), None, "No candidate was approved.")
     # The strongest guarantee, not the luckiest estimate.

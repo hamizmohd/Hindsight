@@ -21,6 +21,13 @@ with 20,000 and 40,000 observations per tier, 126 and 127 of 128 beneficial
 trials passed respectively. No harmful candidate passed. These trials rely
 on fresh representative samples within each group and fixed stopping rules.
 
+A further [independent synthetic challenge](statistical-validation.md#independent-synthetic-challenge)
+found two false approvals and two false blocks at exact group boundaries
+in 2,048 logs. A separate paired check found one false block and no false
+approvals with replication in 1,024 boundary logs. Replication also withheld
+5 of 128 clear gains versus 2 without it. Sparse exploration and highly
+concentrated traffic remain limitations. These are simulated checks only.
+
 - [Statistical validation](statistical-validation.md) and [strict group policy](GUIDE.md#require-evidence-for-a-group)
 - [Five synthetic teams](pilot/synthetic-pilot-results.md) and [repeatable scenarios](pilot/synthetic-pilot-guide.md)
 - [Performance measurements](performance.md) and [operations](operational-readiness.md)

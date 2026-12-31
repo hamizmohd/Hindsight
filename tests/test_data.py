@@ -257,3 +257,11 @@ def test_demo_scenarios_reach_their_verdicts(tmp_path, scenario, verdict):
         plain = V1_POLICY.replace('name = "v1"', 'name = "plain"')
         unsegmented = parse_policy(plain)
         assert evaluate(FileSource(logs, cand, unsegmented), unsegmented).verdict.value == "approve"
+
+
+@pytest.mark.parametrize("label", ["(other)", "(missing)", "a \u00d7 b"])
+def test_reserved_and_crossed_labels_cannot_merge_groups(tmp_path, tables, label):
+    policy = parse_policy(POLICY.replace("[segments]", "[segments]\npairs = true"))
+    log = replace_col(tables[0], "device", [label] * 3000)
+    with pytest.raises(ContractError, match=r"reserved label|multiplication sign"):
+        consume(tmp_path, (*tables[:2], policy), log)

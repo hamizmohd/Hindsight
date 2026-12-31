@@ -420,7 +420,7 @@ def _compare(args: argparse.Namespace) -> int:
             print(
                 f"  {p['first']} vs {p['second']}: {d['estimate']:+.5f} "
                 f"[{d['low']:+.5f}, {d['high']:+.5f}]  "
-                + (f"{p['better']} is better" if p["better"] else "too close to call")
+                + (f"{p['better']} is better" if p["better"] else "no winner established")
             )
         print(f"\n{result['summary']}")
     if result["recommended"]:
