@@ -285,6 +285,16 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         if few and k > 1 and not rate[i]:
             findings.append(Finding("weak", f"Few amounts of {name} for some actions", few))
 
+    if cfg.replicate:
+        findings.append(
+            Finding(
+                "weak",
+                "Replication required",
+                "Power and sample sizes below describe the full log only. Each half "
+                "must independently meet every evidence minimum and repeat the decision. "
+                "Plan for more data.",
+            )
+        )
     metrics = []
     if k > 1 and int(used.sum()) > 1:
         off = table[0, 1] / n  # how far the first rows were from the mean

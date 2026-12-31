@@ -44,6 +44,7 @@ class Batch:
     # Per column, the names behind the codes. It may grow from batch to batch, but a code never
     # changes its meaning.
     segment_values: tuple[Sequence[str], ...] = ()
+    split_id: Hash | None = None  # stable decision IDs for replication without clusters
 
 
 class Source(Protocol):
@@ -106,6 +107,7 @@ class ArraySource:
                 d.unit[s],
                 None if d.segments is None else d.segments[s],
                 d.segment_values,
+                None if d.split_id is None else d.split_id[s],
             )
 
 
@@ -477,6 +479,9 @@ class FileSource:
                 unit=unit,
                 segments=self._segments(log),
                 segment_values=self._names,
+                split_id=hash_strings(log.column(c.id))
+                if not c.cluster and self._policy.statistics.replicate
+                else None,
             )
             start += log.num_rows
         if start == 0:

@@ -66,6 +66,9 @@ class Statistics(_Strict):
         le=1000,
         description="Distinct candidates allowed per log file. Alpha is divided by this.",
     )
+    replicate: bool = Field(
+        default=False, strict=True, description="Require the verdict in both independent halves."
+    )
     buckets: int = Field(default=200, ge=40, le=2000)
     folds: int = Field(default=5, ge=2, le=10)
     prior_strength: float = Field(default=50.0, gt=0)
@@ -208,6 +211,8 @@ class ReleasePolicy(_Strict):
             )
         if self.segments.pairs and not 2 <= len(groups) <= 5:
             raise ValueError("segments.pairs needs 2 to 5 segment columns")
+        if self.choice and self.statistics.replicate:
+            raise ValueError("replicate requires single-action decisions")
         if self.choice and (groups or self.drift or c.features):
             raise ValueError("features, segments and drift are not available for this choice kind")
         # A limit that can never be checked must not be silently ignored.
@@ -234,6 +239,8 @@ def rules_id(policy: ReleasePolicy) -> str:
     """Identity of everything that affects the verdict. The display name does not."""
     rules = policy.model_dump(mode="json", exclude={"name"})
     # Fields added after v1 are left out when unused, so existing logs keep their identity.
+    if not policy.statistics.replicate:
+        del rules["statistics"]["replicate"]
     if not policy.segments.required:
         del rules["segments"]["required"]
     if not policy.segments.columns:

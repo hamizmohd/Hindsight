@@ -18,7 +18,7 @@ from .amounts import FewAmounts, Preferred
 from .config import Evidence, ReleasePolicy
 from .data import Batch, Float, Int, Source
 from .drift import TemporalDrift, TemporalReport
-from .errors import ContractError
+from .errors import ContractError, InsufficientUnits
 from .majority import Majority
 from .opinions import Opinions, OpinionSums
 from .quantiles import t_ppf
@@ -254,7 +254,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         rows_read += len(batch.outcomes)
         total_outcome += batch.outcomes.sum(axis=0)
     if model is None:
-        raise ContractError("Decision log is empty")
+        raise InsufficientUnits("Decision log is empty")
     model.fit()
     center = total_outcome / rows_read  # powers of large numbers would lose their digits
     groups.seal(g, m)
@@ -317,7 +317,9 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     # Include empty buckets in the collision correction used by busy().
     scale = cluster_scale(count, cfg.effective_alpha) if source.clustered else 1.0
     if used.sum() < 2:
-        raise ContractError("All decisions fall in one cluster, so uncertainty cannot be measured")
+        raise InsufficientUnits(
+            "All decisions fall in one cluster, so uncertainty cannot be measured"
+        )
     count, weight = count[used], weight[used]
     reward, ips_sum, dr_sum, inverse = reward[used], ips_sum[used], dr_sum[used], inverse[used]
     n, buckets = float(count.sum()), len(count)

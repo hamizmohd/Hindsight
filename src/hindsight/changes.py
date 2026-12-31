@@ -28,6 +28,7 @@ _WORDS: dict[str, tuple[str, int]] = {
     "columns.propensity": ("Column with the probability of the action", 0),
     "columns.cluster": ("Column that links decisions about one person", 0),
     "columns.features": ("Numbers known before the decision", 0),
+    "statistics.replicate": ("Require agreement in both halves", 1),
     "statistics.alpha": ("Risk of approving a bad model", -1),
     "statistics.candidate_budget": ("Models one log may judge", 0),
     "statistics.buckets": ("Buckets for the statistics", 0),

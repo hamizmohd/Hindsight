@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, replace
 from enum import StrEnum
 from typing import Any
 
+import numpy as np
+
 from . import __version__
 from .config import Metric, ReleasePolicy
-from .data import Source
+from .data import Batch, Source
 from .drift import ContextDrift
 from .engine import HIST_EDGES, Estimates, Interval, estimate
+from .errors import InsufficientUnits
 from .quantiles import norm_ppf, t_ppf
 from .segments import Group
 
@@ -340,7 +344,7 @@ PASSED = "The candidate meets every requirement with the confidence this policy 
 PASSED_WITH_GAPS = "Overall requirements passed. Safety remains unproven for some groups."
 
 
-def evaluate(
+def _single(
     source: Source,
     policy: ReleasePolicy,
     previous_candidates: int = 0,
@@ -402,11 +406,14 @@ def evaluate(
         )
     elif unsure:
         verdict = Verdict.INSUFFICIENT
-        needed = _decisions_needed(policy, est, outcomes)
+        if not policy.statistics.replicate:
+            needed = _decisions_needed(policy, est, outcomes)
         summary = f"The evidence is too weak to decide on: {', '.join(unsure)}."
         summary += (
             f" About {needed:,} decisions would probably settle it."
             if needed
+            else " Both independent halves must also pass."
+            if policy.statistics.replicate
             else " Collecting more data is unlikely to lead to approval."
         )
     elif doubtful := _look_harmed(est):
@@ -429,3 +436,90 @@ def evaluate(
     elif stale or notes:
         summary += " " + " ".join(stale + notes)
     return Report(verdict, summary, tuple(checks), tuple(outcomes), needed, est, policy, recent)
+
+
+@dataclass(frozen=True)
+class _Half:
+    source: Source
+    side: int
+
+    @property
+    def actions(self) -> tuple[str, ...]:
+        return self.source.actions
+
+    @property
+    def clustered(self) -> bool:
+        return self.source.clustered
+
+    def batches(self) -> Iterator[Batch]:
+        for b in self.source.batches():
+            # Bit 38 of the unit hash is separate from both skew cells and
+            # cardinality bits. Keep whole clusters and the original time order.
+            key = b.unit if self.clustered or b.split_id is None else b.split_id
+            take = ((key >> np.uint64(38)) & np.uint64(1)) == self.side
+            if take.any():
+                yield Batch(
+                    b.features[take],
+                    b.action[take],
+                    b.propensity[take],
+                    b.outcomes[take],
+                    b.candidate[take],
+                    b.unit[take],
+                    None if b.segments is None else b.segments[take],
+                    b.segment_values,
+                )
+
+
+def _failures(report: Report) -> set[tuple[str, ...]]:
+    failures = {
+        (metric.name,)
+        for metric, outcome in zip(report.policy.metrics, report.metric_outcomes, strict=True)
+        if outcome == "fail"
+    }
+    return failures | {
+        (g.column, g.value, m.name)
+        for g in report.estimates.segments
+        for m in g.metrics
+        if m.outcome == "fail"
+    }
+
+
+def evaluate(
+    source: Source,
+    policy: ReleasePolicy,
+    previous_candidates: int = 0,
+    same_rules: bool = True,
+    recent: ContextDrift | None = None,
+) -> Report:
+    """Optionally require the full verdict to recur in two disjoint samples."""
+    full = _single(source, policy, previous_candidates, same_rules, recent)
+    if not policy.statistics.replicate or full.verdict is Verdict.INSUFFICIENT:
+        return full
+
+    common = _failures(full)
+    details = []
+    agreed = True
+    for side in (0, 1):
+        try:
+            part = _single(_Half(source, side), policy, previous_candidates, same_rules, recent)
+        except InsufficientUnits:
+            details.append(f"Half {side + 1} has too few independent units.")
+            agreed = False
+            continue
+        details.append(
+            f"Half {side + 1} ({part.estimates.diagnostics.decisions:,} decisions) "
+            f"returned {part.verdict.value}."
+        )
+        agreed &= part.verdict is full.verdict
+        common.intersection_update(_failures(part))
+    if full.verdict is Verdict.BLOCK and not common:
+        agreed = False
+        details.append("No single metric or group violation was confirmed throughout.")
+    detail = f"Full log returned {full.verdict.value}. " + " ".join(details)
+    check = Check("Independent halves agree", agreed, detail)
+    return replace(
+        full,
+        checks=(*full.checks, check),
+        verdict=full.verdict if agreed else Verdict.INSUFFICIENT,
+        summary=full.summary if agreed else "Decision withheld. " + detail + " Do not deploy.",
+    )
