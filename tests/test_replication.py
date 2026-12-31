@@ -87,3 +87,47 @@ def test_file_split_and_forecast(tmp_path):
     result = evaluate(source, policy)
     assert result.checks[-1].name == "Independent halves agree"
     assert any("full log only" in f["detail"] for f in check_log(log, policy)["findings"])
+
+
+@pytest.mark.parametrize("mode", ["list", "number"])
+def test_direct_weighted_paths_cannot_skip_replication(mode):
+    from hindsight.continuous import judge_numbers
+    from hindsight.errors import ContractError
+    from hindsight.slates import judge_slates
+
+    _, _, policy = setup_case("benefit")
+    with pytest.raises(ContractError, match="single-action"):
+        if mode == "list":
+            judge_slates([], policy)
+        else:
+            judge_numbers([], policy, bandwidth=0.2, low=0, high=1)
+
+
+def test_same_group_must_be_identifiable_in_every_sample():
+    from hindsight.gate import _failures
+    from hindsight.segments import OTHER, Group, GroupMetric
+
+    source, old, _ = setup_case("benefit")
+    report = evaluate(source, old)
+    failed = GroupMetric("m0", -1, -1, -0.9, 0, "fail")
+    groups = tuple(Group("device", label, 1000, 500, (failed,)) for label in (OTHER, "tablet"))
+    report = replace(report, estimates=replace(report.estimates, segments=groups))
+    assert _failures(report) == {("device", "tablet", "m0")}
+
+
+def test_distinct_harms_do_not_add_up_to_a_replicated_block():
+    source, _, policy = setup_case("harm")
+    data = source.data
+    side = ((data.unit >> np.uint64(38)) & np.uint64(1)).astype(bool)
+    a = data.action.astype(float)
+    outcomes = np.column_stack([np.where(side, a, 1 - a), np.where(side, 1 - a, a)])
+    # Make each loss larger than the offsetting gain on the other half.
+    outcomes[:, 0] *= np.where(side, 0.1, 1)
+    outcomes[:, 1] *= np.where(side, 1, 0.1)
+    guard = policy.metrics[0].model_copy(update={"name": "m1", "role": "guardrail"})
+    policy = policy.model_copy(update={"metrics": (*policy.metrics, guard)})
+    result = evaluate(ArraySource(replace(data, outcomes=outcomes)), policy)
+    assert result.metric_outcomes == ("fail", "fail")
+    assert result.summary.count("returned block") == 3
+    assert result.verdict is Verdict.INSUFFICIENT
+    assert "No single metric" in result.summary

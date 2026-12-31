@@ -321,6 +321,8 @@ class Accumulator:
 
 def require_no_segments(policy: ReleasePolicy) -> None:
     # A limit that is silently not checked would read as a limit that was met.
+    if policy.statistics.replicate or any(m.bounded_cost for m in policy.metrics):
+        raise ContractError("Replication and bounded_cost require single-action decisions")
     if policy.segments.columns:
         raise ContractError(
             "Group limits are not supported for ranked lists or number choices. Remove the "

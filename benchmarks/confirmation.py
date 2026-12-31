@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -44,12 +45,15 @@ def randomized(world: Single, seed: int, rows: int) -> Batch:
     )
 
 
-def run(job):
+def run(job, *, replicate=False):
     name, original, fresh, rows = job
     world = WORLDS[name]
     # A zero improvement floor stays zero. The gain vs the mixture is half the
     # gain vs the incumbent, so double both endpoints to compare with truth.
     policy = policy_for(metric("decrease", 0.0))
+    if replicate:
+        stats = policy.statistics.model_copy(update={"replicate": True})
+        policy = policy.model_copy(update={"statistics": stats})
     data = randomized(world, fresh, rows)
     report = evaluate(ArraySource(data), policy)
     interval = report.estimates.metrics[0].dr
@@ -71,6 +75,7 @@ def main():
     parser.add_argument("--fresh", type=int, default=101000000)
     parser.add_argument("--rows", type=int, default=100000)
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--replicate", action="store_true")
     parser.add_argument("--case", action="append", choices=WORLDS)
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args()
@@ -86,7 +91,7 @@ def main():
             jobs = [
                 (name, args.original + i, args.fresh + i, args.rows) for i in range(args.trials)
             ]
-            runs = list(pool.map(run, jobs, chunksize=4))
+            runs = list(pool.map(partial(run, replicate=args.replicate), jobs, chunksize=4))
             verdicts, selected, coverage, estimates = zip(*runs, strict=True)
             row = dict(
                 case=name,
@@ -112,6 +117,7 @@ def main():
         rows=args.rows,
         alpha=0.05,
         candidate_share=0.5,
+        replicate=args.replicate,
         provenance="Synthetic randomized confirmation. No production traffic.",
     )
 

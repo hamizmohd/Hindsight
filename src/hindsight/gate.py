@@ -12,12 +12,12 @@ import numpy as np
 
 from . import __version__
 from .config import Metric, ReleasePolicy
-from .data import Batch, Source
+from .data import Batch, FileSource, Source
 from .drift import ContextDrift
 from .engine import HIST_EDGES, Estimates, Interval, estimate
-from .errors import InsufficientUnits
+from .errors import ContractError, InsufficientUnits
 from .quantiles import norm_ppf, t_ppf
-from .segments import Group
+from .segments import OTHER, Group
 
 Z_LIMIT = 4.0
 MIN_EFFECTIVE_UNITS = 30
@@ -455,6 +455,8 @@ class _Half:
         for b in self.source.batches():
             # Bit 38 of the unit hash is separate from both skew cells and
             # cardinality bits. Keep whole clusters and the original time order.
+            if isinstance(self.source, FileSource) and not self.clustered and b.split_id is None:
+                raise ContractError("Create the file source with the replication policy")
             key = b.unit if self.clustered or b.split_id is None else b.split_id
             take = ((key >> np.uint64(38)) & np.uint64(1)) == self.side
             if take.any():
@@ -480,7 +482,8 @@ def _failures(report: Report) -> set[tuple[str, ...]]:
         (g.column, g.value, m.name)
         for g in report.estimates.segments
         for m in g.metrics
-        if m.outcome == "fail"
+        # Pool membership is selected by frequency separately in each half.
+        if m.outcome == "fail" and g.value != OTHER
     }
 
 
@@ -515,11 +518,19 @@ def evaluate(
     if full.verdict is Verdict.BLOCK and not common:
         agreed = False
         details.append("No single metric or group violation was confirmed throughout.")
+    if agreed and common:
+        witness = " / ".join(min(common))
+        details.append(f"Confirmed violation in both halves for {witness}.")
     detail = f"Full log returned {full.verdict.value}. " + " ".join(details)
     check = Check("Independent halves agree", agreed, detail)
+    summary = full.summary
+    if not agreed:
+        summary = "Decision withheld. " + detail + " Do not deploy."
+    elif common:
+        summary = details[-1] + " Full log findings follow. " + full.summary
     return replace(
         full,
         checks=(*full.checks, check),
         verdict=full.verdict if agreed else Verdict.INSUFFICIENT,
-        summary=full.summary if agreed else "Decision withheld. " + detail + " Do not deploy.",
+        summary=summary,
     )
