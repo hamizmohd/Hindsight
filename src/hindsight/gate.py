@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 
 from . import __version__
-from .config import Metric, ReleasePolicy
+from .config import Metric, ReleasePolicy, Segments
 from .data import Batch, FileSource, Source
 from .drift import ContextDrift
 from .engine import HIST_EDGES, Estimates, Interval, estimate
@@ -168,6 +168,17 @@ def _evidence_checks(
             "candidates on one log eventually passes a bad one by luck.",
         ),
     ]
+    if policy.segments.stratified:
+        expected = {rule.value for rule in policy.segments.required}
+        observed = {g.value for g in est.segments}
+        checks.append(
+            Check(
+                "Sampling strata match",
+                not clustered and expected == observed,
+                "Use independent samples from every declared group and no other groups. "
+                "Aggregate estimates describe the sample mix only.",
+            )
+        )
     if clustered:
         checks.insert(
             1,
@@ -448,6 +459,8 @@ def _single(
     if note and verdict is Verdict.APPROVE:
         summary = PASSED_WITH_GAPS
     summary += note
+    if policy.segments.stratified:
+        summary += " Aggregate estimates describe the sampled proportions only."
     stale, notes = _drift(est, recent)
     if stale and verdict is Verdict.APPROVE:
         verdict = Verdict.INSUFFICIENT
@@ -489,7 +502,72 @@ class _Half:
                     b.unit[take],
                     None if b.segments is None else b.segments[take],
                     b.segment_values,
+                    None if b.split_id is None else b.split_id[take],
                 )
+
+
+@dataclass(frozen=True)
+class _Stratum:
+    source: Source
+    label: str
+    clustered: bool = False
+
+    @property
+    def actions(self) -> tuple[str, ...]:
+        return self.source.actions
+
+    def batches(self) -> Iterator[Batch]:
+        for b in self.source.batches():
+            if b.segments is None:
+                raise ContractError("Missing sampling stratum")
+            labels = b.segment_values[0]
+            if self.label not in labels:
+                continue
+            take = b.segments[:, 0] == labels.index(self.label)
+            if take.any():
+                yield Batch(
+                    b.features[take],
+                    b.action[take],
+                    b.propensity[take],
+                    b.outcomes[take],
+                    b.candidate[take],
+                    b.unit[take],
+                    split_id=None if b.split_id is None else b.split_id[take],
+                )
+
+
+def _confirm_strata(source: Source, full: Report) -> Report:
+    """Never borrow fitted outcomes, tail protection or action support across strata."""
+    metrics = tuple(
+        m.model_copy(
+            update={
+                "min_improvement": m.segment_min_improvement,
+                "segment_min_improvement": None,
+            }
+        )
+        for m in full.policy.metrics
+    )
+    separate = full.policy.model_copy(update={"segments": Segments(), "metrics": metrics})
+    checks = []
+    for group in full.estimates.segments:
+        part = evaluate(_Stratum(source, group.value), separate)
+        checks.append(
+            Check(
+                "Within-stratum confirmation",
+                part.verdict is Verdict.APPROVE,
+                f"{group.column}={group.value}. {part.summary}",
+            )
+        )
+    if gaps := [c.detail for c in checks if not c.passed]:
+        return replace(
+            full,
+            checks=(*full.checks, *checks),
+            verdict=Verdict.INSUFFICIENT,
+            summary="Approval withheld. "
+            + " ".join(gaps)
+            + " Aggregate estimates describe the sampled proportions only.",
+        )
+    return replace(full, checks=(*full.checks, *checks))
 
 
 def _failures(report: Report) -> set[tuple[str, ...]]:
@@ -515,7 +593,11 @@ def evaluate(
     recent: ContextDrift | None = None,
 ) -> Report:
     """Optionally require the full verdict to recur in two disjoint samples."""
+    if policy.statistics.replicate and policy.columns.cluster and not source.clustered:
+        raise ContractError("Replicated customer decisions need a clustered source")
     full = _single(source, policy, previous_candidates, same_rules, recent)
+    if policy.segments.stratified and full.verdict is Verdict.APPROVE:
+        full = _confirm_strata(source, full)
     if not policy.statistics.replicate or full.verdict is Verdict.INSUFFICIENT:
         return full
 
@@ -548,9 +630,27 @@ def evaluate(
         summary = "Decision withheld. " + detail + " Do not deploy."
     elif common:
         summary = details[-1] + " Full log findings follow. " + full.summary
+    checks = (*full.checks, check)
+    if agreed and source.clustered and full.verdict is Verdict.APPROVE:
+        # Both fits use the same model family. Require corroboration from
+        # the unnormalized, model-free estimator on the full sample.
+        for metric, result in zip(policy.metrics, full.estimates.metrics, strict=True):
+            lower = result.ips.low
+            checks += (
+                Check(
+                    "Clustered IPS confirmation",
+                    bool(lower > metric.min_improvement),
+                    f"{metric.name} has a raw inverse-propensity lower bound of {lower:.6g}. "
+                    f"It must exceed {metric.min_improvement:g}. "
+                    "Collect more independent customers if uncertain.",
+                ),
+            )
+        if gaps := [c.detail for c in checks if not c.passed]:
+            agreed = False
+            summary = "Approval withheld. " + " ".join(gaps)
     return replace(
         full,
-        checks=(*full.checks, check),
+        checks=checks,
         verdict=full.verdict if agreed else Verdict.INSUFFICIENT,
         summary=summary,
     )

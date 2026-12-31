@@ -7,12 +7,19 @@ decisive answers. Fresh randomized samples confirmed all 196 previously
 withheld beneficial cases. Those historical logs alone remain insufficient.
 There is no company endorsement or external validation.
 
-The optional replication check withheld all 39 false approvals and 26 false
+The initial optional replication check withheld all 39 false approvals and 26 false
 blocks on the selected boundary replays. On ten fresh boundary cases with
 256 logs each, one balanced-customer log still passed incorrectly. No false
 blocks remained in that sample. The other 2,559 decisions were inconclusive.
 At the original sample sizes, replication also suppressed many correct
 blocks and approvals. Plan for this cost before choosing the rule.
+
+The [follow-up](statistical-validation.md#follow-up-confirmation) withheld
+the remaining balanced-customer approval using raw IPS corroboration.
+All 512 fresh boundary logs remained inconclusive. In separate fresh studies
+with 20,000 and 40,000 observations per tier, 126 and 127 of 128 beneficial
+trials passed respectively. No harmful candidate passed. These trials rely
+on fresh representative samples within each group and fixed stopping rules.
 
 - [Statistical validation](statistical-validation.md) and [strict group policy](GUIDE.md#require-evidence-for-a-group)
 - [Five synthetic teams](pilot/synthetic-pilot-results.md) and [repeatable scenarios](pilot/synthetic-pilot-guide.md)

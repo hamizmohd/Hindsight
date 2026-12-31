@@ -501,6 +501,15 @@ def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any
 def _check_prior_approval(report: Mapping[str, Any]) -> None:
     """Require the evidence used by the current approval checks."""
     if report.get("approval_screen") == APPROVAL_SCREEN:
+        policy = report["policy"]
+        if policy["columns"].get("cluster") and policy.get("statistics", {}).get("replicate"):
+            confirmed = [
+                c["passed"]
+                for c in report.get("checks", ())
+                if c["name"] == "Clustered IPS confirmation"
+            ]
+            if not confirmed or len(confirmed) != len(report["metrics"]) or not all(confirmed):
+                raise Conflict("This replicated approval needs a fresh clustered IPS check.")
         for group in report.get("segments", ()):
             if (
                 group.get("occupied_buckets", 0) < MIN_BUCKETS

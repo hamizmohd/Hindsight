@@ -1,0 +1,59 @@
+{
+ "script": "confirmation_checks.py",
+ "version": "2.10.2",
+ "code": "8bfeb659a8a8",
+ "per_group": 40000,
+ "clustered_rows": 20000,
+ "customers": 300,
+ "alpha": 0.05,
+ "clustered_limit": 0,
+ "clustered_truth": {
+  "boundary": 0,
+  "benefit": 0.042,
+  "loss": -0.042
+ },
+ "results": [
+  {
+   "case": "quota benefit",
+   "seed": 114000000,
+   "trials": 128,
+   "ips_veto": 0,
+   "approve": 127,
+   "approve_95": [
+    0.9570737405611394,
+    0.9986195681071257
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 1,
+   "insufficient_evidence_95": [
+    0.0013804318928742412,
+    0.04292625943886061
+   ]
+  },
+  {
+   "case": "quota harm",
+   "seed": 114000000,
+   "trials": 128,
+   "ips_veto": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 128,
+   "block_95": [
+    0.9708630437264916,
+    1.0
+   ],
+   "insufficient_evidence": 0,
+   "insufficient_evidence_95": [
+    0.0,
+    0.029136956273508416
+   ]
+  }
+ ]
+}

@@ -733,6 +733,34 @@ and the common recent-traffic check can invalidate independence assumptions.
 Do not square alpha or claim narrower intervals. Prospective randomized
 confirmation still requires fresh data.
 
+### Clustered confirmation
+
+With replication enabled, a clustered approval also needs each full-log
+raw IPS lower bound strictly above its metric limit. Both halves can share
+the same outcome model assumptions. Raw IPS avoids the fitted model and
+weight normalization. Its existing bucket jackknife interval uses the same
+observations, with no extra tail or variance inflation. Treat it as an
+additional veto. It cannot correct wrong logging probabilities. A large
+constant offset in the outcome can increase raw IPS variance and cost power.
+Confirmed blocks and the reported intervals are unchanged.
+
+### Stratified confirmation
+
+Fix a partition before sampling. If each conditional expected improvement
+exceeds its overall limit, every convex combination of these improvements
+also exceeds that limit. This requires representative samples within strata
+and stable conditional populations. It says nothing about the magnitude of
+the effect under a different traffic mix. The displayed aggregate uses the
+sample proportions.
+
+The gate checks every stratum and metric using the existing group intervals.
+For an otherwise passing study it then refits and evaluates each stratum
+alone, using its own action coverage and evidence thresholds. A nonpassing
+separate evaluation vetoes approval. It cannot introduce a new formal block.
+This can add two streaming passes per stratum, or more with replication.
+The configuration and sampling assumptions are described in the
+[guide](GUIDE.md#confirm-a-rare-group-on-fresh-data).
+
 ## Approval evidence
 
 In the development version, the aggregate single-action interval accounts for

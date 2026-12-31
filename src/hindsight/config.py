@@ -101,6 +101,7 @@ class RequiredGroup(_Strict):
 
 
 class Segments(_Strict):
+    stratified: bool = Field(default=False, strict=True)
     required: tuple[RequiredGroup, ...] = Field(default=(), max_length=500)
     columns: tuple[str, ...] = Field(default=(), max_length=10)
     min_decisions: int = Field(
@@ -232,6 +233,22 @@ class ReleasePolicy(_Strict):
                 if key in seen:
                     raise ValueError("duplicate required group metric")
                 seen.add(key)
+        if self.segments.stratified:
+            if len(groups) != 1 or not self.segments.required:
+                raise ValueError("stratified confirmation needs one column and named strata")
+            if self.drift or c.cluster or any(m.bounded_cost for m in self.metrics):
+                raise ValueError(
+                    "stratified confirmation requires independent decisions without drift "
+                    "or aggregate bounded_cost checks"
+                )
+            values = {r.value for r in self.segments.required}
+            if len(values) > 50 or len(seen) != len(values) * len(names):
+                raise ValueError("require every metric in every stratum, up to 50 strata")
+            if any(
+                m.segment_min_improvement is None or m.segment_min_improvement < m.min_improvement
+                for m in self.metrics
+            ):
+                raise ValueError("each stratum must meet at least the overall metric limit")
         return self
 
 
@@ -241,6 +258,8 @@ def rules_id(policy: ReleasePolicy) -> str:
     # Fields added after v1 are left out when unused, so existing logs keep their identity.
     if not policy.statistics.replicate:
         del rules["statistics"]["replicate"]
+    if not policy.segments.stratified:
+        del rules["segments"]["stratified"]
     if not policy.segments.required:
         del rules["segments"]["required"]
     if not policy.segments.columns:

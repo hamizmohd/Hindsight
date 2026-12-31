@@ -128,6 +128,7 @@ function slip(ctx, item, hurt, read) {
 /** The verdict in everyday words. The engine's exact sentence stays in the record. */
 export function plainReason(item, hurt, read) {
   const r = item.report, failed = r.checks.filter((c) => !c.passed);
+  if (r.policy?.segments?.stratified) return r.summary;
   if (failed.length) {
     const why = [...new Set(failed.map(checkTitle))].map((t) => t[0].toLowerCase() + t.slice(1));
     return `This log cannot answer the question: ${why.join("; ")}.`;

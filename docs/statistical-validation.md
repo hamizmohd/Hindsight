@@ -2,6 +2,66 @@
 
 **AI-simulated pilot using synthetic data. This is not a real customer deployment.**
 
+## Follow-up confirmation
+
+The [paired checks](../benchmarks/results/confirmation-checks.json) reproduce
+the single balanced-customer false approval from seed 108000074. At a zero
+limit the full doubly robust interval and both halves were positive. The
+raw inverse-propensity estimate was 0.01555 with a lower bound of −0.000487.
+The [replicated customer check](DESIGN.md#clustered-confirmation) now withholds
+that approval. This is a retrospective diagnostic selected after seeing the
+error. It does not change the ordinary, unreplicated decision.
+
+| Population | Trials | Approve | Block | Insufficient |
+|---|---:|---:|---:|---:|
+| Balanced replay | 256 | 0 | 0 | 256 |
+| Fresh balanced boundary | 512 | 0 | 0 | 512 |
+| Customer gain of 4.2 points | 256 | 254 | 0 | 2 |
+| Customer loss of 4.2 points | 256 | 0 | 255 | 1 |
+| Beneficial tiers, 20,000 per tier | 128 | 126 | 0 | 2 |
+| Harm to small tier, 20,000 per tier | 128 | 0 | 127 | 1 |
+
+The fresh balanced seeds start at 111000000. No additional IPS veto was
+needed on these runs. The observed zero directional errors each have a
+pointwise 95% Wilson upper endpoint of 0.745%. This does not prove an
+improvement over the prior rule on new data. Each log contains 20,000
+decisions from 300 customers. For the power controls starting at 113000000,
+replace 12% of action-one outcomes with successes or failures independently.
+The logger takes that action 30% of the time, so the true effect is
+±0.7 × 0.12 × 0.5 at the same zero threshold.
+
+The [stratified study](GUIDE.md#confirm-a-rare-group-on-fresh-data) samples
+the earlier rare-tier worlds directly within each group. Membership was
+independent of context. Use fresh seeds starting at 112000000, paired across
+beneficial and harmful candidates. The simulator draws 20,000 independent
+observations per tier, irrespective of the production share. The original
+20,000-row logs with 0.1% or 0.5% membership are still inadequate. There
+is no retroactive approval. At 0.1% share, observing 20,000 rare decisions
+in natural traffic would take about 20 million rows on average.
+
+All tiers must independently demonstrate a conversion gain and limit complaint
+increases to two points. The large tier failed propensity calibration at
+112000063. The small tier failed estimator agreement at 112000097.
+Those beneficial cases remain withheld. For each sample size, zero unsafe
+approvals in 128 trials allows up to 2.91% by the pointwise Wilson interval.
+
+In the [larger study](../benchmarks/results/confirmation-larger.json), 40,000
+new decisions per group gave 127 approvals and one refusal for beneficial
+candidates. All 128 harmful candidates were blocked. At seed 114000045 the
+large tier failed the importance-weight balance check. Retain the refusal.
+These runs start at seed 114000000 and are independent of the smaller
+study. The difference of one approval cannot establish better power.
+Neither design justifies repeated looks until a specific candidate passes.
+
+```sh
+python benchmarks/confirmation_checks.py --json confirmation-checks.json
+python benchmarks/confirmation_checks.py --larger-study --json confirmation-larger.json
+```
+
+## Historical replication study
+
+The following comparisons precede the clustered IPS veto.
+
 ## Checking both decisions on disjoint samples
 
 The earlier gate could still approve or block candidates whose true gain

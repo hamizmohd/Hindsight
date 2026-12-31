@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Require full-log raw IPS support for replicated customer approvals.
+  Earlier replicated customer approvals need re-evaluation for new rollouts.
+- Add `segments.stratified` for fresh, independent samples drawn within
+  predeclared groups. Every group must pass a separate evaluation.
+
 - Withhold approval when an observed group with a declared limit has fewer
   than 30 occupied buckets or 100 effective decisions. Earlier approvals
   with unjudged groups need evidence of this coverage before a new rollout.

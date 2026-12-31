@@ -1,0 +1,143 @@
+{
+ "script": "confirmation_checks.py",
+ "version": "2.10.2",
+ "code": "8bfeb659a8a8",
+ "per_group": 20000,
+ "clustered_rows": 20000,
+ "customers": 300,
+ "alpha": 0.05,
+ "clustered_limit": 0,
+ "clustered_truth": {
+  "boundary": 0,
+  "benefit": 0.042,
+  "loss": -0.042
+ },
+ "results": [
+  {
+   "case": "replay",
+   "seed": 108000000,
+   "trials": 256,
+   "ips_veto": 1,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "quota benefit",
+   "seed": 112000000,
+   "trials": 128,
+   "ips_veto": 0,
+   "approve": 126,
+   "approve_95": [
+    0.9448190233201829,
+    0.9957045502898559
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "insufficient_evidence": 2,
+   "insufficient_evidence_95": [
+    0.004295449710144079,
+    0.055180976679817195
+   ]
+  },
+  {
+   "case": "quota harm",
+   "seed": 112000000,
+   "trials": 128,
+   "ips_veto": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.029136956273508416
+   ],
+   "block": 127,
+   "block_95": [
+    0.9570737405611394,
+    0.9986195681071257
+   ],
+   "insufficient_evidence": 1,
+   "insufficient_evidence_95": [
+    0.0013804318928742412,
+    0.04292625943886061
+   ]
+  },
+  {
+   "case": "boundary",
+   "seed": 111000000,
+   "trials": 512,
+   "ips_veto": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.007446975722882739
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.007446975722882739
+   ],
+   "insufficient_evidence": 512,
+   "insufficient_evidence_95": [
+    0.9925530242771171,
+    1.0
+   ]
+  },
+  {
+   "case": "benefit",
+   "seed": 113000000,
+   "trials": 256,
+   "ips_veto": 0,
+   "approve": 254,
+   "approve_95": [
+    0.9719672316984642,
+    0.9978549096323186
+   ],
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "insufficient_evidence": 2,
+   "insufficient_evidence_95": [
+    0.002145090367681417,
+    0.028032768301535768
+   ]
+  },
+  {
+   "case": "loss",
+   "seed": 113000000,
+   "trials": 256,
+   "ips_veto": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "block": 255,
+   "block_95": [
+    0.9782090246194175,
+    0.9993101178330381
+   ],
+   "insufficient_evidence": 1,
+   "insufficient_evidence_95": [
+    0.0006898821669617909,
+    0.021790975380582518
+   ]
+  }
+ ]
+}
