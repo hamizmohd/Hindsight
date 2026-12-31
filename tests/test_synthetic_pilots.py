@@ -59,7 +59,8 @@ def test_shop_requires_tablet_evidence_on_every_candidate(seed):
     assert "device=tablet" in run["reason"]
     diagnostic = synthetic(SHOP, "tiny", seed, 12000, strict=False)
     assert diagnostic["metrics"] == run["metrics"]
-    assert diagnostic["verdict"] == "approve"
+    assert diagnostic["verdict"] == diagnostic["expected"] == "insufficient_evidence"
+    assert "device=tablet" in diagnostic["reason"] and "buckets" in diagnostic["reason"]
 
 
 def test_identical_observations_require_external_cost_bounds():

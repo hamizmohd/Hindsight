@@ -1,0 +1,53 @@
+{
+ "script": "required_groups.py",
+ "version": "2.10.2",
+ "code": "2d2fffe75f00",
+ "trials": 64,
+ "seed": 81000000,
+ "decisions": 20000,
+ "results": [
+  {
+   "share": 0.001,
+   "small_group_effect": 0.05065901497342419,
+   "default_to_required": {
+    "insufficient_evidence -> insufficient_evidence": 64
+   }
+  },
+  {
+   "share": 0.001,
+   "small_group_effect": -0.04924121665753608,
+   "default_to_required": {
+    "insufficient_evidence -> insufficient_evidence": 64
+   }
+  },
+  {
+   "share": 0.005,
+   "small_group_effect": 0.05065901497342419,
+   "default_to_required": {
+    "insufficient_evidence -> insufficient_evidence": 64
+   }
+  },
+  {
+   "share": 0.005,
+   "small_group_effect": -0.04924121665753608,
+   "default_to_required": {
+    "insufficient_evidence -> insufficient_evidence": 64
+   }
+  },
+  {
+   "share": 0.12,
+   "small_group_effect": 0.05065901497342419,
+   "default_to_required": {
+    "approve -> approve": 64
+   }
+  },
+  {
+   "share": 0.12,
+   "small_group_effect": -0.04924121665753608,
+   "default_to_required": {
+    "block -> block": 63,
+    "insufficient_evidence -> insufficient_evidence": 1
+   }
+  }
+ ]
+}

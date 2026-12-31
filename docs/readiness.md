@@ -46,7 +46,7 @@ before an earlier approval can be used for a new rollout.
 | Operational readiness | PARTIAL | SQLite recovery and isolated PostgreSQL 14 and 18 recovery passed. Containers and production failover remain open. |
 | Usability | PARTIAL | Local keyboard tour and public recording checked. Human and assistive technology trials remain open. |
 | Performance | PARTIAL | Five sizes through ten million decisions and format comparisons. Sustained load and long-run memory growth remain unverified. |
-| Synthetic pilots | PASS | All 24 policy targets matched on four seeds. Optional tablet checks still allowed four unsafe approvals in the unprotected comparison. |
+| Synthetic pilots | PASS | All 24 policy targets matched on four seeds. The minimum group coverage check also withheld all four previously unsafe optional tablet approvals. |
 | Independent AI review | PASS | Fresh statistical, engineering and onboarding reviews challenged results, recovery, regressions and product claims. Findings and follow-up below. |
 | Documentation | PARTIAL | Link and example checks passed. The new policy is development-only. Unassisted onboarding and third-party runbook review remain open. |
 

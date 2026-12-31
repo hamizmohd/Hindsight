@@ -61,7 +61,7 @@ def main():
     if args.trials < 1:
         parser.error("trials must be positive")
     rows = []
-    for share in (0.005, 0.12):
+    for share in (0.001, 0.005, 0.12):
         for harmful in (False, True):
             outcomes = Counter(
                 compare(20000, 81000000 + i, share, harmful) for i in range(args.trials)

@@ -4,6 +4,12 @@
 
 ## Verification after three unexpected approvals
 
+With the new group coverage check, all 96 policy targets still matched at
+12,000 rows and each of the four optional tablet diagnostics returned
+insufficient evidence. Twelve tablet decisions cannot occupy 30 buckets.
+The full pilot runner now fails on a diagnostic mismatch. The following
+results preserve the earlier behavior for comparison.
+
 The revised aggregate interval at `fc193d2` matched all 96 policy targets
 again at 12,000 rows across the four seeds below. All four optional tablet
 diagnostics still approved. The full 98765 run also passed the two incident

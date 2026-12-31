@@ -48,6 +48,7 @@ from .rollout import (
     late_units,
     still_kept,
 )
+from .segments import MIN_BUCKETS, MIN_EFFECTIVE_SAMPLE
 from .store import Conflict, NotFound, Store, add_event, canonical, now
 
 log = logging.getLogger("hindsight")
@@ -498,8 +499,19 @@ def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any
 
 
 def _check_prior_approval(report: Mapping[str, Any]) -> None:
-    """Older reports lack the full preferred-action counts used by today's screen."""
+    """Require the evidence used by the current approval checks."""
     if report.get("approval_screen") == APPROVAL_SCREEN:
+        for group in report.get("segments", ()):
+            if (
+                group.get("occupied_buckets", 0) < MIN_BUCKETS
+                or group.get("effective_sample", 0) < MIN_EFFECTIVE_SAMPLE
+            ) and any(
+                m["limit"] is not None and m["outcome"] == "not_judged" for m in group["metrics"]
+            ):
+                raise Conflict(
+                    "This approval lacks evidence of independent group coverage. "
+                    "Evaluate again with fresh data."
+                )
         return
     seen = report["diagnostics"]
     busy = seen.get("busy_unit")

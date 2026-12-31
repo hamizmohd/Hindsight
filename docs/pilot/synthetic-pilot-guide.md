@@ -10,7 +10,7 @@ python -m benchmarks.pilots.run --seed 98765 --output full.json
 python -m benchmarks.pilots.run --seed 91000000 --trials 2 --output repeat.json
 ```
 
-The quick run covers one policy per decision system, four incident tests and a concurrent restore. Both modes write their results before exiting nonzero on any mismatch in `runs`. Inspect `expected` and `verdict` for every record. Full runs separately record the original unprotected tablet policy in `diagnostics` and print its discrepancy count. A diagnostic cannot authorize release. See the [measured findings](synthetic-pilot-results.md).
+The quick run covers one policy per decision system, four incident tests and a concurrent restore. Both modes write results before exiting nonzero on a mismatch. Full runs also check the optional tablet policy in `diagnostics`. Any unexpected diagnostic verdict fails the run. See the [measured findings](synthetic-pilot-results.md).
 
 ## Fictional responsibilities and acceptance criteria
 
