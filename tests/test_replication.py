@@ -131,3 +131,102 @@ def test_distinct_harms_do_not_add_up_to_a_replicated_block():
     assert result.summary.count("returned block") == 3
     assert result.verdict is Verdict.INSUFFICIENT
     assert "No single metric" in result.summary
+
+
+def test_balanced_customer_approval_needs_model_free_confirmation():
+    source, _, policy = setup_case("balanced", 108000074)
+    result = evaluate(source, policy)
+    estimate = result.estimates.metrics[0]
+    assert estimate.dr.low > 0 and estimate.snips.low > 0
+    assert estimate.ips.low < 0 < estimate.ips.high
+    assert result.checks[-2].passed and result.checks[-2].name == "Independent halves agree"
+    assert result.checks[-1].name == "Clustered IPS confirmation"
+    assert result.verdict is Verdict.INSUFFICIENT
+    assert "approval_screen" not in result.to_dict()
+
+
+def test_confirmed_clustered_approvals_can_roll_out_but_older_ones_cannot():
+    from hindsight.service import _check_prior_approval
+    from hindsight.store import Conflict
+
+    source, _, policy = setup_case("balanced", 108000074)
+    raw = policy.model_dump()
+    raw["columns"]["cluster"] = "customer"
+    raw["metrics"][0]["min_improvement"] = -0.04
+    approved = evaluate(source, ReleasePolicy.model_validate(raw)).to_dict()
+    assert approved["verdict"] == "approve"
+    _check_prior_approval(approved)
+    approved["checks"].pop()
+    with pytest.raises(Conflict, match="clustered IPS"):
+        _check_prior_approval(approved)
+
+
+def test_quota_samples_require_every_group_with_every_metric():
+    from confirmation_checks import QUOTAS, quota
+
+    from hindsight.config import parse_policy
+
+    policy = parse_policy(QUOTAS)
+    good = quota(112000000, False)
+    for data, expected in [(good, Verdict.APPROVE), (quota(112000000, True), Verdict.BLOCK)]:
+        result = evaluate(ArraySource(data), policy)
+        assert result.verdict is expected
+        assert "sampled proportions" in result.summary
+    for invalid in [
+        replace(good, segment_values=(("small", "unexpected"),)),
+        replace(good, segments=np.zeros_like(good.segments)),
+    ]:
+        refused = evaluate(ArraySource(invalid), policy)
+        assert refused.verdict is Verdict.INSUFFICIENT
+        assert "Sampling strata match" in refused.summary
+    assert evaluate(ArraySource(good, clustered=True), policy).verdict is Verdict.INSUFFICIENT
+    plain = policy.model_copy(
+        update={"segments": policy.segments.model_copy(update={"stratified": False})}
+    )
+    assert rules_id(plain) != rules_id(policy)
+    assert changes(plain, policy)[0].effect == "stricter"
+
+
+@pytest.mark.parametrize("invalid", ["guardrail", "threshold", "cluster", "missing", "drift"])
+def test_reject_unsafe_quota_design(invalid):
+    from confirmation_checks import QUOTAS
+
+    from hindsight.config import parse_policy
+
+    raw = parse_policy(QUOTAS).model_dump(mode="json")
+    if invalid == "guardrail":
+        raw["segments"]["required"][0]["metrics"].pop()
+    elif invalid == "threshold":
+        raw["metrics"][0]["segment_min_improvement"] = -0.02
+    elif invalid == "cluster":
+        raw["columns"]["cluster"] = "customer"
+    elif invalid == "missing":
+        raw["segments"]["required"] = []
+    else:
+        raw["drift"] = {}
+    with pytest.raises(ValueError, match="strat"):
+        ReleasePolicy.model_validate(raw)
+
+
+def test_stratified_study_cannot_borrow_evidence_from_other_tiers():
+    from confirmation_checks import QUOTAS, quota
+
+    from hindsight.config import parse_policy
+
+    policy = parse_policy(QUOTAS + "\n[evidence]\nmin_decisions=25000\n")
+    report = evaluate(ArraySource(quota(112000000, False)), policy)
+    assert report.verdict is Verdict.INSUFFICIENT
+    assert all(m.outcome == "pass" for g in report.estimates.segments for m in g.metrics)
+    assert sum(not c.passed and c.name == "Within-stratum confirmation" for c in report.checks) == 2
+    assert "Enough decisions" in report.summary
+
+
+def test_replicating_clustered_policy_cannot_treat_customers_as_independent_rows():
+    from hindsight.errors import ContractError
+
+    source, _, policy = setup_case("balanced", 108000074)
+    policy = policy.model_copy(
+        update={"columns": policy.columns.model_copy(update={"cluster": "user"})}
+    )
+    with pytest.raises(ContractError, match="clustered source"):
+        evaluate(replace(source, clustered=False), policy)

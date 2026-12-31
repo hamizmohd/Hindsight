@@ -150,6 +150,53 @@ on observed events, so this adjustment gives no demonstrated familywise guarante
 Use independent units, logged randomization, complete outcomes and a fixed candidate.
 Review [known estimation risks](statistical-validation.md) before acting.
 
+### Confirm a rare group on fresh data
+
+When a rare group has too few decisions to judge, keep the original refusal.
+If you can sample independent decisions separately within every group, plan a
+fresh, fixed-size confirmation study. The development version supports one
+exhaustive segment column. This policy tests conversion and limits added
+complaints to two percentage points in **each** tier.
+
+```toml
+name = "Tier confirmation"
+[[metrics]]
+name = "converted"
+role = "primary"
+min_improvement = 0.0
+segment_min_improvement = 0.0
+[[metrics]]
+name = "complained"
+role = "guardrail"
+direction = "decrease"
+min_improvement = -0.02
+segment_min_improvement = -0.02
+[statistics]
+candidate_budget = 1
+[segments]
+columns = ["tier"]
+stratified = true
+required = [
+  {column="tier", value="small", metrics=["converted", "complained"]},
+  {column="tier", value="large", metrics=["converted", "complained"]}
+]
+```
+
+Choose the candidate, limits, pre-action groups and quotas before observing
+outcomes. Sample at random within each group, using the original logging
+policy and recording its true probabilities. Do not duplicate rows, sample
+by outcome, reuse the failed log or stop once the result looks favorable.
+The software checks labels and evidence. It cannot verify random sampling
+or your stopping rule. Account for any earlier candidate selection.
+
+Each group must pass every metric at a limit at least as strict as the
+overall limit. The full gate runs separately within each group as well.
+Missing, unexpected or pooled labels prevent approval. Sample means,
+effects and intervals describe the quota mix. Never use them to predict
+the production average. Monitor actual traffic and group outcomes separately.
+This mode excludes clustered decisions, temporal drift and aggregate cost
+bounds. Retain those protections when the application needs them.
+
 ## Check exposure to large costs
 
 The development version can require independent evidence that average costs
@@ -223,6 +270,11 @@ three evaluations. Otherwise the verdict is insufficient evidence. **Do not
 deploy on that verdict**, even if the full-log metrics all show a pass.
 Read the “Independent halves agree” check for the two decisions. A log that
 was already inconclusive skips the extra work.
+
+For clustered decisions the full log must also support each improvement
+using raw inverse propensity weighting. This check can withhold approval
+even when both halves pass. Replicated cluster approvals from earlier builds
+need a fresh evaluation before a new rollout.
 
 Each half must independently meet the original evidence minimums. Even double
 the usual sample can fall short if traffic is concentrated. Preflight describes

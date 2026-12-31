@@ -11,6 +11,9 @@ const CLOSER = `Let the live system explore more before logging again, or test a
 const FAILED = {
   "Enough independent traffic": ["Traffic is concentrated in too few customers"],
   "Group coverage": ["Some groups have too few independent observations"],
+  "Sampling strata match": ["The sample does not match the declared groups"],
+  "Within-stratum confirmation": ["A group did not pass its separate evaluation"],
+  "Clustered IPS confirmation": ["Raw inverse weighting did not confirm the improvement"],
   "Independent halves agree": ["The two samples did not confirm the full decision"],
   "Enough amounts on preferred actions": ["Too few amounts where the model changes actions"],
   "Bounded cost improvement": ["Cost savings remain uncertain under the declared ceiling"],

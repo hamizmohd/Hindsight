@@ -44,6 +44,7 @@ _WORDS: dict[str, tuple[str, int]] = {
     "evidence.max_calibration_error": ("Largest error in logged probabilities", -1),
     "evidence.restricted_actions": ("Some actions are not always possible", -1),
     "segments.columns": ("Groups that are checked", 0),
+    "segments.stratified": ("Require the declared sampling strata", 1),
     "segments.required": ("Group results required for approval", 0),
     "segments.min_decisions": ("Smallest group that is judged", -1),
     "segments.pairs": ("Combinations of two groups are checked", 1),
