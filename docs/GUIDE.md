@@ -130,7 +130,12 @@ Use the TOML upload or a saved policy. The visual form does not author these rul
 Version 2.10.2 cannot read them. Set the rule **before** evaluating any candidate
 on a log. Changing it changes the rules ID and requires fresh evidence.
 
-By default, inconclusive group findings can coexist with approval. With this rule
+Every observed group with a metric limit must occupy at least 30 independent
+buckets and have at least 100 effective decisions before approval. Collect
+more independent observations and improve candidate action coverage when this
+check fails. A missing group cannot be detected from observed rows alone.
+Above these minimums, inconclusive findings can coexist with approval.
+With the explicit requirement above,
 both tablet lower bounds must exceed their respective limits. A missing, pooled,
 too small or uncertain group prevents approval. Check labels, then collect more
 independent observations, events and action coverage. Clear violations still

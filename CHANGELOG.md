@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Withhold approval when an observed group with a declared limit has fewer
+  than 30 occupied buckets or 100 effective decisions. Earlier approvals
+  with unjudged groups need evidence of this coverage before a new rollout.
+
 - Add optional `statistics.replicate` for single-action decisions. Require
   full-log approvals and blocks to repeat in two disjoint samples. An
   unconfirmed block still withholds deployment.

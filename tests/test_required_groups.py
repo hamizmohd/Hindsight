@@ -95,3 +95,60 @@ def test_required_group_dashboard_guidance(tmp_path):
     )
     rendered = node(program)
     assert "g=watch" in rendered and "Check group labels" in rendered
+
+
+@pytest.mark.parametrize("units", [29, 30])
+def test_group_floor_counts_independent_buckets_not_rows(units):
+    from dataclasses import replace
+
+    import numpy as np
+
+    from hindsight.service import _check_prior_approval
+    from hindsight.store import Conflict
+
+    n = 20000
+    sim = grouped(simulate(n, 3, candidate_sharpness=2.0), random_groups(n, [98, 2], 1))
+    data = sim.data
+    mask = data.segments[:, 0] == 1
+    hashed = data.unit.copy()
+    hashed[mask] = np.arange(mask.sum()) % units
+    source = ArraySource(replace(data, unit=hashed), clustered=True)
+    policy = policy_with()
+    report = evaluate(source, policy)
+    group = next(g for g in report.estimates.segments if g.value == "b")
+    assert group.decisions > 300
+    assert group.occupied_buckets == units
+    assert report.metric_outcomes == ("pass", "pass")
+    if units == 29:
+        assert report.verdict is Verdict.INSUFFICIENT
+        assert "g=b (29 buckets)" in report.summary
+        assert evaluate(source, policy_with(limit=None)).verdict is Verdict.APPROVE
+    else:
+        assert report.verdict is Verdict.APPROVE
+        saved = report.to_dict()
+        _check_prior_approval(saved)
+        for g in saved["segments"]:
+            del g["occupied_buckets"]
+        with pytest.raises(Conflict, match="independent group coverage"):
+            _check_prior_approval(saved)
+
+
+def test_tiny_optional_group_does_not_mask_a_proven_block():
+    n = 30000
+    sim = harmed_world(n=n)
+    codes = sim.data.segments[:, 0].copy()
+    codes[:12] = 2
+    report = evaluate(ArraySource(grouped(sim, codes).data), policy_with())
+    assert report.verdict is Verdict.BLOCK
+    assert "g=b" in report.summary
+
+
+def test_many_buckets_but_too_little_candidate_overlap():
+    n = 20000
+    sim = grouped(simulate(n, 3, candidate_sharpness=2.0), random_groups(n, [995, 5], 1))
+    report = evaluate(ArraySource(sim.data), policy_with())
+    small = next(g for g in report.estimates.segments if g.value == "b")
+    assert small.occupied_buckets >= 30 and small.effective_sample < 100
+    assert report.verdict is Verdict.INSUFFICIENT
+    assert "effective decisions" in report.summary and "g=b" in report.summary
+    assert report.checks[-1].name == "Group coverage"

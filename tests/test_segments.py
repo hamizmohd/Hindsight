@@ -228,10 +228,9 @@ def test_uncertain_groups_never_block_but_are_counted():
     assert "2 of 2 judged groups are unproven" in report.summary
 
 
-def one_harmed(seed, then=0.6235, minimum=500):
+def one_harmed(seed, then=0.6235, minimum=500, n=6_000):
     """The average gains, and one group in ten loses 15 points where 6 are allowed."""
     rng = np.random.default_rng(seed)
-    n = 6_000
     codes, action = (rng.random(n) < 0.1).astype(int), (rng.random(n) < 0.15).astype(int)
     rate = np.where(action == 0, 0.8, np.where(codes == 1, then, 0.85))
     data = Batch(
@@ -438,16 +437,25 @@ def test_small_groups_never_block_but_clear_harm_there_withholds_an_approval():
 
 
 def test_a_small_group_may_look_a_little_worse_than_its_limit():
-    slightly = 0
-    for seed in range(40):  # loses just what is allowed
-        report = one_harmed(seed, 0.73, minimum=2000)
-        small = report.estimates.segments[1].metrics[0]
-        assert small.outcome == "not_judged"
-        beyond = (small.limit - small.estimate) / small.se
-        assert small.suspect == (beyond > segments.SUSPECT_SMALL)
-        if report.metric_outcomes == ("pass",) and all(c.passed for c in report.checks):
-            slightly += 0.5 < beyond < 1.64
-            assert (report.verdict is Verdict.INSUFFICIENT) == small.suspect
+    slightly = unsupported = 0
+    # At 15% exploration, 600 group rows yield about 90 effective decisions.
+    # Also exercise the suspect threshold above the 100-decision floor.
+    for n in (6000, 10000):
+        for seed in range(40):
+            report = one_harmed(seed, 0.73, minimum=2000, n=n)
+            group = report.estimates.segments[1]
+            small = group.metrics[0]
+            assert small.outcome == "not_judged"
+            beyond = (small.limit - small.estimate) / small.se
+            assert small.suspect == (beyond > segments.SUSPECT_SMALL)
+            if report.metric_outcomes == ("pass",):
+                if group.effective_sample < segments.MIN_EFFECTIVE_SAMPLE:
+                    assert report.verdict is Verdict.INSUFFICIENT
+                    unsupported += 1
+                elif all(c.passed for c in report.checks):
+                    slightly += 0.5 < beyond < 1.64
+                    assert (report.verdict is Verdict.INSUFFICIENT) == small.suspect
+    assert unsupported > 0
     assert slightly >= 3
 
 

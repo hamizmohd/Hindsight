@@ -326,6 +326,17 @@ the generator and runner and predates later changes to reporting and storage.
 
 ## Paired group experiment
 
+The [updated comparison](../benchmarks/results/group-coverage.json) repeats
+the same seeds and adds a 0.1% group. Each observed group with a metric
+limit now needs at least 30 occupied buckets and 100 effective decisions
+for approval. At 0.1% and 0.5% both policies withheld all 64 harmful and
+all 64 beneficial cases per share. At 12% both retained all 64 approvals
+for benefit and 63 blocks for harm, with one inconclusive loss. The rule
+costs power for small groups and cannot detect an absent group. Keep named
+requirements for groups where positive evidence is essential.
+
+### Historical comparison before minimum coverage
+
 Run `python benchmarks/required_groups.py --trials 64 --json groups.json`.
 The [paired results](../benchmarks/results/required-groups.json) use 20,000
 independent decisions per seed, 81000000 to 81000063, with the same logs for

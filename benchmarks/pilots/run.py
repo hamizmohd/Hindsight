@@ -90,8 +90,7 @@ def main():
                 )
                 runs.append(measure(synthetic, *params, **options))
                 if company == SHOP and case == "tiny":
-                    # Replay the original unsafe policy separately. Its failure is
-                    # informative, but this policy cannot authorize a pilot release.
+                    # Verify the minimum coverage check without a named requirement.
                     print("Diagnostic without required evidence:", flush=True)
                     diagnostics.append(measure(synthetic, *params, strict=False, **options))
     for company in SMALL, OPS:
@@ -106,8 +105,8 @@ def main():
     print(f"{len(misses)} of {len(runs)} results diverged from the safety targets")
     if diagnostics:
         gaps = sum(r["verdict"] != r["expected"] for r in diagnostics)
-        print(f"{gaps} of {len(diagnostics)} unprotected diagnostics missed their targets")
-    if misses:
+        print(f"{gaps} of {len(diagnostics)} optional-group diagnostics missed their targets")
+    if misses or (diagnostics and gaps):
         raise SystemExit(1)
 
 

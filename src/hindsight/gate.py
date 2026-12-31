@@ -17,7 +17,7 @@ from .drift import ContextDrift
 from .engine import HIST_EDGES, Estimates, Interval, estimate
 from .errors import ContractError, InsufficientUnits
 from .quantiles import norm_ppf, t_ppf
-from .segments import OTHER, Group
+from .segments import MIN_BUCKETS, MIN_EFFECTIVE_SAMPLE, OTHER, Group
 
 Z_LIMIT = 4.0
 MIN_EFFECTIVE_UNITS = 30
@@ -214,6 +214,26 @@ def _support_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> l
 
 def _approval_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> list[Check]:
     checks = _support_checks(est, policy, clustered)
+    # A declared limit needs at least a measurable group. A point estimate
+    # from a handful of units cannot rule out harm, even when it looks good.
+    gaps = [
+        f"{g.column}={g.value} ({g.occupied_buckets} buckets) "
+        f"with {g.effective_sample:.2f} effective decisions"
+        for g in est.segments
+        if (g.occupied_buckets < MIN_BUCKETS or g.effective_sample < MIN_EFFECTIVE_SAMPLE)
+        and any(m.limit is not None for m in g.metrics)
+    ]
+    if gaps:
+        checks.append(
+            Check(
+                "Group coverage",
+                False,
+                f"Too few independent observations for {', '.join(gaps)}. "
+                f"Collect fresh independent units until each group with a limit occupies "
+                f"at least {MIN_BUCKETS} buckets and has at least "
+                f"{MIN_EFFECTIVE_SAMPLE:g} effective decisions under the candidate.",
+            )
+        )
     for metric, result in zip(policy.metrics, est.metrics, strict=True):
         bound = metric.bounded_cost
         if bound is None:

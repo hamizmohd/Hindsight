@@ -68,6 +68,7 @@ class Group:
     decisions: int
     effective_sample: float
     metrics: tuple[GroupMetric, ...]
+    occupied_buckets: int = 0
 
 
 class SegmentStats:
@@ -245,5 +246,5 @@ class SegmentStats:
                 )
             weight_sq = self._weight_sq[g]
             effective = float(self._weight[:, g].sum() ** 2 / weight_sq) if weight_sq > 0 else 0.0
-            out.append(Group(column, value, int(n), effective, tuple(results)))
+            out.append(Group(column, value, int(n), effective, tuple(results), buckets))
         return tuple(out)

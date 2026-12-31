@@ -279,9 +279,13 @@ the verdict "not enough evidence", if a judged group looks worse than its limit 
 error. Up to 2.9.0 such a model was approved, with a note about unproven groups. The half is a compromise. With many
 groups, some sound ones look a little worse than their limit by luck, so without it sound models lost many approvals.
 
-A group with too little evidence to be judged can also withhold an approval, if it has at least 200 decisions and looks
-worse than its limit by more than 1.64 standard errors. Such groups can be many, so more is asked of them. Groups with
-fewer decisions are only named: with 50 of them, one or another looks terrible by luck in every third log.
+Before approval, each observed group with a limit must occupy at least 30
+buckets and have at least 100 effective decisions. This uses the same
+support thresholds as group inference. Harm established elsewhere still
+blocks first. A group above both thresholds can lack enough evidence for
+a full judgment. If it has at least 200 decisions and looks worse than its
+limit by more than 1.64 standard errors, it also withholds approval.
+The historical comparison below predates the minimum coverage check.
 
 Approved, of 3,000 logs per row (`python benchmarks/group_rule.py --trials 3000 --seed 44000000`):
 
@@ -834,7 +838,7 @@ guarantees. Do not apply any as evidence that unseen losses are impossible.
 - **Harm to every second decision of a small group.** If the log rarely shows it, a model exactly at its limit is blocked
   in 6.8% of the logs instead of 5%. It is not approved more often than it should be.
 - **A named group that is harmed by its limit or somewhat more** can still pass, if the log does not prove the harm, and
-  so can any harm to a group with fewer than 200 decisions. The report names every such group. The 5% are a promise about
+  a group above the coverage minimums but below 200 decisions can still be unjudged. Require explicit evidence for important groups. The 5% concern
   the average, not about each group. In 66.6% of 3,000 logs, a model passed
   although the smallest of five countries lost exactly all that was allowed. With two points more it was 6.3%.
 - **Costs and revenue in a rollout.** The rule for harm that nobody has met yet works only for yes/no metrics, because an
