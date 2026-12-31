@@ -55,6 +55,42 @@ long-run leaks and a matched large-log baseline remain unmeasured.
 The [pilot results](pilot/synthetic-pilot-results.md)
 exercise different shapes and concurrency without isolating their performance costs.
 
+## Repeated service evaluations
+
+Run `python benchmarks/endurance.py` on Windows or Linux. The script reuses
+`scale.py` to generate a single set of 10,000 synthetic decisions. It calls
+`prepare` and `execute` serially in one process with a growing temporary SQLite
+database. It disables signing for this process and uses the same startup
+settings as the CLI and server. Both default OpenBLAS and OpenMP to one
+thread before importing NumPy. Explicit environment settings take priority.
+For direct library use, set `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1`
+before importing numerical libraries if you need the same configuration.
+Every 50 runs the benchmark stops if peak resident memory or sampled
+Windows private committed memory exceeds 350 MiB. Allow extra headroom
+between checks.
+
+With library thread defaults, an exploratory run exceeded the budget. A
+repeat measured 612.70 MiB private commit after 50 timed runs despite peak
+resident memory of only 143.29 MiB. Monitoring resident size alone missed
+this pressure. These shared-host measurements cannot isolate the cost of
+an individual thread or predict other BLAS implementations.
+
+The [recorded Windows run](../benchmarks/results/endurance.json) used one
+thread for each library. After five warmups, 400 evaluations took 93.465
+seconds wall time and 86.141 CPU seconds, including report comparisons and
+sampling. Throughput was 42,797 rows/s while other tests ran. Per-window
+median latency ranged from 203 to 242 ms and p95 from 226 to 326 ms.
+All 405 reports matched exactly and approved. The final check found 405
+saved evaluations and verified 810 events outside the timed loop.
+
+Peak resident memory including startup and verification was 119.03 MiB.
+Private committed memory rose from 128.36 MiB after warmup to 133.06 MiB at
+the end. The last three samples stayed within 0.40 MiB of each other. The
+temporary folder grew from 2,448,797 bytes at run 50 to 8,949,149 bytes at
+run 400 including the same 1,232,285 input bytes throughout. Samples miss
+short-lived files. A single minute of repeated identical inputs cannot rule
+out slow leaks, measure HTTP overhead or predict mixed production workloads.
+
 ## Matched in-memory comparisons
 
 Run `python benchmarks/scale.py shapes --rows 20000`. Each row uses the same

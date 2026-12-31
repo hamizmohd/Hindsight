@@ -1,0 +1,165 @@
+{
+ "script": "quota_confirmation.py",
+ "version": "2.10.2",
+ "code": "ab3307759a16",
+ "alpha": 0.05,
+ "limit": 0.0,
+ "results": [
+  {
+   "case": "equal quotas",
+   "seed": 122000000,
+   "trials": 512,
+   "ordinary": {
+    "approve": 6,
+    "approve_95": [
+     0.00538157169683981,
+     0.025328365532537866
+    ],
+    "block": 15,
+    "block_95": [
+     0.017833270017133897,
+     0.047771109471986185
+    ],
+    "insufficient_evidence": 491,
+    "insufficient_evidence_95": [
+     0.9381136079604665,
+     0.9730190510439184
+    ]
+   },
+   "replicated": {
+    "approve": 0,
+    "approve_95": [
+     0.0,
+     0.007446975722882739
+    ],
+    "block": 1,
+    "block_95": [
+     0.00034485776154337486,
+     0.010979278212421853
+    ],
+    "insufficient_evidence": 511,
+    "insufficient_evidence_95": [
+     0.9890207217875779,
+     0.9996551422384565
+    ]
+   }
+  },
+  {
+   "case": "unequal quotas",
+   "seed": 122010000,
+   "trials": 512,
+   "ordinary": {
+    "approve": 0,
+    "approve_95": [
+     0.0,
+     0.007446975722882739
+    ],
+    "block": 4,
+    "block_95": [
+     0.003042201929655798,
+     0.0199134147975569
+    ],
+    "insufficient_evidence": 508,
+    "insufficient_evidence_95": [
+     0.9800865852024431,
+     0.9969577980703442
+    ]
+   },
+   "replicated": {
+    "approve": 0,
+    "approve_95": [
+     0.0,
+     0.007446975722882739
+    ],
+    "block": 0,
+    "block_95": [
+     0.0,
+     0.007446975722882739
+    ],
+    "insufficient_evidence": 512,
+    "insufficient_evidence_95": [
+     0.9925530242771171,
+     1.0
+    ]
+   }
+  },
+  {
+   "case": "clear gain",
+   "seed": 122040000,
+   "trials": 128,
+   "ordinary": {
+    "approve": 126,
+    "approve_95": [
+     0.9448190233201829,
+     0.9957045502898559
+    ],
+    "block": 0,
+    "block_95": [
+     0.0,
+     0.029136956273508416
+    ],
+    "insufficient_evidence": 2,
+    "insufficient_evidence_95": [
+     0.004295449710144079,
+     0.055180976679817195
+    ]
+   },
+   "replicated": {
+    "approve": 123,
+    "approve_95": [
+     0.9118129792331631,
+     0.9832013892021962
+    ],
+    "block": 0,
+    "block_95": [
+     0.0,
+     0.029136956273508416
+    ],
+    "insufficient_evidence": 5,
+    "insufficient_evidence_95": [
+     0.016798610797803697,
+     0.08818702076683688
+    ]
+   }
+  },
+  {
+   "case": "clear harm",
+   "seed": 122050000,
+   "trials": 128,
+   "ordinary": {
+    "approve": 0,
+    "approve_95": [
+     0.0,
+     0.029136956273508416
+    ],
+    "block": 128,
+    "block_95": [
+     0.9708630437264916,
+     1.0
+    ],
+    "insufficient_evidence": 0,
+    "insufficient_evidence_95": [
+     0.0,
+     0.029136956273508416
+    ]
+   },
+   "replicated": {
+    "approve": 0,
+    "approve_95": [
+     0.0,
+     0.029136956273508416
+    ],
+    "block": 128,
+    "block_95": [
+     0.9708630437264916,
+     1.0
+    ],
+    "insufficient_evidence": 0,
+    "insufficient_evidence_95": [
+     0.0,
+     0.029136956273508416
+    ]
+   }
+  }
+ ]
+}

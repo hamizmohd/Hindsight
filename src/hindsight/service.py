@@ -25,7 +25,7 @@ from .audit import (
     verdict_problem,
 )
 from .compare import MAX_CANDIDATES, Comparison, compare
-from .config import ReleasePolicy, parse_policy, rules_id
+from .config import CROSS, ReleasePolicy, parse_policy, rules_id
 from .continuous import evaluate_continuous
 from .data import FileSource, file_sha256, log_fingerprint
 from .database import Database, DatabaseLocked, Row
@@ -150,6 +150,7 @@ def judge_job(job: Job) -> dict[str, Any]:
     passed_again = job.look is not None and report["verdict"] == "approve"
     if passed_again and (found := never_missed(job.logs, job.policy)):
         report["verdict"] = "insufficient_evidence"
+        report.pop("approval_screen", None)
         report["summary"] = (
             f"{refusal(found)} A re-check keeps the rules it began with, so this one cannot "
             "approve. Start a new evaluation with a limit that can be missed."
@@ -502,7 +503,10 @@ def _check_prior_approval(report: Mapping[str, Any]) -> None:
     """Require the evidence used by the current approval checks."""
     if report.get("approval_screen") == APPROVAL_SCREEN:
         policy = report["policy"]
-        if policy["columns"].get("cluster") and policy.get("statistics", {}).get("replicate"):
+        cluster = policy["columns"].get("cluster")
+        if cluster is not None and not cluster.strip():
+            raise Conflict("A blank customer column is unsafe. Evaluate again with customer IDs.")
+        if cluster and policy.get("statistics", {}).get("replicate"):
             confirmed = [
                 c["passed"]
                 for c in report.get("checks", ())
@@ -510,7 +514,16 @@ def _check_prior_approval(report: Mapping[str, Any]) -> None:
             ]
             if not confirmed or len(confirmed) != len(report["metrics"]) or not all(confirmed):
                 raise Conflict("This replicated approval needs a fresh clustered IPS check.")
+        segments = policy.get("segments", {})
         for group in report.get("segments", ()):
+            if segments.get("pairs"):
+                single = group["column"] in segments["columns"]
+                if any(
+                    label.count(CROSS.strip()) != (0 if single else 1)
+                    for label in (group["column"], group["value"])
+                    if label != "(other)"
+                ):
+                    raise Conflict("Ambiguous crossed groups. Rename labels and evaluate again.")
             if (
                 group.get("occupied_buckets", 0) < MIN_BUCKETS
                 or group.get("effective_sample", 0) < MIN_EFFECTIVE_SAMPLE
