@@ -704,6 +704,31 @@ key on one line in `allowed`, and run:
 ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature < statement
 ```
 
+## Replication within a log
+
+For single actions, `statistics.replicate` optionally requires the same
+decision on each side of a deterministic partition. This choice is part
+of the rules identity. Omitting it preserves historical identities.
+Partition on bit 38 of the hashed cluster ID, or hashed decision ID without
+clusters. In-memory simulations supply the hashed unit. Keep each row's
+existing bucket assignment, segment labels and temporal order. Each half
+refits its own outcome models and applies all evidence checks. A decisive
+result costs up to six streaming passes instead of two.
+
+The full report retains its original estimates and intervals. Replication
+can only change a decision to insufficient evidence. A block needs a common
+violation across all three evaluations. Frequency-based pools can contain
+different groups in each sample, so the pooled label cannot confirm harm.
+All full-log findings remain visible, including any unconfirmed harms.
+
+For one fixed policy and immutable log, the event of a replicated false
+approval is a subset of the corresponding full-log event. The same inclusion
+holds for false blocks. It also holds for correct decisions, so measure power.
+The full log contains both halves. Shared biases, correlated units, selection
+and the common recent-traffic check can invalidate independence assumptions.
+Do not square alpha or claim narrower intervals. Prospective randomized
+confirmation still requires fresh data.
+
 ## Approval evidence
 
 In the development version, the aggregate single-action interval accounts for

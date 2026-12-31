@@ -7,6 +7,13 @@ decisive answers. Fresh randomized samples confirmed all 196 previously
 withheld beneficial cases. Those historical logs alone remain insufficient.
 There is no company endorsement or external validation.
 
+The optional replication check withheld all 39 false approvals and 26 false
+blocks on the selected boundary replays. On ten fresh boundary cases with
+256 logs each, one balanced-customer log still passed incorrectly. No false
+blocks remained in that sample. The other 2,559 decisions were inconclusive.
+At the original sample sizes, replication also suppressed many correct
+blocks and approvals. Plan for this cost before choosing the rule.
+
 - [Statistical validation](statistical-validation.md) and [strict group policy](GUIDE.md#require-evidence-for-a-group)
 - [Five synthetic teams](pilot/synthetic-pilot-results.md) and [repeatable scenarios](pilot/synthetic-pilot-guide.md)
 - [Performance measurements](performance.md) and [operations](operational-readiness.md)
@@ -34,11 +41,11 @@ before an earlier approval can be used for a new rollout.
 | Gate | Status | Evidence and open conditions |
 |---|---|---|
 | Statistical integrity | PARTIAL | All eight fresh boundary cases met the observed 5% directional target. The earlier balanced replay still measured 5.47%. Sparse losses often yielded no decision. The tail model needs independent validation. |
-| Software correctness | PARTIAL | Windows with nginx and Go passed 1,416 tests and skipped 25 on each of Python 3.11, 3.12 and 3.13. Combined local branch-inclusive coverage reached 96.03% against a 95% target. Hosted jobs remain unverified. |
+| Software correctness | PARTIAL | Windows Python 3.12 with nginx and Go passed 1,425 tests and skipped 25. Python 3.11 and 3.13 passed after targeted reruns. Combined local branch-inclusive coverage reached 96.07% against a 95% target. Hosted jobs remain unverified. |
 | Installation and distribution | PASS | Local wheel checked on Windows Python 3.11 and 3.12. All 91 packaged files including 29 static files and type marker matched source in both local archives. |
 | Operational readiness | PARTIAL | SQLite recovery and isolated PostgreSQL 14 and 18 recovery passed. Containers and production failover remain open. |
 | Usability | PARTIAL | Local keyboard tour and public recording checked. Human and assistive technology trials remain open. |
-| Performance | PARTIAL | Four sizes through three million and format comparisons. Insufficient memory headroom for ten million. |
+| Performance | PARTIAL | Five sizes through ten million decisions and format comparisons. Sustained load and long-run memory growth remain unverified. |
 | Synthetic pilots | PASS | All 24 policy targets matched on four seeds. Optional tablet checks still allowed four unsafe approvals in the unprotected comparison. |
 | Independent AI review | PASS | Fresh statistical, engineering and onboarding reviews challenged results, recovery, regressions and product claims. Findings and follow-up below. |
 | Documentation | PARTIAL | Link and example checks passed. The new policy is development-only. Unassisted onboarding and third-party runbook review remain open. |
@@ -46,7 +53,7 @@ before an earlier approval can be used for a new rollout.
 The 25 skips comprised 23 PostgreSQL cases rerun separately on both server
 versions, one fork case and one filesystem link permission case. FastAPI's
 TestClient warned about the deprecated HTTPX integration. The expanded Windows
-compatibility lane passed 177 local checks with NumPy 1.26.4, SciPy 1.12.0
+compatibility lane passed 186 local checks with NumPy 1.26.4, SciPy 1.12.0
 and PyArrow 15.0.2. The extra file and rollout tests exposed two calls
 unavailable on PyArrow 15, `concat_batches` and `RecordBatch.append_column`.
 The readers now combine chunks and extend the schema using supported APIs.
@@ -54,9 +61,19 @@ Coverage combined the full Python 3.12 run and the two PostgreSQL runs. The serv
 coverage files were identical and counted once. Ruff lint and format checks
 passed and mypy checked all 61 source modules. No hosted
 workflow was triggered. The final tour and count wording received targeted
-checks alongside the full run.
+checks alongside the full run. Git Bash failed to initialize inside the sandbox.
+The complete 3.12 rerun and 92 tests each on 3.11 and 3.13 ran outside it.
+These reruns included three 3.11 regressions whose workers had loaded the
+earlier implementation. PostgreSQL tests ran with the virtual environment's
+interpreter after a system pandas and local NumPy incompatibility.
 
 ## AI review
+
+The replication review found that frequency-pooled groups could have different
+members in the two halves. Only identifiable groups can now confirm a block.
+Direct list and numeric evaluations reject unsupported replication requests.
+The reviewer also highlighted shared logging errors and the danger of treating
+two disjoint samples as independent prospective confirmation.
 
 A separate statistical reviewer independently integrated the dominant case,
 reproduced the first seed of all 12 scenarios, and verified Wilson intervals,
@@ -138,7 +155,7 @@ The overall judgment weights decision risk above polish.
 | Mathematical transparency | — | 8 | Known targets and paired screens | Independently derive group error control |
 | Test quality | — | 8 | Broad regression and property tests | Repeat multi-service CI and combined coverage |
 | Security and operations | — | 6 | SQLite and PostgreSQL restore and access tests | Drill identity failures and database-host loss |
-| Performance | — | 7 | Measured to three million rows | Repeat under controlled contention |
+| Performance | — | 7 | Measured to ten million rows | Repeat under controlled contention |
 | Scalability | — | 6 | Streaming reads, bounded group count | Measure larger ID joins and multi-host load |
 | Documentation | — | 8 | Reproduction commands and failure examples | Test the guide with newcomers |
 | User experience | — | 7 | Guided rollback and group warnings | Test assistive technology and strict policy discovery |

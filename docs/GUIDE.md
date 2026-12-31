@@ -200,6 +200,32 @@ The development version requires a current approval to begin a new rollout.
 Older reports can still be inspected. Reevaluate on fresh evidence before
 starting a rollout. Existing rollout records remain unchanged.
 
+## Require a decision to repeat
+
+For higher-risk single-action comparisons, decide before collecting the log
+whether to require the result to hold in two disjoint samples. Add this line
+to the existing statistics table, or create the table if absent.
+
+```toml
+[statistics]
+replicate = true
+```
+
+Keep stable decision IDs and set `columns.cluster` for repeat customers.
+Every customer stays in one half. A full-log approval must also pass in each
+half. A block needs the same failed metric or named group and metric in all
+three evaluations. Otherwise the verdict is insufficient evidence. **Do not
+deploy on that verdict**, even if the full-log metrics all show a pass.
+Read the “Independent halves agree” check for the two decisions. A log that
+was already inconclusive skips the extra work.
+
+Each half must independently meet the original evidence minimums. Even double
+the usual sample can fall short if traffic is concentrated. Preflight describes
+the full log only. Plan the sample size with simulations and freeze the policy
+and IDs before observing outcomes. Never try several splits or turn replication
+off until an answer passes. A shared logging error can affect both halves.
+See the [measured tradeoffs](statistical-validation.md).
+
 ## Confirm a verdict
 
 Download a report as JSON. Anyone with that file and the original data can recompute it, without your

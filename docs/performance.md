@@ -14,9 +14,10 @@ uses Python's default serialization. Results are observations, not service targe
 | 100,000 | 20,000 | 12 | 0.274 | 2.079 | 1.812 | 246 | 42,499 | 15,612 |
 | 1,000,000 | 200,000 | 112 | 1.394 | 8.066 | 9.016 | 525 | 105,708 | 15,748 |
 | 3,000,000 | 600,000 | 335 | 5.965 | 29.808 | 34.938 | 739 | 83,861 | 15,784 |
+| 10,000,000 | 2,000,000 | 1,116 | 7.553 | 48.908 | 53.500 | 1,317 | 177,113 | 15,941 |
 
 The harness streams 200,000-row generation chunks with five decisions per user,
-four features, six actions, two metrics and three device values. All four runs
+four features, six actions, two metrics and three device values. All five runs
 approved the stronger simulated candidate. This checks the verdict direction
 only. See [calibration](statistical-validation.md) for separate accuracy tests.
 From one to three million rows, throughput fell about 21% and preparation took
@@ -29,6 +30,7 @@ python benchmarks/scale.py size --rows 10000
 python benchmarks/scale.py size --rows 100000
 python benchmarks/scale.py size --rows 1000000
 python benchmarks/scale.py size --rows 3000000
+python benchmarks/scale.py size --rows 10000000
 python benchmarks/scale.py crowd --clients 4 --seconds 5
 python benchmarks/scale.py crash --rounds 2
 ```
@@ -39,11 +41,16 @@ Four loopback clients saw 37 reads/s (median 58 ms, p95 224 ms) and 11 writes/s
 increments, no count discrepancies, no hanging runs and 36 verified events.
 This short SQLite exercise says little about network partitions or sustained load.
 
-**Capacity limit of this test.** Free memory sampled near the run was only
-846 MiB. With a 739 MiB evaluator peak, additional generator and OS memory
-could cause paging. Stop at three million here. Ten million and larger were
-not run. Use an isolated host with several GiB of spare RAM and temporary storage,
-monitor both during each step and stop before paging. Temporary disk high water,
+**Capacity limit of this test.** The first session stopped at three million
+with 846 MiB free. A later run at `221f392` used the same size harness after
+the other test workers exited. Available physical memory was 1,426 MiB before
+generation. An external monitor would stop the evaluator below 1,400 MiB
+of available commit or after ten consecutive samples below 230 MiB free RAM
+at 0.2-second intervals. Neither condition triggered. The extra monitor is
+not part of the command above. This run used the default policy without
+replication. Its higher throughput cannot establish a speedup across sessions.
+Use an isolated host with several GiB of spare RAM and temporary storage.
+Temporary disk high water,
 long-run leaks and a matched large-log baseline remain unmeasured.
 The [pilot results](pilot/synthetic-pilot-results.md)
 exercise different shapes and concurrency without isolating their performance costs.

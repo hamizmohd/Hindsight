@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add optional `statistics.replicate` for single-action decisions. Require
+  full-log approvals and blocks to repeat in two disjoint samples. An
+  unconfirmed block still withholds deployment.
+
 - Widen aggregate intervals for nonbinary amounts with a majority baseline
   and for uneven customer traffic. Previously decisive results can become
   inconclusive in either direction. Older reports remain readable. A new

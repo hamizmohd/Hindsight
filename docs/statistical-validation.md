@@ -2,6 +2,107 @@
 
 **AI-simulated pilot using synthetic data. This is not a real customer deployment.**
 
+## Checking both decisions on disjoint samples
+
+The earlier gate could still approve or block candidates whose true gain
+equalled the limit. On noisy samples either tail of a valid interval can
+miss. For applications where a wrong verdict is more costly than waiting,
+[replication](GUIDE.md#require-a-decision-to-repeat) asks whether a fixed
+decision survives separate fits on disjoint units. It is off by default.
+The acceptance target remains 5% in each direction. We flag losses greater
+than five percentage points in power. We use pointwise 95% Wilson intervals
+and report the count of withheld decisions. Runs share seeds across cases.
+
+The [paired replay](../benchmarks/results/replication-paired.json) reran the
+five boundary cases with errors from seeds 106000000–106000511. On the
+same logs, 36 approvals and 24 blocks became insufficient evidence. The
+[equal-cost replay](../benchmarks/results/replication-equal.json) on seeds
+107000000–107000511 withheld three approvals and two blocks. All six cases
+were inconclusive throughout. These are selected historical comparisons.
+
+### Fresh trials
+
+The [fresh run](../benchmarks/results/replication-new.json) used 256 logs
+per case from seed 108000000. In the first ten rows, either verdict is an
+error. The remaining rows test power at a zero limit. The four randomized
+cases use 100,000 decisions each. Intervals and coverage stayed identical
+in every pair. The final column counts full-log intervals covering truth.
+
+| Case | Original approvals | Original blocks | Replicated approvals | Replicated blocks | Insufficient | Covered |
+|---|---:|---:|---:|---:|---:|---:|
+| Higher costs | 8 | 1 | 0 | 0 | 256 | 247 |
+| 60 costs | 1 | 0 | 0 | 0 | 256 | 255 |
+| 360 costs | 0 | 0 | 0 | 0 | 256 | 256 |
+| Rare revenue | 0 | 0 | 0 | 0 | 256 | 256 |
+| Short shop | 0 | 4 | 0 | 0 | 256 | 252 |
+| Small shift | 0 | 0 | 0 | 0 | 256 | 250 |
+| Dominant | 0 | 1 | 0 | 0 | 256 | 251 |
+| Balanced | 9 | 8 | 1 | 0 | 255 | 239 |
+| Randomized equal costs | 3 | 4 | 0 | 0 | 256 | 249 |
+| Randomized wide equal costs | 0 | 0 | 0 | 0 | 256 | 256 |
+| Benefit | 256 | 0 | 240 | 0 | 16 | 234 |
+| Harm | 0 | 256 | 0 | 247 | 9 | 229 |
+| Rare saving | 256 | 0 | 40 | 0 | 216 | 251 |
+| Common saving | 256 | 0 | 255 | 0 | 1 | 243 |
+| Small shift harm | 0 | 17 | 0 | 0 | 256 | 250 |
+| Small shift saving | 0 | 0 | 0 | 0 | 256 | 255 |
+| Randomized savings | 256 | 0 | 206 | 0 | 50 | 255 |
+| Randomized harm | 0 | 151 | 0 | 11 | 245 | 253 |
+
+The remaining false approval occurred with balanced customers. One in 256
+is 0.39% with a pointwise 95% Wilson interval of approximately 0.07% to
+2.18%. Zero observed errors in 256 trials still allows up to 1.48% by the
+same method. No guarantee follows for other populations. Splitting the
+same log cannot correct systematic bias or recover unobserved outcomes.
+
+At fixed size, replication lost 16 true benefit approvals, nine true harm
+blocks and 216 rare-saving approvals. It withheld all 17 sparse harm blocks
+and 140 of 151 randomized harm blocks. These missed blocks still prohibit
+deployment. Several losses exceed the power criterion. Replication is
+unsuitable as a default replacement at these sample sizes.
+
+### Planning a larger sample
+
+The [double-size comparison](../benchmarks/results/replication-power.json)
+used fresh seeds 109000000–109000255 and kept the same evidence thresholds.
+The two columns compare the same larger logs. The earlier fixed-size trials
+used different seeds, so comparisons across sizes are unpaired.
+
+| Case | Rows per log | Correct without replication | Correct with replication |
+|---|---:|---:|---:|
+| Benefit | 20,000 | 255 | 251 |
+| Harm | 20,000 | 255 | 252 |
+| Rare saving | 40,000 | 256 | 252 |
+| Common saving | 20,000 | 255 | 252 |
+
+All four observed losses were below two percentage points. There were no
+opposite verdicts. This does not establish a sufficient sample size for
+other effects or populations.
+
+For the [randomized confirmation](../benchmarks/results/replication-confirm.json)
+we predeclared 200,000 decisions per new log and used seeds 110000000–110000255.
+All 256 savings cases passed, including the 196 previously withheld. In the
+harm control, 103 blocked, 153 remained inconclusive and none passed. The
+full intervals covered the true effect 249 and 251 times respectively.
+Even with extra data, replication gave fewer correct blocks than the earlier
+100,000-row single evaluation on other seeds. The old logs with about two
+informative bills per trial are still insufficient on their own.
+
+### Reproduce the comparisons
+
+The three comparisons above used the single-action gate at `5438e18`.
+Subsequent review excluded frequency-pooled groups from confirming a block
+and rejected unsupported list and numeric calls. These experiments have no
+group rules or weighted-choice paths. Run from the checkout.
+
+```sh
+python benchmarks/replication.py --seed 106000000 --case "higher costs" --case "60 costs" --case "short shop" --case dominant --case balanced --json replication-paired.json
+python benchmarks/replication.py --seed 107000000 --case equal --json replication-equal.json
+python benchmarks/replication.py --seed 108000000 --trials 256 --json replication-new.json
+python benchmarks/replication.py --seed 109000000 --trials 256 --case benefit --case harm --case "rare saving" --case "common saving" --multiplier 2 --json replication-power.json
+python benchmarks/confirmation.py --replicate --rows 200000 --fresh 110000000 --trials 256 --case saving --case harm --json replication-confirm.json
+```
+
 ## Revised aggregate intervals
 
 Two questions matter independently. Does a candidate exactly on the limit
