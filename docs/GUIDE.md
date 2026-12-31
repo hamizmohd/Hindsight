@@ -176,6 +176,30 @@ The additional lower bound applies to average cost improvement, excluding group
 and individual guarantees. It may require much more data than the model estimate.
 See [how approval checks work](DESIGN.md#approval-evidence).
 
+### When the log contains too few bills
+
+Two bills on a preferred action cannot establish how expensive the next one
+will be. Keep the release paused. Check coverage in the contexts where the
+candidate actually changes decisions. Freeze the model, population, metrics,
+limits, safety controls and sample size before collecting independent evidence.
+Do not lower an event threshold or rerun a test until it passes.
+
+One [synthetic confirmation design](statistical-validation.md) uses a fresh
+50/50 randomized mixture of incumbent and candidate policies. For each logged
+action, record half its incumbent probability plus half its candidate probability.
+If an action had probabilities 0.05 and 1, log 0.525 when that action is taken.
+The other action has probability 0.475. Log all outcomes, including failures.
+For mean differences the candidate gain against the mixture is half its gain
+against the incumbent. A zero limit stays zero. For a nonzero absolute limit,
+halve it before the experiment and double reported gain endpoints when comparing
+with the original goal. Check every guardrail and group separately. This assumes
+stable populations, independent decisions and no interference between arms.
+The example is a simulation. Any live experiment needs its own safety review.
+
+The development version requires a current approval to begin a new rollout.
+Older reports can still be inspected. Reevaluate on fresh evidence before
+starting a rollout. Existing rollout records remain unchanged.
+
 ## Confirm a verdict
 
 Download a report as JSON. Anyone with that file and the original data can recompute it, without your

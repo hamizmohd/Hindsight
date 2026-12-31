@@ -1,10 +1,11 @@
 # Engineering readiness review
 
 **Ready for limited technical evaluation only.** Keep deployment decisions outside
-Hindsight. The new safeguards withheld 64 previously unsafe approvals in a
-256-log replay. Other cost boundaries still show excess approvals, and a
-fresh revenue experiment blocked 44 of 256 logs at their limit. These errors matter even when
-a test suite is green. There is no company endorsement or external validation.
+Hindsight. In eight held-out synthetic boundary cases with 512 logs each, the largest
+observed error in either direction was 17 of 512. Three cases returned no
+decisive answers. Fresh randomized samples confirmed all 196 previously
+withheld beneficial cases. Those historical logs alone remain insufficient.
+There is no company endorsement or external validation.
 
 - [Statistical validation](statistical-validation.md) and [strict group policy](GUIDE.md#require-evidence-for-a-group)
 - [Five synthetic teams](pilot/synthetic-pilot-results.md) and [repeatable scenarios](pilot/synthetic-pilot-guide.md)
@@ -25,15 +26,15 @@ A policy with optional segment checks can still approve despite weak group evide
 Positive proof is now mandatory only for predeclared group and metric pairs.
 Missing results, pooling and uncertain intervals prevent approval. Existing harm
 tests keep priority. Historical reports stay unchanged. Reevaluate on fresh data
-when adopting the requirement. Treat past approvals involving rare amounts,
-dominant customers or underpowered groups as requiring independent confirmation.
+when adopting the requirement. The development version requires a new evaluation
+before an earlier approval can be used for a new rollout.
 
 ## Acceptance gates
 
 | Gate | Status | Evidence and open conditions |
 |---|---|---|
-| Statistical integrity | FAIL | Rare costs, revenue and dominant customers miss directional error targets. Strict groups reduce a narrower risk. |
-| Software correctness | PARTIAL | Windows with nginx and Go passed 1,405 tests, skipped 25, four warnings. Combined local branch-inclusive coverage reached 96.02% against a 95% target. Hosted jobs remain unverified. |
+| Statistical integrity | PARTIAL | All eight fresh boundary cases met the observed 5% directional target. The earlier balanced replay still measured 5.47%. Sparse losses often yielded no decision. The tail model needs independent validation. |
+| Software correctness | PARTIAL | Windows with nginx and Go passed 1,416 tests and skipped 25 on each of Python 3.11, 3.12 and 3.13. Combined local branch-inclusive coverage reached 96.03% against a 95% target. Hosted jobs remain unverified. |
 | Installation and distribution | PASS | Local wheel checked on Windows Python 3.11 and 3.12. All 91 packaged files including 29 static files and type marker matched source in both local archives. |
 | Operational readiness | PARTIAL | SQLite recovery and isolated PostgreSQL 14 and 18 recovery passed. Containers and production failover remain open. |
 | Usability | PARTIAL | Local keyboard tour and public recording checked. Human and assistive technology trials remain open. |
@@ -45,11 +46,11 @@ dominant customers or underpowered groups as requiring independent confirmation.
 The 25 skips comprised 23 PostgreSQL cases rerun separately on both server
 versions, one fork case and one filesystem link permission case. FastAPI's
 TestClient warned about the deprecated HTTPX integration. The expanded Windows
-compatibility lane passed 167 local checks with NumPy 1.26.4, SciPy 1.12.0
+compatibility lane passed 177 local checks with NumPy 1.26.4, SciPy 1.12.0
 and PyArrow 15.0.2. The extra file and rollout tests exposed two calls
 unavailable on PyArrow 15, `concat_batches` and `RecordBatch.append_column`.
 The readers now combine chunks and extend the schema using supported APIs.
-Coverage combined the full run and the two PostgreSQL runs. The server
+Coverage combined the full Python 3.12 run and the two PostgreSQL runs. The server
 coverage files were identical and counted once. Ruff lint and format checks
 passed and mypy checked all 61 source modules. No hosted
 workflow was triggered. The final tour and count wording received targeted
@@ -69,6 +70,14 @@ database probe. Requiring the original columns and a real table resolved this
 and a view impostor in tests. The same review caught misleading policy comparisons.
 Adding mandatory pairs now reads as stricter and dropping them as looser.
 Substitutions remain unranked. No new runtime dependencies or migrations.
+
+A further review of the interval changes confirmed the randomized mixture
+calculation and found two gaps. A single refund could disable the amount
+adjustment. The second pass now counts the majority directly and protects
+both sides when departures have mixed signs. The previous approval marker
+could also bypass the revised gate. Starting a rollout now checks the screen
+version. Historical decisions remain readable. Preflight now also flags a
+log with many distinct customers when the effective count is below 30.
 
 These are AI reviews. The business scenarios measure decisions under specified
 costs and logging assumptions. They cannot measure adoption, avoided losses or
@@ -147,8 +156,9 @@ A minor version fits the additive policy syntax and more conservative approval r
 
 > Hindsight can now require evidence on named groups and a conservative lower
 > bound on cost savings. Insufficient amounts on preferred actions or concentrated
-> customer traffic can now turn an approval into a refusal. Recheck older
-> approvals carrying amount warnings or dominated by a few customers.
+> customer traffic can turn an approval into a refusal. Wider intervals can
+> also change a block into insufficient evidence. A new rollout requires a
+> new evaluation if the original approval used an earlier screen.
 > Reports flag unresolved group safety, and SQLite audit and copy commands reject
 > unrecognized sources. New synthetic benchmarks document where rare costs and
 > customer concentration can lead to unreliable verdicts. Review these limitations

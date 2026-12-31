@@ -2,6 +2,141 @@
 
 **AI-simulated pilot using synthetic data. This is not a real customer deployment.**
 
+## Revised aggregate intervals
+
+Two questions matter independently. Does a candidate exactly on the limit
+pass or fail too often? Can fresh evidence distinguish actual savings from
+harm? The first experiment uses the same logs before and after widening the
+interval. The second changes the logging design and collects independent data.
+See [how the interval changes](DESIGN.md#approval-evidence).
+
+### Matched comparison
+
+On [the original 256 logs per case](../benchmarks/results/robust-paired.json)
+the 60-cost and 360-cost cases went from 34 and 29 false approvals to seven
+and zero, with no false blocks in either case. Rare revenue went from 40 false blocks
+to zero. One dominant-customer log produced a false block and the other 255
+were inconclusive. Balanced customers went from 23 approvals to 14 (5.47%),
+still above 5% in this sample. In the matched sparse-saving case all 256 were still
+inconclusive. The ordinary interval alone would have approved 196.
+
+The following [second seed range](../benchmarks/results/robust-fresh.json)
+uses 102000000 through 102000511. Each cell is a count out of 512. The first
+eight limits are the true effect, so either direction is an error. The last
+six test a zero improvement floor. The two columns under the old interval
+use the same ordinary evidence checks before extra approval safeguards.
+The JSON also records checkpoint refusals, interval endpoints averaged over
+logs, coverage and pointwise 95% Wilson intervals. Cases share seeds.
+
+| Case | Old pass | Old block | Approve | Block | Insufficient | Covers effect |
+|---|---:|---:|---:|---:|---:|---:|
+| Higher costs | 49 | 7 | 15 | 4 | 493 | 493 |
+| 60 costs | 67 | 1 | 10 | 0 | 502 | 502 |
+| 360 costs | 58 | 0 | 0 | 0 | 512 | 512 |
+| Rare revenue | 0 | 83 | 0 | 0 | 512 | 512 |
+| Short shop | 82 | 6 | 0 | 5 | 507 | 507 |
+| Small shift | 101 | 1 | 0 | 0 | 512 | 494 |
+| Dominant customers | 59 | 49 | 0 | 3 | 509 | 505 |
+| Balanced customers | 24 | 26 | 14 | 22 | 476 | 476 |
+| Benefit | 509 | 0 | 509 | 0 | 3 | 464 |
+| Harm | 0 | 509 | 0 | 509 | 3 | 458 |
+| Rare saving | 511 | 0 | 510 | 0 | 2 | 504 |
+| Common saving | 509 | 0 | 509 | 0 | 3 | 479 |
+| Small shift harm | 9 | 44 | 0 | 27 | 485 | 494 |
+| Small shift saving | 400 | 0 | 0 | 0 | 512 | 511 |
+
+Every observed boundary rate was below 5%. This is a conservative screen.
+Three boundary rows gave no decisive answers. For actual sparse losses the
+gate preserved 27 of 44 blocks and prevented all nine false approvals.
+Protecting both interval endpoints cost 17 decisive blocks. The remaining
+485 results were inconclusive. Never treat insufficient evidence
+as permission to deploy. The largest observed directional rate, 22/512,
+has a pointwise Wilson interval of approximately 2.85% to 6.42%. These
+results cannot establish a universal error guarantee.
+
+### Independent confirmation
+
+The [confirmation runs](../benchmarks/results/robust-confirm.json) simulate
+one fixed sample of 100,000 new independent decisions for each original seed.
+The 10% changed-context share stays fixed in distribution. When a context
+changes, the preferred action now has probability 0.525 instead of 0.05.
+This gives about 52.5 nonzero preferred bills in the savings case, up from
+two per original log. The [guide](GUIDE.md#when-the-log-contains-too-few-bills)
+explains the 50/50 mixture. Doubling the estimated gain against this mixture
+targets the original gain, by linearity of expected cost. The limit stays zero.
+
+| Synthetic population | Approve | Block | Insufficient | Covers effect |
+|---|---:|---:|---:|---:|
+| Savings | 256 | 0 | 0 | 252 |
+| Harm | 0 | 165 | 91 | 247 |
+| Equal costs | 3 | 2 | 251 | 251 |
+| Equal costs with wider tails | 0 | 0 | 256 | 256 |
+
+Only the new sample determines each decision. The original seed identifies
+the subgroup of 196 withheld approvals, all of which were confirmed. These
+are repetitions of one beneficial population. They cannot validate individual
+historical customers or create evidence from the original rows. The broader
+512-log sparse experiment above did not receive additional observations.
+An earlier correction focused on the cost of actions gaining traffic. It
+blocked 14 of 256 ordinary equal-cost controls and 253 of 256 actually harmful
+candidates. Protecting the other endpoint cut those counts to two and 165.
+It preserved all 196 confirmed approvals. The simulator cannot establish live safety.
+
+### Additional checks
+
+The [larger balanced-customer check](../benchmarks/results/balanced-check.json)
+used 1,024 fresh logs. It observed 36 false approvals (3.52%, pointwise 95%
+Wilson interval 2.55–4.83%) and 35 false blocks (3.42%, 2.47–4.72%). This
+check used the same cluster correction. The later adjustment for monetary
+outcomes does not affect this binary simulation.
+
+In a second paired test, the [first version](../benchmarks/results/equal-before.json)
+blocked 54 of 1,024 equal-cost logs. It allowed for missing costs on actions
+gaining traffic. The [two-sided correction](../benchmarks/results/equal-check.json)
+also protects actions losing traffic. On those same logs, false blocks fell
+to six. Both versions made 13 false approvals. The second test is a replay,
+since the first result prompted the correction. Use the confirmation command
+below with the indicated seeds to reproduce the current result. The earlier
+result predates the directional fix in `fc193d2`.
+
+### Held-out checks after the last code change
+
+We froze the gate at `fc193d2` before drawing [eight boundary cases](../benchmarks/results/reserved-check.json)
+from seeds 106000000–106000511 and an [equal-cost confirmation](../benchmarks/results/reserved-equal.json)
+from seeds 107000000–107000511. Each row represents 512 logs. The boundary
+cases share seeds, so compare their rates separately.
+
+| Case | False approvals | False blocks | Insufficient |
+|---|---:|---:|---:|
+| Higher costs | 10 | 4 | 498 |
+| 60 costs | 9 | 0 | 503 |
+| 360 costs | 0 | 0 | 512 |
+| Rare revenue | 0 | 0 | 512 |
+| Short shop | 0 | 5 | 507 |
+| Small shift | 0 | 0 | 512 |
+| Dominant customers | 0 | 3 | 509 |
+| Balanced customers | 17 | 12 | 483 |
+| Equal-cost confirmation | 3 | 2 | 507 |
+
+The largest observed directional error was 17/512 (3.32%). Three cases
+returned insufficient evidence throughout. Zero approvals in those cases
+provides no evidence of power. The nominal 5% target remains a hypothesis
+to test for each new application.
+
+Run from the checkout with development dependencies installed.
+
+```sh
+python benchmarks/statistical_validation.py --trials 256 --workers 2 --seed 94000000 --json robust-paired.json
+python benchmarks/statistical_validation.py --trials 512 --workers 2 --seed 102000000 --json robust-fresh.json
+python benchmarks/confirmation.py --workers 2 --trials 256 --json robust-confirm.json
+python benchmarks/statistical_validation.py --case balanced --seed 104000000 --trials 1024 --workers 1 --json balanced-check.json
+python benchmarks/confirmation.py --case equal --fresh 105000000 --trials 1024 --workers 2 --json equal-check.json
+python benchmarks/statistical_validation.py --trials 512 --workers 1 --seed 106000000 --case "higher costs" --case "60 costs" --case "360 costs" --case "rare revenue" --case "short shop" --case "small shift" --case dominant --case balanced --json reserved-check.json
+python benchmarks/confirmation.py --workers 1 --case equal --fresh 107000000 --trials 512 --json reserved-equal.json
+```
+
+## Historical checkpoint
+
 Before the approval checks, a candidate exactly at the cost limit passed on
 64 of 256 logs (25%). The new gate withheld all 64. With three dominant customers
 the reported interval covered the population effect on just 77.7% of logs. Treat these cases
@@ -33,7 +168,7 @@ evidence checks on exactly the same estimates. `approval_withheld` counts lost
 approvals. The older `withheld` and `screen_*` fields describe the rejected
 blanket rule. Cases reuse seeds. Do not pool their rates.
 
-### Final independent seed range
+### Earlier independent seed range
 
 The [final run](../benchmarks/results/approval-final.json) used 256 logs per
 case, seeds 94000000–94000255, after correcting the treatment of rescaled

@@ -4,6 +4,12 @@
 
 ## Verification after three unexpected approvals
 
+The revised aggregate interval at `fc193d2` matched all 96 policy targets
+again at 12,000 rows across the four seeds below. All four optional tablet
+diagnostics still approved. The full 98765 run also passed the two incident
+suites (75 and 63 tests) and restore. The detailed measurements below are
+the earlier checkpoint, before the revised uncertainty calculation.
+
 The [recorded reruns](../../benchmarks/results/pilots/approval-checks.json) met
 27/27 targets at seed 98765 and 51/51 at seeds 91000000 and 91000001.
 That is 24 policy cases per seed plus two incident suites and one restore

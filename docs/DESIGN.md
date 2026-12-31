@@ -706,9 +706,54 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
 
 ## Approval evidence
 
-These checks in the development version apply when the candidate would otherwise
-pass. They can withhold approval. They leave established violations and the
-underlying intervals unchanged.
+In the development version, the aggregate single-action interval accounts for
+two additional sources of uncertainty before checking either direction. The
+estimate and jackknife standard error stay the same. Wider intervals can turn
+an approval or a block into insufficient evidence.
+
+**Amount tails.** When one value is a strict majority, count it exactly on the
+second pass. Start with the observed range across the whole log. For a strict
+majority of zeroes and two or more nonzero amounts, also stress the ratio of
+the third moment to the second with exp(m + 2.5v). Here m and v are the
+sample mean and variance of log absolute nonzero amounts. This ratio follows
+from lognormal moments. Cap the extrapolation at the observed range divided
+by the allocated one-sided risk a. Use the larger of the observed range and
+the extrapolation. Pooling before candidate selection avoids estimating a
+tail from just the two or three bills on the changed action.
+
+Extend each exposed side of the existing score interval by this size times
+the directional exposure times −log(a), divided by the decision count. The
+factor −log(a) is the expected count for which a Poisson sample has probability
+a of observing zero events. For positive costs use max(0, max(w) − 1) on
+the lower gain bound. On the upper bound use max(0, 1 − min(w)) because an
+overlooked bill for an action losing traffic makes the candidate look worse.
+Reverse the roles for positive revenue or negative costs. With departures
+in both directions, use the larger exposure on both sides. Preflight assumes
+possible weights from zero to the reciprocal of the smallest propensity when
+forecasting the lower bound. It cannot know the actual candidate weights.
+Rescaled zero-or-constant rewards retain their binary treatment.
+
+**Traffic concentration.** Estimate the effective customer count h from
+all bucket sizes including empty buckets. For fewer than 400 effective
+customers, floor h at two and multiply the existing t critical value by
+sqrt(h / Q), where Q is the lower a/2 quantile of chi-squared with h − 1
+degrees of freedom. This stresses the variance using its upper endpoint
+relative to the maximum likelihood estimate for equally sized Gaussian units.
+The reference is approximate for uneven customers. Apply it consistently to
+preflight, the overall estimate and individual groups, using each group's
+own traffic and allocated risk.
+
+These are sensitivity calculations. The extrapolation cap and 400-customer
+cutoff are engineering choices. Neither supplies a distribution-free confidence
+guarantee. The reported confidence is the requested nominal level. A missing
+tail, a multimodal distribution without a majority, or incorrect propensities
+may defeat this protection. The amount adjustment applies only to overall
+single-action effects. Pairwise, list and numeric-choice intervals are unchanged.
+See [experiments](statistical-validation.md).
+
+The following support checks still prevent approval after interval assessment.
+For a new rollout the saved approval must carry the current screen version
+(`approval_screen = 2`). Earlier reports remain accessible for audit.
 
 1. For nonbinary single-action outcomes, count nonzero, non-usual amounts per
    action on rows where the logged action gains probability. Let w be candidate

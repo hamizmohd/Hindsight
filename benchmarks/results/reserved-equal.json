@@ -1,0 +1,23 @@
+{
+ "script": "confirmation.py",
+ "version": "2.10.2",
+ "code": "0ce091bde668",
+ "trials": 512,
+ "original": 94000000,
+ "fresh": 107000000,
+ "rows": 100000,
+ "alpha": 0.05,
+ "candidate_share": 0.5,
+ "provenance": "Synthetic randomized confirmation. No production traffic.",
+ "results": [
+  {
+   "case": "equal",
+   "truth": -0.0,
+   "mean": 1.8555771025747955e-05,
+   "covered": 507,
+   "approve": 3,
+   "block": 2,
+   "refuse": 507
+  }
+ ]
+}

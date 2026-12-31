@@ -2,12 +2,15 @@
 
 ## Unreleased
 
+- Widen aggregate intervals for nonbinary amounts with a majority baseline
+  and for uneven customer traffic. Previously decisive results can become
+  inconclusive in either direction. Older reports remain readable. A new
+  rollout requires a fresh evaluation under the current uncertainty rules.
 - Withhold otherwise passing releases when too few informative amounts support
   actions gaining traffic or too few customers carry the traffic. The default
-  verdict can change on these logs. Existing blocks remain blocks.
+  support checks apply after testing for harm with the revised intervals.
 - Add an optional independent cost bound with externally guaranteed maximum
-  cost and minimum logging probability. Reevaluate older approvals with amount
-  warnings or extreme concentration before starting a rollout.
+  cost and minimum logging probability.
 - Restore CSV and ranked-list evaluation on PyArrow 15 when joining input batches.
 - Require positive evidence for selected group and metric combinations with
   `segments.required`. Unused policy fields preserve historical rule identities.
