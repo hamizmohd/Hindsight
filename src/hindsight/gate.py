@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass, replace
 from enum import StrEnum
 from typing import Any
 
+import numpy as np
+
 from . import __version__
 from .config import Metric, ReleasePolicy
-from .data import Source
+from .data import Batch, FileSource, Source
 from .drift import ContextDrift
 from .engine import HIST_EDGES, Estimates, Interval, estimate
+from .errors import ContractError, InsufficientUnits
 from .quantiles import norm_ppf, t_ppf
-from .segments import Group
+from .segments import OTHER, Group
 
 Z_LIMIT = 4.0
+MIN_EFFECTIVE_UNITS = 30
+APPROVAL_SCREEN = 2
 
 
 class Verdict(StrEnum):
@@ -53,7 +59,13 @@ class Report:
             "version": __version__,
             "name": self.policy.name,
             "verdict": self.verdict.value,
+            **({"approval_screen": APPROVAL_SCREEN} if self.verdict is Verdict.APPROVE else {}),
             "summary": self.summary,
+            **(
+                {"required_group_gaps": _unmet_groups(self.policy, self.estimates)}
+                if self.policy.segments.required and self.verdict is Verdict.INSUFFICIENT
+                else {}
+            ),
             "decisions_needed": self.decisions_needed,
             "confidence": self.estimates.confidence,
             "metrics": metrics,
@@ -162,11 +174,76 @@ def _evidence_checks(
             Check(
                 "Enough independent units",
                 d.independent_units >= need.min_clusters and d.occupied_buckets >= 30,
-                f"Decisions come from {d.independent_units:,} independent units; "
+                f"Decisions come from an estimated {d.independent_units:,} independent units. "
                 f"{need.min_clusters:,} required.",
             ),
         )
     return checks
+
+
+def _support_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> list[Check]:
+    """Explain insufficient support even when the interval itself is inconclusive."""
+    checks = []
+    d = est.diagnostics
+    if clustered:
+        effective = d.decisions / d.busy_unit
+        if effective < MIN_EFFECTIVE_UNITS:
+            checks.append(
+                Check(
+                    "Enough independent traffic",
+                    False,
+                    f"Traffic is concentrated in about {effective:.1f} equally sized units "
+                    "by effective count. Collect traffic from more independent customers "
+                    f"until the effective count reaches at least {MIN_EFFECTIVE_UNITS}.",
+                )
+            )
+    sparse = [policy.metrics[i].name for i in est.sparse_amounts]
+    if sparse:
+        checks.append(
+            Check(
+                "Enough amounts on preferred actions",
+                False,
+                f"Too few amounts for {', '.join(sparse)} on actions receiving more than 10% "
+                f"of the estimated shift in total. Collect at least {policy.evidence.min_events} "
+                "informative amounts per such action where its probability increases. "
+                "Plan a fresh randomized sample in the affected contexts before collecting data.",
+            )
+        )
+    return checks
+
+
+def _approval_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> list[Check]:
+    checks = _support_checks(est, policy, clustered)
+    for metric, result in zip(policy.metrics, est.metrics, strict=True):
+        bound = metric.bounded_cost
+        if bound is None:
+            continue
+        # X = cost * (1 - candidate/logged) lies in [B*(1-1/p), B].
+        # For independent decisions Hoeffding therefore uses range B/p.
+        margin = (bound.maximum / bound.min_propensity) * math.sqrt(
+            -math.log(policy.statistics.effective_alpha) / (2 * est.diagnostics.decisions)
+        )
+        lower = result.ips.estimate - margin
+        checks.append(
+            Check(
+                "Bounded cost improvement",
+                bool(lower > metric.min_improvement),
+                f"{metric.name} has a conservative lower improvement bound of {lower:.6g}. "
+                f"It must exceed {metric.min_improvement:g}. Verify the cost ceiling and logging "
+                "floor independently. Collect more decisions if the bound is too wide.",
+            )
+        )
+    return checks
+
+
+def _approval(
+    checks: list[Check], est: Estimates, policy: ReleasePolicy, clustered: bool
+) -> tuple[Verdict, str]:
+    extra = _approval_checks(est, policy, clustered)
+    checks.extend(extra)
+    if gaps := [check.detail for check in extra if not check.passed]:
+        return Verdict.INSUFFICIENT, "Approval withheld. " + " ".join(gaps)
+    return Verdict.APPROVE, PASSED
 
 
 def _outcome(metric: Metric, effect: Interval) -> str:
@@ -227,6 +304,19 @@ def _group_note(policy: ReleasePolicy, est: Estimates) -> str:
     return note
 
 
+def _unmet_groups(policy: ReleasePolicy, est: Estimates) -> list[str]:
+    """Require positive evidence using the existing multiplicity-adjusted group tests."""
+    outcomes = {(g.column, g.value, m.name): m.outcome for g in est.segments for m in g.metrics}
+    unmet = []
+    for rule in policy.segments.required:
+        for metric in rule.metrics:
+            outcome = outcomes.get((rule.column, rule.value, metric), "missing or pooled")
+            if outcome != "pass":
+                reason = outcome.replace("_", " ")
+                unmet.append(f"{rule.column}={rule.value} ({metric}, {reason})")
+    return unmet
+
+
 def _look_harmed(est: Estimates) -> list[str]:
     """Groups that look clearly worse than their limit, although that is not proven."""
     return [
@@ -251,9 +341,10 @@ def _drift(est: Estimates, recent: ContextDrift | None) -> tuple[list[str], list
 
 
 PASSED = "The candidate meets every requirement with the confidence this policy demands."
+PASSED_WITH_GAPS = "Overall requirements passed. Safety remains unproven for some groups."
 
 
-def evaluate(
+def _single(
     source: Source,
     policy: ReleasePolicy,
     previous_candidates: int = 0,
@@ -288,13 +379,41 @@ def evaluate(
                 named += f" and {len(harmed) - 5} more"
             parts.append(f"It would harm a group beyond the allowed limit: {named}.")
         summary = " ".join(parts)
+    elif unmet := _unmet_groups(policy, est):
+        verdict = Verdict.INSUFFICIENT
+        summary = (
+            f"Required group evidence is incomplete for {', '.join(unmet)}. "
+            "Verify group labels and collect fresh independent observations with enough "
+            "events and action coverage in each required group."
+        )
+    elif unsure and (gaps := _support_checks(est, policy, source.clustered)):
+        checks.extend(gaps)
+        verdict = Verdict.INSUFFICIENT
+        summary = "Approval withheld. " + " ".join(check.detail for check in gaps)
+    elif (
+        unsure
+        and est.nominal
+        and any(
+            outcome == "uncertain" and _outcome(metric, before) != "uncertain"
+            for outcome, metric, before in zip(outcomes, policy.metrics, est.nominal, strict=True)
+        )
+    ):
+        verdict = Verdict.INSUFFICIENT
+        summary = (
+            f"Uncertainty about {', '.join(unsure)} crosses the limit after accounting "
+            "for large amounts or concentrated traffic. Use fresh independent observations "
+            "to check the effect before deciding."
+        )
     elif unsure:
         verdict = Verdict.INSUFFICIENT
-        needed = _decisions_needed(policy, est, outcomes)
+        if not policy.statistics.replicate:
+            needed = _decisions_needed(policy, est, outcomes)
         summary = f"The evidence is too weak to decide on: {', '.join(unsure)}."
         summary += (
             f" About {needed:,} decisions would probably settle it."
             if needed
+            else " Both independent halves must also pass."
+            if policy.statistics.replicate
             else " Collecting more data is unlikely to lead to approval."
         )
     elif doubtful := _look_harmed(est):
@@ -304,9 +423,10 @@ def evaluate(
             f"{', '.join(doubtful)}. This is not proven, and it cannot be ruled out."
         )
     else:
-        verdict = Verdict.APPROVE
-        summary = PASSED
+        verdict, summary = _approval(checks, est, policy, source.clustered)
     note = _group_note(policy, est)
+    if note and verdict is Verdict.APPROVE:
+        summary = PASSED_WITH_GAPS
     summary += note
     stale, notes = _drift(est, recent)
     if stale and verdict is Verdict.APPROVE:
@@ -316,3 +436,101 @@ def evaluate(
     elif stale or notes:
         summary += " " + " ".join(stale + notes)
     return Report(verdict, summary, tuple(checks), tuple(outcomes), needed, est, policy, recent)
+
+
+@dataclass(frozen=True)
+class _Half:
+    source: Source
+    side: int
+
+    @property
+    def actions(self) -> tuple[str, ...]:
+        return self.source.actions
+
+    @property
+    def clustered(self) -> bool:
+        return self.source.clustered
+
+    def batches(self) -> Iterator[Batch]:
+        for b in self.source.batches():
+            # Bit 38 of the unit hash is separate from both skew cells and
+            # cardinality bits. Keep whole clusters and the original time order.
+            if isinstance(self.source, FileSource) and not self.clustered and b.split_id is None:
+                raise ContractError("Create the file source with the replication policy")
+            key = b.unit if self.clustered or b.split_id is None else b.split_id
+            take = ((key >> np.uint64(38)) & np.uint64(1)) == self.side
+            if take.any():
+                yield Batch(
+                    b.features[take],
+                    b.action[take],
+                    b.propensity[take],
+                    b.outcomes[take],
+                    b.candidate[take],
+                    b.unit[take],
+                    None if b.segments is None else b.segments[take],
+                    b.segment_values,
+                )
+
+
+def _failures(report: Report) -> set[tuple[str, ...]]:
+    failures = {
+        (metric.name,)
+        for metric, outcome in zip(report.policy.metrics, report.metric_outcomes, strict=True)
+        if outcome == "fail"
+    }
+    return failures | {
+        (g.column, g.value, m.name)
+        for g in report.estimates.segments
+        for m in g.metrics
+        # Pool membership is selected by frequency separately in each half.
+        if m.outcome == "fail" and g.value != OTHER
+    }
+
+
+def evaluate(
+    source: Source,
+    policy: ReleasePolicy,
+    previous_candidates: int = 0,
+    same_rules: bool = True,
+    recent: ContextDrift | None = None,
+) -> Report:
+    """Optionally require the full verdict to recur in two disjoint samples."""
+    full = _single(source, policy, previous_candidates, same_rules, recent)
+    if not policy.statistics.replicate or full.verdict is Verdict.INSUFFICIENT:
+        return full
+
+    common = _failures(full)
+    details = []
+    agreed = True
+    for side in (0, 1):
+        try:
+            part = _single(_Half(source, side), policy, previous_candidates, same_rules, recent)
+        except InsufficientUnits:
+            details.append(f"Half {side + 1} has too few independent units.")
+            agreed = False
+            continue
+        details.append(
+            f"Half {side + 1} ({part.estimates.diagnostics.decisions:,} decisions) "
+            f"returned {part.verdict.value}."
+        )
+        agreed &= part.verdict is full.verdict
+        common.intersection_update(_failures(part))
+    if full.verdict is Verdict.BLOCK and not common:
+        agreed = False
+        details.append("No single metric or group violation was confirmed throughout.")
+    if agreed and common:
+        witness = " / ".join(min(common))
+        details.append(f"Confirmed violation in both halves for {witness}.")
+    detail = f"Full log returned {full.verdict.value}. " + " ".join(details)
+    check = Check("Independent halves agree", agreed, detail)
+    summary = full.summary
+    if not agreed:
+        summary = "Decision withheld. " + detail + " Do not deploy."
+    elif common:
+        summary = details[-1] + " Full log findings follow. " + full.summary
+    return replace(
+        full,
+        checks=(*full.checks, check),
+        verdict=full.verdict if agreed else Verdict.INSUFFICIENT,
+        summary=summary,
+    )

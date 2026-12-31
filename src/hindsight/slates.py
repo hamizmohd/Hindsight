@@ -23,7 +23,16 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from .config import ReleasePolicy
-from .data import MAX_ROWS, Float, Hash, _columns_of, _read, _slices, fingerprint_rows
+from .data import (
+    MAX_ROWS,
+    Float,
+    Hash,
+    _columns_of,
+    _join_batches,
+    _read,
+    _slices,
+    fingerprint_rows,
+)
 from .errors import ContractError
 from .weighted import (
     Accumulator,
@@ -158,7 +167,9 @@ class _Reader:
             numeric(log, self.metrics, start, self.logs)
             if c.cluster:
                 require_text(log, c.cluster, start, self.logs)
-            yield log.append_column("_candidate", pa.array(q)), start
+            candidate = pa.array(q)
+            schema = log.schema.append(pa.field("_candidate", candidate.type))
+            yield pa.RecordBatch.from_arrays([*log.columns, candidate], schema=schema), start
             start += log.num_rows
         if start == 0:
             raise ContractError("Decision log is empty")
@@ -169,7 +180,7 @@ class _Reader:
         decisions = 0
         start = 0
         for log, offset in self._rows():
-            held = log if held is None else pa.concat_batches([held, log])
+            held = log if held is None else _join_batches([held, log])
             start = offset + log.num_rows - held.num_rows
             # The last list may continue in the next batch, so it waits.
             cut = int(self._starts(held, start)[-1])

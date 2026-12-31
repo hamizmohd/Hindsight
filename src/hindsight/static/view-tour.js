@@ -9,7 +9,7 @@ const STEPS = [
   { scenario: "better", expect: "approve", title: "Approve a better model",
     before: "Today's model made 30,000 logged decisions. Hindsight works out how many customers a new model would have " +
       "converted on those same decisions, without showing it to anyone.",
-    after: "The new model is better, we are sure enough, and no group of customers is hurt. It may ship." },
+    after: "The release rules passed. Review any groups with too little evidence before considering a gradual rollout." },
   { scenario: "hidden-harm", expect: "block", title: "Catch harm that the average hides",
     before: "This model also converts more customers on average. A dashboard with one number would ship it.",
     after: "The average gain is real, but tablet users would lose far more than the allowed limit." },
@@ -79,7 +79,7 @@ export async function tourView(ctx) {
         el("p", {}, done.verdict === s.expect ? s.after : "This run ended differently from usual. The report says why."),
         s.hide ? null : el("p", { class: "sub" }, `On average: ${read.level(m.logged_mean)} of customers convert today, ` +
           `${read.level(m.candidate_mean)} with the new model.`),
-        el("a", { href: reportHref(done.id) }, "Open the full report"))
+        el("a", { href: reportHref(done.id), "aria-label": `Open the full report — ${s.title}` }, "Open the full report"))
         : [el("p", {}, s.before), el("div", { class: "actions" }, button), problem]));
   }
 

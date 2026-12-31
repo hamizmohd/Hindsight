@@ -132,7 +132,13 @@ export function plainReason(item, hurt, read) {
     const why = [...new Set(failed.map(checkTitle))].map((t) => t[0].toLowerCase() + t.slice(1));
     return `This log cannot answer the question: ${why.join("; ")}.`;
   }
-  if (r.verdict === "approve") return `The new model meets every requirement, each with ${percent(r.confidence)} confidence.`;
+  if (r.verdict === "approve") {
+    if (unprovenGroups(r).length || smallGroups(r).length) {
+      return "Overall requirements passed. Safety remains unproven for some groups. Review their limits before rollout.";
+    }
+    return `The new model meets every requirement, each with ${percent(r.confidence)} confidence.`;
+  }
+  if (r.required_group_gaps?.length) return r.summary;
   if (r.verdict === "block") {
     const missed = r.metrics.filter((m) => m.outcome === "fail").map((m) => m.name);
     if (missed.length) return `The new model would miss its requirement for ${missed.join(" and ")}.`;
@@ -332,7 +338,7 @@ function evidence(r) {
   return el("div", { class: "stack page" },
     section("Data checks", "One failed check is enough to withhold an answer.",
       facts([["Logged decisions", count(d.decisions)], ["Decisions that count", count(d.effective_sample)],
-        [cluster ? `Separate ${plural(unitName(cluster))}` : "Independent decisions", count(d.independent_units)]]),
+        [cluster ? `Separate ${plural(unitName(cluster))} (estimated)` : "Independent decisions (estimated)", count(d.independent_units)]]),
       failed.length ? checkRows(failed) : status("good", `All ${passed.length} data checks passed`),
       passed.length ? el("details", {}, el("summary", {}, `Show the ${passed.length} passed checks`), checkRows(passed)) : null),
     section("Overlap of the two models", "How much each past decision counts. Near 1 means the new model behaves like today's. " +

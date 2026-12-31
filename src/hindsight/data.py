@@ -44,6 +44,7 @@ class Batch:
     # Per column, the names behind the codes. It may grow from batch to batch, but a code never
     # changes its meaning.
     segment_values: tuple[Sequence[str], ...] = ()
+    split_id: Hash | None = None  # stable decision IDs for replication without clusters
 
 
 class Source(Protocol):
@@ -106,6 +107,7 @@ class ArraySource:
                 d.unit[s],
                 None if d.segments is None else d.segments[s],
                 d.segment_values,
+                None if d.split_id is None else d.split_id[s],
             )
 
 
@@ -270,6 +272,15 @@ def fingerprint_rows(path: Path, types: dict[str, pa.DataType], kind: str) -> st
     return hashlib.sha256(f"v2 {kind} {rows} {sums[0]} {sums[1]}".encode()).hexdigest()
 
 
+def _join_batches(parts: list[pa.RecordBatch]) -> pa.RecordBatch:
+    """Combine nonempty slices from one stream, including on PyArrow 15."""
+    if len(parts) == 1:
+        return parts[0]
+    # Require one result so a split at an Arrow buffer limit cannot lose rows.
+    (combined,) = pa.Table.from_batches(parts).combine_chunks().to_batches()
+    return combined
+
+
 def _slices(batches: Iterator[pa.RecordBatch], rows: int) -> Iterator[pa.RecordBatch]:
     """Re-cut a stream into batches of exactly `rows` rows (the last may be shorter)."""
     pending: list[pa.RecordBatch] = []
@@ -281,10 +292,10 @@ def _slices(batches: Iterator[pa.RecordBatch], rows: int) -> Iterator[pa.RecordB
             count += piece.num_rows
             batch = batch.slice(piece.num_rows)
             if count == rows:
-                yield pa.concat_batches(pending)
+                yield _join_batches(pending)
                 pending, count = [], 0
     if pending:
-        yield pa.concat_batches(pending)
+        yield _join_batches(pending)
 
 
 class FileSource:
@@ -468,6 +479,9 @@ class FileSource:
                 unit=unit,
                 segments=self._segments(log),
                 segment_values=self._names,
+                split_id=hash_strings(log.column(c.id))
+                if not c.cluster and self._policy.statistics.replicate
+                else None,
             )
             start += log.num_rows
         if start == 0:

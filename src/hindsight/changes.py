@@ -6,6 +6,7 @@ would be worse than one that is described badly.
 
 from __future__ import annotations
 
+from collections.abc import Set
 from typing import Any, Literal, NamedTuple
 
 from .config import Metric, ReleasePolicy, rules_id
@@ -27,6 +28,7 @@ _WORDS: dict[str, tuple[str, int]] = {
     "columns.propensity": ("Column with the probability of the action", 0),
     "columns.cluster": ("Column that links decisions about one person", 0),
     "columns.features": ("Numbers known before the decision", 0),
+    "statistics.replicate": ("Require agreement in both halves", 1),
     "statistics.alpha": ("Risk of approving a bad model", -1),
     "statistics.candidate_budget": ("Models one log may judge", 0),
     "statistics.buckets": ("Buckets for the statistics", 0),
@@ -42,6 +44,7 @@ _WORDS: dict[str, tuple[str, int]] = {
     "evidence.max_calibration_error": ("Largest error in logged probabilities", -1),
     "evidence.restricted_actions": ("Some actions are not always possible", -1),
     "segments.columns": ("Groups that are checked", 0),
+    "segments.required": ("Group results required for approval", 0),
     "segments.min_decisions": ("Smallest group that is judged", -1),
     "segments.pairs": ("Combinations of two groups are checked", 1),
     "drift": ("Check that the gain has not faded", 0),
@@ -49,6 +52,7 @@ _WORDS: dict[str, tuple[str, int]] = {
     "choice": ("What one decision is", 0),
 }
 _METRIC: dict[str, tuple[str, int]] = {
+    "bounded_cost": ("cost and logging guarantees", 0),
     "role": ("role", 0),
     "direction": ("better direction", 0),
     "min_improvement": ("smallest acceptable improvement", 1),
@@ -78,10 +82,14 @@ def _effect(old: Any, new: Any, harder: int) -> Effect:
     return "stricter" if (high > low) == (harder > 0) else "looser"
 
 
-def _sets(old: set[str], new: set[str]) -> Effect:
+def _sets(old: Set[object], new: Set[object]) -> Effect:
     if old < new:
         return "stricter"
     return "looser" if new < old else "other"
+
+
+def _required(policy: ReleasePolicy) -> set[tuple[str, str, str]]:
+    return {(r.column, r.value, m) for r in policy.segments.required for m in r.metrics}
 
 
 def _requirement(m: Metric) -> str:
@@ -106,6 +114,8 @@ def _metrics(old: ReleasePolicy, new: ReleasePolicy) -> list[Change]:
                 if value != theirs[key]:
                     label, harder = _METRIC.get(key, (key, 0))
                     effect = _effect(value, theirs[key], harder)
+                    if key == "bounded_cost" and None in (value, theirs[key]):
+                        effect = "stricter" if value is None else "looser"
                     found.append(Change(f"{name}: {label}", _say(value), _say(theirs[key]), effect))
     return found
 
@@ -135,6 +145,8 @@ def changes(old: ReleasePolicy, new: ReleasePolicy) -> list[Change]:
             effect = _effect(value, now[key], harder)
             if path == "segments.columns":
                 effect = _sets(set(value), set(now[key]))
+            elif path == "segments.required":
+                effect = _sets(_required(old), _required(new))
             elif path == "columns.cluster" and None in (value, now[key]):
                 effect = "stricter" if value is None else "looser"
             found.append(Change(label, _say(value), _say(now[key]), effect))

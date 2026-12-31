@@ -32,10 +32,18 @@ class Columns(_Strict):
     features: tuple[str, ...] = Field(default=(), max_length=64)
 
 
+class BoundedCost(_Strict):
+    """External guarantees for every possible action, never fitted from the log."""
+
+    maximum: float = Field(gt=0)
+    min_propensity: float = Field(gt=0, le=1)
+
+
 class Metric(_Strict):
     name: str = Field(min_length=1, max_length=100)
     role: Literal["primary", "guardrail"]
     direction: Literal["increase", "decrease"] = "increase"
+    bounded_cost: BoundedCost | None = None
     min_improvement: float = Field(
         description="Smallest acceptable improvement per decision, in the metric's units. "
         "Negative values tolerate that much harm."
@@ -57,6 +65,9 @@ class Statistics(_Strict):
         ge=1,
         le=1000,
         description="Distinct candidates allowed per log file. Alpha is divided by this.",
+    )
+    replicate: bool = Field(
+        default=False, strict=True, description="Require the verdict in both independent halves."
     )
     buckets: int = Field(default=200, ge=40, le=2000)
     folds: int = Field(default=5, ge=2, le=10)
@@ -83,7 +94,14 @@ class Evidence(_Strict):
     )
 
 
+class RequiredGroup(_Strict):
+    column: str = Field(min_length=1)
+    value: str = Field(min_length=1)
+    metrics: tuple[str, ...] = Field(min_length=1, max_length=20)
+
+
 class Segments(_Strict):
+    required: tuple[RequiredGroup, ...] = Field(default=(), max_length=500)
     columns: tuple[str, ...] = Field(default=(), max_length=10)
     min_decisions: int = Field(
         default=500, ge=100, description="Smaller groups are reported but never judged."
@@ -168,6 +186,12 @@ class ReleasePolicy(_Strict):
         if sum(m.role == "primary" for m in self.metrics) != 1:
             raise ValueError("exactly one metric must have role = 'primary'")
         c = self.columns
+        for cost_metric in self.metrics:
+            if cost_metric.bounded_cost is not None:
+                if cost_metric.direction != "decrease":
+                    raise ValueError("bounded_cost needs direction = 'decrease'")
+                if c.cluster is not None or self.choice or self.evidence.restricted_actions:
+                    raise ValueError("bounded_cost needs independent decisions with full support")
         if len(set(c.features)) != len(c.features):
             raise ValueError("feature names must be unique")
         if set(names) & set(c.features):
@@ -187,11 +211,27 @@ class ReleasePolicy(_Strict):
             )
         if self.segments.pairs and not 2 <= len(groups) <= 5:
             raise ValueError("segments.pairs needs 2 to 5 segment columns")
+        if self.choice and self.statistics.replicate:
+            raise ValueError("replicate requires single-action decisions")
         if self.choice and (groups or self.drift or c.features):
             raise ValueError("features, segments and drift are not available for this choice kind")
         # A limit that can never be checked must not be silently ignored.
         if not groups and any(m.segment_min_improvement is not None for m in self.metrics):
             raise ValueError("segment_min_improvement needs [segments].columns")
+        limited = {m.name for m in self.metrics if m.segment_min_improvement is not None}
+        seen: set[tuple[str, str, str]] = set()
+        for rule in self.segments.required:
+            if rule.column not in groups or CROSS in rule.column:
+                raise ValueError("segments.required needs a single declared segment column")
+            if rule.value in {"(missing)", "(other)"}:
+                raise ValueError("segments.required cannot target missing or pooled labels")
+            for metric in rule.metrics:
+                if metric not in limited:
+                    raise ValueError(f"required metric {metric} needs segment_min_improvement")
+                key = (rule.column, rule.value, metric)
+                if key in seen:
+                    raise ValueError("duplicate required group metric")
+                seen.add(key)
         return self
 
 
@@ -199,6 +239,10 @@ def rules_id(policy: ReleasePolicy) -> str:
     """Identity of everything that affects the verdict. The display name does not."""
     rules = policy.model_dump(mode="json", exclude={"name"})
     # Fields added after v1 are left out when unused, so existing logs keep their identity.
+    if not policy.statistics.replicate:
+        del rules["statistics"]["replicate"]
+    if not policy.segments.required:
+        del rules["segments"]["required"]
     if not policy.segments.columns:
         del rules["segments"]
     elif not policy.segments.pairs:
@@ -209,6 +253,8 @@ def rules_id(policy: ReleasePolicy) -> str:
         if rules[name] is None:
             del rules[name]
     for metric in rules["metrics"]:
+        if metric["bounded_cost"] is None:
+            del metric["bounded_cost"]
         if metric["segment_min_improvement"] is None:
             del metric["segment_min_improvement"]
     return hashlib.sha256(json.dumps(rules, sort_keys=True).encode()).hexdigest()

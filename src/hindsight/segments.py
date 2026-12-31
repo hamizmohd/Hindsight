@@ -19,7 +19,17 @@ from .config import ReleasePolicy
 from .data import Batch, Float, Int
 from .errors import ContractError
 from .quantiles import t_ppf
-from .skew import ORDER, Skew, Weights, clumping, excess, freedom, margin, outcome_skew
+from .skew import (
+    ORDER,
+    Skew,
+    Weights,
+    clumping,
+    cluster_scale,
+    excess,
+    freedom,
+    margin,
+    outcome_skew,
+)
 
 MAX_VALUES = 50  # per column; the rest are pooled
 OTHER = "(other)"
@@ -169,7 +179,7 @@ class SegmentStats:
         se = float(np.sqrt((buckets - 1) / buckets * ((replicates - replicates.mean()) ** 2).sum()))
         return bool(abs(gap) <= self.policy.evidence.max_balance_gap or abs(gap) <= BALANCE_Z * se)
 
-    def results(self, overall: Skew) -> tuple[Group, ...]:
+    def results(self, overall: Skew, clustered: bool = False) -> tuple[Group, ...]:
         """`overall` is the skew in the whole log, as a small group may miss the large values."""
         if not self.columns:
             return ()
@@ -189,6 +199,7 @@ class SegmentStats:
             used = self._count[:, g] > 0
             count, gain = self._count[used, g], self._gain[used, g]
             buckets, n, total = len(count), count.sum(), gain.sum(axis=0)
+            scale = cluster_scale(self._count[:, g], alpha) if clustered else 1.0
             if buckets > 1:
                 replicates = (total - gain) / (n - count)[:, None]
                 spread = ((replicates - replicates.mean(axis=0)) ** 2).sum(axis=0)
@@ -207,9 +218,8 @@ class SegmentStats:
                 point = float(metric.sign * total[m] / n)
                 low = high = error = None
                 if buckets > 1:
-                    critical = -t_ppf(
-                        alpha, freedom(count, float(skew.together[m]), float(skew.weights[m]))
-                    )
+                    df = freedom(count, float(skew.together[m]), float(skew.weights[m]))
+                    critical = -t_ppf(alpha, df) * scale
                     below, above = skew.slopes(weights, float(n), metric.sign, m, alpha)
                     error = float(se[m])
                     low = point - margin(critical, error, below)

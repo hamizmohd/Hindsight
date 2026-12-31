@@ -27,7 +27,7 @@ def arm(n, *events):
 
 def stages(*rows):
     """Build cumulative history from per-stage (n_c, events_c, n_t, events_t)."""
-    total = np.zeros(4, dtype=int)
+    total = np.zeros(4, dtype=np.int64)
     out = []
     for share, row in zip(PLAN.stages, rows, strict=False):
         total += row
@@ -100,7 +100,7 @@ def test_final_stage_completes_only_when_proven():
 def test_complete_needs_every_metric():
     metrics = (*CONV, LiveMetric("errors", -1.0, 0.0))
     history = []
-    total = np.zeros(6, dtype=int)
+    total = np.zeros(6, dtype=np.int64)
     for share, (nc, _, nt, et) in zip(PLAN.stages, FULL, strict=True):
         total += (nc, round(nc * 0.065), round(nc * 0.05), nt, et, et)
         n_c, a, b, n_t, c, e = (int(v) for v in total)
@@ -297,6 +297,17 @@ def test_bad_metrics_are_refused(metrics):
 def test_bad_plans_are_refused(kwargs):
     with pytest.raises(ContractError):
         RolloutPlan(**kwargs)
+
+
+def test_arm_count_boundary_without_numpy():
+    # Bypass the simulation helpers so their integer width cannot mask the production limit.
+    for n in (10**15, 10**15 + 1):
+        stage = StageTotals(PLAN.stages[0], arm(10**12, 0), arm(n, 0))
+        if n == 10**15:
+            decide(PLAN, CONV, [stage])
+        else:
+            with pytest.raises(ContractError, match="count must be"):
+                decide(PLAN, CONV, [stage])
 
 
 def test_unicode_metric_name_and_huge_counts():

@@ -1,0 +1,99 @@
+{
+ "script": "replication.py",
+ "version": "2.10.2",
+ "code": "e58b247c6eda",
+ "seed": 109000000,
+ "trials": 256,
+ "randomized_rows": 100000,
+ "multiplier": 2,
+ "results": [
+  {
+   "case": "benefit",
+   "covered": 224,
+   "before_approve": 255,
+   "approve": 251,
+   "approve_95": [
+    0.9551018677503436,
+    0.9916292702154206
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 1,
+   "insufficient_evidence": 5,
+   "insufficient_evidence_95": [
+    0.008370729784579391,
+    0.04489813224965644
+   ]
+  },
+  {
+   "case": "harm",
+   "covered": 224,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 255,
+   "block": 252,
+   "block_95": [
+    0.9605207372908033,
+    0.9939074017966336
+   ],
+   "before_insufficient_evidence": 1,
+   "insufficient_evidence": 4,
+   "insufficient_evidence_95": [
+    0.006092598203366294,
+    0.039479262709196654
+   ]
+  },
+  {
+   "case": "rare saving",
+   "covered": 251,
+   "before_approve": 256,
+   "approve": 252,
+   "approve_95": [
+    0.9605207372908033,
+    0.9939074017966336
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 0,
+   "insufficient_evidence": 4,
+   "insufficient_evidence_95": [
+    0.006092598203366294,
+    0.039479262709196654
+   ]
+  },
+  {
+   "case": "common saving",
+   "covered": 240,
+   "before_approve": 255,
+   "approve": 252,
+   "approve_95": [
+    0.9605207372908033,
+    0.9939074017966336
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 1,
+   "insufficient_evidence": 4,
+   "insufficient_evidence_95": [
+    0.006092598203366294,
+    0.039479262709196654
+   ]
+  }
+ ]
+}

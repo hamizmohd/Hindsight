@@ -159,6 +159,7 @@ def test_one_more_requirement_never_leads_to_an_approval(seed, a, b):
 
 
 @given(SEEDS, KINDS, SLACK, SLACK, st.sampled_from([0.01, 100.0, 1e6]))
+@example(seed=161, kind="yes/no", a=-2.0, b=-2.0, scale=0.01)
 def test_units_and_the_name_of_the_good_side_do_not_matter(seed, kind, a, b, scale):
     """Cents instead of euros, or `kept` with "increase" instead of `lost` with "decrease"."""
     data = make_log(seed, (kind, "yes/no"))

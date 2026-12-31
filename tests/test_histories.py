@@ -59,7 +59,7 @@ def judge(store, log, file, verdict, series=None, name=""):
         }
         for n, role, direction, limit, mean in METRICS
     ]
-    report = {"verdict": verdict, "name": "Offer model", "metrics": metrics}
+    report = {"verdict": verdict, "name": "Offer model", "metrics": metrics, "approval_screen": 2}
     report["policy"] = {"columns": {"cluster": None}}
     report["diagnostics"] = {"decisions": 5000, "independent_units": 1000}
     store.finish(run, report)

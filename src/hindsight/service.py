@@ -32,7 +32,7 @@ from .database import Database, DatabaseLocked, Row
 from .drift import check_recent, compare_contexts
 from .errors import ContractError
 from .following import STOPPED
-from .gate import PASSED, Report, evaluate
+from .gate import APPROVAL_SCREEN, MIN_EFFECTIVE_UNITS, PASSED, PASSED_WITH_GAPS, Report, evaluate
 from .improve import improve
 from .limits import never_missed, never_missed_in, refusal
 from .rollout import (
@@ -152,7 +152,7 @@ def judge_job(job: Job) -> dict[str, Any]:
         report["summary"] = (
             f"{refusal(found)} A re-check keeps the rules it began with, so this one cannot "
             "approve. Start a new evaluation with a limit that can be missed."
-            + report["summary"].removeprefix(PASSED)  # which groups are unproven, for example
+            + report["summary"].removeprefix(PASSED).removeprefix(PASSED_WITH_GAPS)
         )
     return {**report, "inputs": _inputs(job)}
 
@@ -497,6 +497,24 @@ def _decisions_per_unit(plan: Mapping[str, Any] | None, report: Mapping[str, Any
     return float(given)
 
 
+def _check_prior_approval(report: Mapping[str, Any]) -> None:
+    """Older reports lack the full preferred-action counts used by today's screen."""
+    if report.get("approval_screen") == APPROVAL_SCREEN:
+        return
+    seen = report["diagnostics"]
+    busy = seen.get("busy_unit")
+    clustered = report["policy"]["columns"].get("cluster")
+    if clustered and busy and seen["decisions"] / busy < MIN_EFFECTIVE_UNITS:
+        raise Conflict("Traffic was too concentrated. Evaluate again with more customers.")
+    if report.get("warnings"):
+        raise Conflict(
+            "This approval predates the checks for rarely logged amounts. Evaluate again."
+        )
+    raise Conflict(
+        "This approval uses a different uncertainty calculation. Evaluate again on fresh data."
+    )
+
+
 def start_rollout(
     store: Store, evaluation_id: str, plan: Mapping[str, Any] | None, actor: str
 ) -> dict[str, Any]:
@@ -532,6 +550,7 @@ def start_rollout(
             )
         approvers = approvals.require(db, evaluation, parsed)
         report = json.loads(evaluation["report"])
+        _check_prior_approval(report)
         scales = scales_of(report)
         if found := never_missed_in(report, scales):  # approved before 2.9.0
             raise Conflict(f"{refusal(found)} Evaluate the model again with another limit.")

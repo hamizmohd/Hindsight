@@ -9,6 +9,9 @@ const CLOSER = `Let the live system explore more before logging again, or test a
 
 /** Reports name each check by its good state. This is what it means when the check fails. */
 const FAILED = {
+  "Enough independent traffic": ["Traffic is concentrated in too few customers"],
+  "Enough amounts on preferred actions": ["Too few amounts where the model changes actions"],
+  "Bounded cost improvement": ["Cost savings remain uncertain under the declared ceiling"],
   "Enough decisions": ["Too few logged decisions", "Keep logging, then evaluate again."],
   "Enough independent units": ["Too few separate users", "Keep logging until more different users are covered."],
   "Enough overlap": ["Too few past decisions resemble the new model", CLOSER],
@@ -39,6 +42,9 @@ export function nextSteps(item) {
   const failed = r.checks.filter((c) => !c.passed);
   if (failed.length) return [...new Set(failed.map((c) => FAILED[c.name]?.[1] ?? c.detail))];
   if (r.verdict === "approve") return [];
+  if (r.required_group_gaps?.length) {
+    return ["Check group labels and collect fresh independent decisions with enough events and action coverage for each required group."];
+  }
   const read = (m) => reader({ ...m, scale: item.scales?.[m.name] });
   if (r.verdict === "block") {
     const missed = r.metrics.filter((m) => m.outcome === "fail");

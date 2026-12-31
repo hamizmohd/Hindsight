@@ -4,6 +4,8 @@
 - [Use your own data](#use-your-own-data)
 - [Check the log first](#check-the-log-first)
 - [Get the verdict](#get-the-verdict)
+- [Require evidence for a group](#require-evidence-for-a-group)
+- [Check exposure to large costs](#check-exposure-to-large-costs)
 - [Confirm a verdict](#confirm-a-verdict)
 - [Let someone else agree first](#let-someone-else-agree-first)
 - [Keep your release rules in versions](#keep-your-release-rules-in-versions)
@@ -110,6 +112,119 @@ hindsight evaluate --logs demo/logs.csv --candidate demo/candidate.csv --policy 
 
 In a deployment pipeline the exit code is the decision: 0 approve, 1 block, 2 not enough evidence. 3 means an error,
 never a verdict.
+
+## Require evidence for a group
+
+In the development checkout, generate `python -m hindsight demo better --out example`.
+Replace its existing `[segments]` table with the following. Keep the metrics and
+their `segment_min_improvement` values. Use a fresh database for practice.
+
+```toml
+[segments]
+columns = ["device", "country"]
+min_decisions = 500
+required = [{ column = "device", value = "tablet", metrics = ["converted", "complained"] }]
+```
+
+Use the TOML upload or a saved policy. The visual form does not author these rules.
+Version 2.10.2 cannot read them. Set the rule **before** evaluating any candidate
+on a log. Changing it changes the rules ID and requires fresh evidence.
+
+By default, inconclusive group findings can coexist with approval. With this rule
+both tablet lower bounds must exceed their respective limits. A missing, pooled,
+too small or uncertain group prevents approval. Check labels, then collect more
+independent observations, events and action coverage. Clear violations still
+block when overall evidence checks pass. Single columns only. The 50 largest
+values per column are separate, and pooled or missing labels cannot be required.
+
+Groups need enough decisions, 30 occupied buckets, effective sample size of at
+least 100 and adequate weight balance. Passing also needs `evidence.min_events`
+(default 20). A harm finding can use five events. The gate divides the candidate's
+error budget by the number of eligible group and metric tests. Eligibility depends
+on observed events, so this adjustment gives no demonstrated familywise guarantee.
+Use independent units, logged randomization, complete outcomes and a fixed candidate.
+Review [known estimation risks](statistical-validation.md) before acting.
+
+## Check exposure to large costs
+
+The development version can require independent evidence that average costs
+will fall even when the log might have missed expensive requests. For example,
+suppose an enforced tariff caps every request at six units, and the logger
+randomizes over three actions with each probability at least 0.25. Put the
+following in the policy before collecting the evaluation log.
+
+```toml
+[[metrics]]
+name = "cost"
+role = "primary"
+direction = "decrease"
+min_improvement = 0.0
+bounded_cost = { maximum = 6.0, min_propensity = 0.25 }
+```
+
+Both guarantees must hold for **all** eligible actions in every context.
+Never use a maximum or minimum inferred from a sample. Verify the logger and
+the enforced total cost including retries, taxes and failures. The gate rejects
+observed contradictions. It cannot detect an unlogged exception. When a credible
+ceiling or exploration floor is unavailable, withhold deployment authorization
+and evaluate under a controlled design.
+
+Use this only for independent, single-action decisions with full support and
+complete outcomes. The candidate and evaluation horizon must be fixed in advance.
+Clustered, restricted-action, list and continuous policies cannot use this option.
+The additional lower bound applies to average cost improvement, excluding group
+and individual guarantees. It may require much more data than the model estimate.
+See [how approval checks work](DESIGN.md#approval-evidence).
+
+### When the log contains too few bills
+
+Two bills on a preferred action cannot establish how expensive the next one
+will be. Keep the release paused. Check coverage in the contexts where the
+candidate actually changes decisions. Freeze the model, population, metrics,
+limits, safety controls and sample size before collecting independent evidence.
+Do not lower an event threshold or rerun a test until it passes.
+
+One [synthetic confirmation design](statistical-validation.md) uses a fresh
+50/50 randomized mixture of incumbent and candidate policies. For each logged
+action, record half its incumbent probability plus half its candidate probability.
+If an action had probabilities 0.05 and 1, log 0.525 when that action is taken.
+The other action has probability 0.475. Log all outcomes, including failures.
+For mean differences the candidate gain against the mixture is half its gain
+against the incumbent. A zero limit stays zero. For a nonzero absolute limit,
+halve it before the experiment and double reported gain endpoints when comparing
+with the original goal. Check every guardrail and group separately. This assumes
+stable populations, independent decisions and no interference between arms.
+The example is a simulation. Any live experiment needs its own safety review.
+
+The development version requires a current approval to begin a new rollout.
+Older reports can still be inspected. Reevaluate on fresh evidence before
+starting a rollout. Existing rollout records remain unchanged.
+
+## Require a decision to repeat
+
+For higher-risk single-action comparisons, decide before collecting the log
+whether to require the result to hold in two disjoint samples. Add this line
+to the existing statistics table, or create the table if absent.
+
+```toml
+[statistics]
+replicate = true
+```
+
+Keep stable decision IDs and set `columns.cluster` for repeat customers.
+Every customer stays in one half. A full-log approval must also pass in each
+half. A block needs the same failed metric or named group and metric in all
+three evaluations. Otherwise the verdict is insufficient evidence. **Do not
+deploy on that verdict**, even if the full-log metrics all show a pass.
+Read the “Independent halves agree” check for the two decisions. A log that
+was already inconclusive skips the extra work.
+
+Each half must independently meet the original evidence minimums. Even double
+the usual sample can fall short if traffic is concentrated. Preflight describes
+the full log only. Plan the sample size with simulations and freeze the policy
+and IDs before observing outcomes. Never try several splits or turn replication
+off until an answer passes. A shared logging error can affect both halves.
+See the [measured tradeoffs](statistical-validation.md).
 
 ## Confirm a verdict
 

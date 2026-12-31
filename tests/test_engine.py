@@ -199,7 +199,9 @@ def test_counts_real_units_not_buckets(make_policy):
     sim = simulate(30_000, 6, candidate_sharpness=3.0, decisions_per_unit=200)
     assert run(sim, make_policy()).estimates.diagnostics.independent_units == 150
     strict = make_policy(evidence=Evidence(min_clusters=5000))
-    assert "Enough independent units" in failed(run(sim, strict))
+    report = run(sim, strict)
+    assert "Enough independent units" in failed(report)
+    assert any("estimated 150 independent units" in c.detail for c in report.checks)
 
 
 def test_refuses_when_the_rules_changed_after_a_result(make_policy):

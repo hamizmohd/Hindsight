@@ -21,7 +21,7 @@ from .config import ReleasePolicy
 from .data import MAX_ROWS, Float, Hash, hash_ints, hash_strings
 from .engine import HIST_EDGES, Diagnostics, Estimates, Interval, MetricEstimate, around
 from .errors import ContractError
-from .gate import Check, Report, Verdict, _decisions_needed, _evidence_checks, _outcome
+from .gate import Check, Report, Verdict, _approval, _decisions_needed, _evidence_checks, _outcome
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
 from .sensitivity import Sensitivity
@@ -321,6 +321,8 @@ class Accumulator:
 
 def require_no_segments(policy: ReleasePolicy) -> None:
     # A limit that is silently not checked would read as a limit that was met.
+    if policy.statistics.replicate or any(m.bounded_cost for m in policy.metrics):
+        raise ContractError("Replication and bounded_cost require single-action decisions")
     if policy.segments.columns:
         raise ContractError(
             "Group limits are not supported for ranked lists or number choices. Remove the "
@@ -386,8 +388,7 @@ def judge(
             else " Collecting more data is unlikely to lead to approval."
         )
     else:
-        verdict = Verdict.APPROVE
-        summary = "The candidate meets every requirement with the confidence this policy demands."
+        verdict, summary = _approval(checks, est, policy, clustered)
     # In the summary too, so that every existing view and export shows it.
     summary += f" This answer assumes: {assumption}"
     report = Report(verdict, summary, tuple(checks), tuple(outcomes), needed, est, policy).to_dict()

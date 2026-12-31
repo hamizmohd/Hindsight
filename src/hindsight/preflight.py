@@ -32,10 +32,25 @@ from .config import ReleasePolicy
 from .data import MAX_ACTIONS, Float, _columns_of, _missing, _read, _slices
 from .engine import _calibration, _leave_one_out
 from .errors import ContractError
+from .gate import MIN_EFFECTIVE_UNITS
 from .limits import HINT, in_words, never_missed
 from .majority import Majority
 from .quantiles import norm_ppf, t_ppf
-from .skew import ORDER, Skew, Weights, clumping, excess, freedom, margin, outcome_skew, powers
+from .skew import (
+    ORDER,
+    AmountStress,
+    Skew,
+    Weights,
+    busy,
+    clumping,
+    cluster_scale,
+    excess,
+    freedom,
+    margin,
+    outcome_skew,
+    powers,
+    tail_padding,
+)
 from .weighted import UniqueIds, first_true, numeric, require_text, unit_hashes
 
 ROWS = 65_536
@@ -106,14 +121,14 @@ def _provable(critical: float, se: float, slope: float) -> float:
     return unlucky + margin(critical, math.sqrt(se**2 + slope * unlucky), slope)
 
 
-def _times_larger(critical: float, se: float, slope: float, limit: float) -> float:
+def _times_larger(critical: float, se: float, slope: float, limit: float, pad: float = 0) -> float:
     """How many times as many decisions prove an effect of `limit`, if this log cannot."""
     # The squared error and the slope both fall with the size, so the effect falls at least with
     # its root. That gives a size which is always enough.
-    low, high = 1.0, (_provable(critical, se, slope) / limit) ** 2
+    low, high = 1.0, ((_provable(critical, se, slope) + pad) / limit) ** 2
     while high - low > 1e-6 * high:
         middle = (low + high) / 2
-        if _provable(critical, se / math.sqrt(middle), slope / middle) > limit:
+        if _provable(critical, se / math.sqrt(middle), slope / middle) + pad / middle > limit:
             low = middle
         else:
             high = middle
@@ -144,6 +159,7 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
     inverse, taken = np.zeros((g, 0)), np.zeros(0)
     table = np.zeros((ORDER, ORDER, m))
     majority, unique = Majority(m), UniqueIds(c.id)
+    stress = AmountStress(m)
     low, high = np.full(m, np.inf), np.full(m, -np.inf)
     at_low, at_high = np.zeros(m), np.zeros(m)
     rate = np.ones(m, dtype=bool)  # every value is 0 or 1
@@ -185,6 +201,7 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         table += powers(u, near[:, :m])
         rate &= ((y == 0) | (y == 1)).all(axis=0)
         majority.add(y)
+        stress.add(y)
         for j, seen in enumerate(is_amount(y, majority.value).T):
             amounts[:, j] += np.bincount(action[seen], minlength=k)
         lo, hi = np.minimum(low, y.min(axis=0)), np.maximum(high, y.max(axis=0))
@@ -210,12 +227,16 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         ),
     ]
     if c.cluster:
+        effective = n / busy(count)
         findings.append(
             _finding(
-                persons >= need.min_clusters and int(used.sum()) >= 30,
+                persons >= need.min_clusters
+                and int(used.sum()) >= 30
+                and effective >= MIN_EFFECTIVE_UNITS,
                 "Enough separate units",
                 f"Decisions come from {persons:,} different values of {c.cluster}; "
-                f"{need.min_clusters:,} required.",
+                f"{need.min_clusters:,} required. With traffic concentration, the effective "
+                f"count is about {effective:,.1f}. At least {MIN_EFFECTIVE_UNITS} are required.",
             )
         )
     else:
@@ -264,6 +285,16 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         if few and k > 1 and not rate[i]:
             findings.append(Finding("weak", f"Few amounts of {name} for some actions", few))
 
+    if cfg.replicate:
+        findings.append(
+            Finding(
+                "weak",
+                "Replication required",
+                "Power and sample sizes below describe the full log only. Each half "
+                "must independently meet every evidence minimum and repeat the decision. "
+                "Plan for more data.",
+            )
+        )
     metrics = []
     if k > 1 and int(used.sum()) > 1:
         off = table[0, 1] / n  # how far the first rows were from the mean
@@ -278,11 +309,25 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
         )
         alpha = cfg.effective_alpha
         bounds = {s: reference.bound(s) for s in SHARES}
+        scale = cluster_scale(count, alpha) if c.cluster else 1.0
         for j, metric in enumerate(policy.metrics):
+            pad = 0.0
+            varying = at_low[j] + at_high[j] < n or (low[j] != 0 and high[j] != 0)
+            base = majority.value[j]
+            if varying and np.isfinite(base):
+                size = stress.size(j, n, high[j] - low[j], alpha)
+                # The reference can avoid the logged action (weight zero)
+                # or choose it with certainty (weight 1 / propensity).
+                bad, good = low[j] < base, high[j] > base
+                if metric.sign < 0:
+                    bad, good = good, bad
+                exposure = max(1 / smallest - 1 if bad else 0, 1 if good else 0)
+                pad = tail_padding(size, exposure, n, alpha)
             proof = {
                 s: (
-                    t_ppf(
-                        1 - alpha,
+                    -scale
+                    * t_ppf(
+                        alpha,
                         freedom(count[used], float(skew.together[j]), float(skew.weights[j])),
                     ),
                     float(se[j]),
@@ -290,7 +335,7 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
                 )
                 for s, (se, skew, weights) in bounds.items()
             }
-            reach = _provable(*proof[REFERENCE])
+            reach = _provable(*proof[REFERENCE]) + pad
             limit = metric.min_improvement
             # A tolerated loss is proven to hold when the effect is really zero.
             enough = limit >= 0 or reach <= -limit
@@ -303,10 +348,12 @@ def check_log(logs: Path, policy: ReleasePolicy) -> dict[str, Any]:
                     "mean": float(center[j] + off[j]),
                     "scale": "rate" if rate[j] else None,
                     "asks": in_words(metric, float(center[j] + off[j]), bool(rate[j])),
-                    "detectable": [{"share": s, "effect": _provable(*proof[s])} for s in SHARES],
+                    "detectable": [
+                        {"share": s, "effect": _provable(*proof[s]) + pad} for s in SHARES
+                    ],
                     "decisions_needed": None
                     if enough
-                    else math.ceil(n * _times_larger(*proof[REFERENCE], -limit)),
+                    else math.ceil(n * _times_larger(*proof[REFERENCE], -limit, pad)),
                 }
             )
             if not enough:

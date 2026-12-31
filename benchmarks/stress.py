@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -217,15 +218,43 @@ class Customers:
 
     power: float
     level: float = 0.05  # how much the result differs between customers, whatever is chosen
-    effect: float = 0.0  # how much more it differs under the new action. On average: not at all
+    effect: float = 0.0  # standard deviation of the action effect before clipping
     number: int = 300
     n: int = 20_000
     logged: float = 0.3
     same: bool = False  # a customer always got the same action
     rate: float = 0.2
-    equal: int = 0  # so many customers make 16% each, and each differs by just `effect`, up or down
+    equal: int = 0  # this many make 16% each, receiving +/- effect before clipping
 
-    truth = 0.0
+    @cached_property
+    def truth(self) -> float:
+        """Expected gain over new populations, after clipping probabilities to [0, 1].
+
+        For symmetric preferences the mean changes by the expected overshoot below
+        zero minus the overshoot above one. The large customers have two possible
+        effects, the others have normal effects. Weight both by share of decisions.
+        """
+        if not self.effect or self.rate == 0.5:
+            return 0.0
+        from scipy.integrate import quad
+
+        def density(z: float) -> float:
+            return math.exp(-0.5 * z * z) / math.sqrt(2 * math.pi)
+
+        def overshoot(distance: float) -> float:
+            share = 0.16 * self.equal
+            z = distance / self.effect
+            normal = self.effect * density(z) - distance * math.erfc(z / math.sqrt(2)) / 2
+            return share * max(0, self.effect - distance) / 2 + (1 - share) * normal
+
+        def gain(z: float) -> float:
+            p = min(0.99, max(0.01, self.rate + self.level * z))
+            return density(z) * (overshoot(p) - overshoot(1 - p))
+
+        # Split at each kink from clipping the baseline and the two-point effects.
+        cuts = [0.01, 0.99, self.effect, 1 - self.effect]
+        points = [(x - self.rate) / self.level for x in cuts] if self.level else []
+        return (1 - self.logged) * quad(gain, -10, 10, points=points, epsabs=1e-12)[0]
 
     def data(self, seed: int) -> tuple[Batch, ReleasePolicy]:
         rng = np.random.default_rng(seed)
@@ -248,7 +277,7 @@ class Customers:
             y.astype(float)[:, None],
             np.tile([0.0, 1.0], (self.n, 1)),
             hash_ints(user + 1000 * seed),
-        ), policy_for(metric(UP, 0.0))
+        ), policy_for(metric(UP, self.truth))
 
     def run(self, seed: int) -> tuple[bool, bool, bool]:
         batch, policy = self.data(seed)

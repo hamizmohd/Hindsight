@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- Add optional `statistics.replicate` for single-action decisions. Require
+  full-log approvals and blocks to repeat in two disjoint samples. An
+  unconfirmed block still withholds deployment.
+
+- Widen aggregate intervals for nonbinary amounts with a majority baseline
+  and for uneven customer traffic. Previously decisive results can become
+  inconclusive in either direction. Older reports remain readable. A new
+  rollout requires a fresh evaluation under the current uncertainty rules.
+- Withhold otherwise passing releases when too few informative amounts support
+  actions gaining traffic or too few customers carry the traffic. The default
+  support checks apply after testing for harm with the revised intervals.
+- Add an optional independent cost bound with externally guaranteed maximum
+  cost and minimum logging probability.
+- Restore CSV and ranked-list evaluation on PyArrow 15 when joining input batches.
+- Require positive evidence for selected group and metric combinations with
+  `segments.required`. Unused policy fields preserve historical rule identities.
+  Approval summaries flag inconclusive group checks.
+- Reject empty or unrelated SQLite files before initializing an audit or copy source.
+- Correct the simulated customer benchmark for clipped probabilities. Production
+  estimates are unchanged. Add five synthetic pilots and measured calibration limits.
+- Exercise rollout count boundaries on Windows with NumPy 1.26 as well as current NumPy.
+
 ## 2.10.2 (30 December 2026)
 
 The README now links to PyPI and shows how to install the published package with

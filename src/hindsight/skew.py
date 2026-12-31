@@ -43,6 +43,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .data import Float
+from .quantiles import load
 
 ORDER = 4  # powers 0 to 3
 
@@ -78,6 +79,51 @@ def freedom(count: Float, together: float, alike: float = 1.0) -> float:
     part = share + max(together - 1.0, 0.0) * share**2 / square
     shared = (1 + 1 / max(alike, 1.0)) * float(part.sum()) ** 2 / float(part @ part)
     return min(max(shared, 1.0), max(1 / square, 1.0), len(count) - 1.0)
+
+
+def cluster_scale(count: Float, alpha: float) -> float:
+    """Stress uncertainty in the variance using the effective customer count.
+
+    Empty buckets matter for the collision correction. Treat the traffic as
+    equally sized independent normal units for this sensitivity calculation.
+    The upper variance endpoint relative to the ML estimate is n/chi2(n-1).
+    """
+    effective = max(2.0, float(count.sum()) / busy(count))
+    if effective >= 400:
+        return 1.0
+    quantile = float(load().gammaincinv((effective - 1) / 2, alpha / 2)) * 2
+    return math.sqrt(effective / quantile)
+
+
+def tail_padding(size: float, exposure: float, n: float, alpha: float) -> float:
+    """Stress a missing extreme at peak directional distance from weight one."""
+    return float(missed(alpha) * max(0.0, exposure) * size / n)
+
+
+class AmountStress:
+    """Measure a common tail scenario before the candidate selects any rows."""
+
+    def __init__(self, metrics: int):
+        self.events = np.zeros(metrics, dtype=np.int64)
+        self.total = np.zeros(metrics)
+        self.square = np.zeros(metrics)
+
+    def add(self, values: Float) -> None:
+        active = values != 0
+        logs = np.log(np.abs(values), where=active, out=np.zeros_like(values, dtype=float))
+        self.events += active.sum(axis=0)
+        self.total += logs.sum(axis=0)
+        self.square += (logs * logs).sum(axis=0)
+
+    def size(self, j: int, n: int, span: float, alpha: float) -> float:
+        """Also stress the lognormal third/second moment ratio for zero-heavy amounts."""
+        events = int(self.events[j])
+        if span <= 0 or events < 2 or events * 2 >= n:
+            return span
+        mean = float(self.total[j]) / events
+        variance = (float(self.square[j]) - events * mean**2) / (events - 1)
+        log_size = min(mean + 2.5 * variance, math.log(span) - math.log(alpha))
+        return max(span, math.exp(log_size))
 
 
 def busy(count: Float) -> float:

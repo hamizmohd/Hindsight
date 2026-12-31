@@ -1,0 +1,35 @@
+{
+ "script": "confirmation.py",
+ "version": "2.10.2",
+ "code": "e58b247c6eda",
+ "trials": 256,
+ "original": 94000000,
+ "fresh": 110000000,
+ "rows": 200000,
+ "alpha": 0.05,
+ "candidate_share": 0.5,
+ "replicate": true,
+ "provenance": "Synthetic randomized confirmation. No production traffic.",
+ "results": [
+  {
+   "case": "saving",
+   "truth": 0.00430596412165394,
+   "mean": 0.004329926470808606,
+   "covered": 249,
+   "approve": 256,
+   "block": 0,
+   "refuse": 0,
+   "previously_withheld": 196,
+   "confirmed": 196
+  },
+  {
+   "case": "harm",
+   "truth": -0.009248574880293224,
+   "mean": -0.009222894931334793,
+   "covered": 251,
+   "approve": 0,
+   "block": 103,
+   "refuse": 153
+  }
+ ]
+}

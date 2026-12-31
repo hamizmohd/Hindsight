@@ -1,0 +1,32 @@
+{
+ "script": "replication.py",
+ "version": "2.10.2",
+ "code": "7932507d0648",
+ "seed": 107000000,
+ "trials": 512,
+ "randomized_rows": 100000,
+ "results": [
+  {
+   "case": "equal",
+   "covered": 507,
+   "before_approve": 3,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.007446975722882739
+   ],
+   "before_block": 2,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.007446975722882739
+   ],
+   "before_insufficient_evidence": 507,
+   "insufficient_evidence": 512,
+   "insufficient_evidence_95": [
+    0.9925530242771171,
+    1.0
+   ]
+  }
+ ]
+}

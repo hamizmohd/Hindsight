@@ -454,9 +454,12 @@ class Sqlite:
                     time.sleep(0.05)
 
     @contextmanager
-    def _connect(self, patience: float | None = None) -> Iterator[sqlite3.Connection]:
+    def _connect(
+        self, patience: float | None = None, *, read_only: bool = False
+    ) -> Iterator[sqlite3.Connection]:
         wait = PATIENCE if patience is None else patience
-        db = sqlite3.connect(self.path, timeout=wait, isolation_level=None)
+        target = self.path.absolute().as_uri() + "?mode=ro" if read_only else self.path
+        db = sqlite3.connect(target, uri=read_only, timeout=wait, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
             yield db
@@ -497,7 +500,37 @@ class Sqlite:
             yield db
 
     def exists(self) -> bool:
-        return self.path.is_file()
+        # Store initializes new files. Audit and copy must recognize the database first,
+        # including the original evaluations table from before we set user_version.
+        if not self.path.is_file():
+            return False
+        try:
+            with self._connect(read_only=True) as db:
+                if not db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='evaluations'"
+                ).fetchone():
+                    return False
+                columns = {row["name"] for row in db.execute("PRAGMA table_info(evaluations)")}
+                return {
+                    "seq",
+                    "id",
+                    "created_at",
+                    "origin",
+                    "name",
+                    "logs_sha256",
+                    "logs_fingerprint",
+                    "candidate_sha256",
+                    "policy_toml",
+                    "rules_id",
+                    "status",
+                    "verdict",
+                    "error",
+                    "report",
+                } <= columns
+        except sqlite3.DatabaseError as exc:
+            raise DatabaseUnavailable(
+                f"Cannot read {self.name}. Check the SQLite file and its permissions."
+            ) from exc
 
     def close(self) -> None:
         """Nothing stays open between transactions."""

@@ -1,0 +1,406 @@
+{
+ "script": "replication.py",
+ "version": "2.10.2",
+ "code": "7932507d0648",
+ "seed": 108000000,
+ "trials": 256,
+ "randomized_rows": 100000,
+ "results": [
+  {
+   "case": "higher costs",
+   "covered": 247,
+   "before_approve": 8,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 1,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 247,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "60 costs",
+   "covered": 255,
+   "before_approve": 1,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 255,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "360 costs",
+   "covered": 256,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 256,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "rare revenue",
+   "covered": 256,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 256,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "short shop",
+   "covered": 252,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 4,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 252,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "small shift",
+   "covered": 250,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 256,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "dominant",
+   "covered": 251,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 1,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 255,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "balanced",
+   "covered": 239,
+   "before_approve": 9,
+   "approve": 1,
+   "approve_95": [
+    0.0006898821669617909,
+    0.021790975380582518
+   ],
+   "before_block": 8,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 239,
+   "insufficient_evidence": 255,
+   "insufficient_evidence_95": [
+    0.9782090246194175,
+    0.9993101178330381
+   ]
+  },
+  {
+   "case": "benefit",
+   "covered": 234,
+   "before_approve": 256,
+   "approve": 240,
+   "approve_95": [
+    0.9008977667558741,
+    0.9611663588714884
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 0,
+   "insufficient_evidence": 16,
+   "insufficient_evidence_95": [
+    0.03883364112851165,
+    0.09910223324412587
+   ]
+  },
+  {
+   "case": "harm",
+   "covered": 229,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 256,
+   "block": 247,
+   "block_95": [
+    0.9345472295717082,
+    0.9813959039073644
+   ],
+   "before_insufficient_evidence": 0,
+   "insufficient_evidence": 9,
+   "insufficient_evidence_95": [
+    0.01860409609263554,
+    0.0654527704282918
+   ]
+  },
+  {
+   "case": "rare saving",
+   "covered": 251,
+   "before_approve": 256,
+   "approve": 40,
+   "approve_95": [
+    0.11689244351430939,
+    0.20577145777847722
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 0,
+   "insufficient_evidence": 216,
+   "insufficient_evidence_95": [
+    0.7942285422215228,
+    0.8831075564856906
+   ]
+  },
+  {
+   "case": "common saving",
+   "covered": 243,
+   "before_approve": 256,
+   "approve": 255,
+   "approve_95": [
+    0.9782090246194175,
+    0.9993101178330381
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 0,
+   "insufficient_evidence": 1,
+   "insufficient_evidence_95": [
+    0.0006898821669617909,
+    0.021790975380582518
+   ]
+  },
+  {
+   "case": "small shift harm",
+   "covered": 250,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 17,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 239,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "small shift saving",
+   "covered": 255,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 256,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "saving",
+   "covered": 255,
+   "before_approve": 256,
+   "approve": 206,
+   "approve_95": [
+    0.7517702074567393,
+    0.8485958800337453
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 0,
+   "insufficient_evidence": 50,
+   "insufficient_evidence_95": [
+    0.15140411996625466,
+    0.24822979254326075
+   ]
+  },
+  {
+   "case": "randomized harm",
+   "covered": 253,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 151,
+   "block": 11,
+   "block_95": [
+    0.024159813300607562,
+    0.07529105546366555
+   ],
+   "before_insufficient_evidence": 105,
+   "insufficient_evidence": 245,
+   "insufficient_evidence_95": [
+    0.9247089445363343,
+    0.9758401866993924
+   ]
+  },
+  {
+   "case": "equal",
+   "covered": 249,
+   "before_approve": 3,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 4,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 249,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  },
+  {
+   "case": "wide equal",
+   "covered": 256,
+   "before_approve": 0,
+   "approve": 0,
+   "approve_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_block": 0,
+   "block": 0,
+   "block_95": [
+    0.0,
+    0.01478385642587143
+   ],
+   "before_insufficient_evidence": 256,
+   "insufficient_evidence": 256,
+   "insufficient_evidence_95": [
+    0.9852161435741286,
+    1.0
+   ]
+  }
+ ]
+}

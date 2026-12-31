@@ -5,7 +5,7 @@ largest of them, and nothing in it hints at them. The verdict is then wrong more
 promised. So this goes by how many amounts were seen, and not by how they look: those logs look
 harmless.
 
-It changes no verdict. See "Known limits" in docs/DESIGN.md for the measurements.
+Warnings and approval evidence use different count thresholds on the same traffic.
 """
 
 from __future__ import annotations
@@ -70,11 +70,21 @@ class Preferred:
         for j in range(len(self.metrics)):
             self.seen[:, j] += np.bincount(action[amounts[:, j]], minlength=size)
 
+    def _thin(self, j: int, minimum: int) -> Int:
+        thin = np.flatnonzero((self.gained > 0) & (self.seen[:, j] < minimum))
+        if self.gained[thin].sum() <= PART * self.gained.sum():
+            return thin[:0]
+        return thin
+
+    def sparse(self, minimum: int) -> tuple[int, ...]:
+        """Use all actions before truncating the names for display."""
+        return tuple(int(m) for j, m in enumerate(self.metrics) if len(self._thin(j, minimum)))
+
     def result(self, actions: tuple[str, ...], metrics: list[str]) -> tuple[FewAmounts, ...]:
         found = []
         for j, metric in enumerate(self.metrics):
-            thin = np.flatnonzero((self.gained > 0) & (self.seen[:, j] < FEW))
-            if not self.gained[thin].sum() > PART * self.gained.sum():
+            thin = self._thin(j, FEW)
+            if not len(thin):
                 continue
             thin = thin[np.argsort(-self.gained[thin], kind="stable")]
             names, counts = [actions[a] for a in thin], [int(self.seen[a, j]) for a in thin]

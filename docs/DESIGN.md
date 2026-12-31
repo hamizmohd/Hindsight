@@ -172,6 +172,9 @@ logs per row for 2.9.0 and 3,000 for now):
 | 3,000 customers, a few very large | 6.0% | 3.0% | 5.9% | 3.5% |
 | **Three of 16% with opposite tastes** | 11.5% | 10.6% | 12.3% | 10.5% |
 
+The last row used a zero limit. Clipping probabilities makes the true effect about +0.000668.
+See the [corrected benchmark](statistical-validation.md) before interpreting this historical comparison.
+
 The two rows in bold are still wrong too often. What the two corrections cost, for models that 2.9.0 approved in exactly
 50%, 80%, 95% and 99% of 1,000 logs (`python benchmarks/approval_cost.py`, budget of 1). "Not reached" means
 that 2.9.0 did not approve so often however good the model was:
@@ -701,6 +704,110 @@ key on one line in `allowed`, and run:
 ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature < statement
 ```
 
+## Replication within a log
+
+For single actions, `statistics.replicate` optionally requires the same
+decision on each side of a deterministic partition. This choice is part
+of the rules identity. Omitting it preserves historical identities.
+Partition on bit 38 of the hashed cluster ID, or hashed decision ID without
+clusters. In-memory simulations supply the hashed unit. Keep each row's
+existing bucket assignment, segment labels and temporal order. Each half
+refits its own outcome models and applies all evidence checks. A decisive
+result costs up to six streaming passes instead of two.
+
+The full report retains its original estimates and intervals. Replication
+can only change a decision to insufficient evidence. A block needs a common
+violation across all three evaluations. Frequency-based pools can contain
+different groups in each sample, so the pooled label cannot confirm harm.
+All full-log findings remain visible, including any unconfirmed harms.
+
+For one fixed policy and immutable log, the event of a replicated false
+approval is a subset of the corresponding full-log event. The same inclusion
+holds for false blocks. It also holds for correct decisions, so measure power.
+The full log contains both halves. Shared biases, correlated units, selection
+and the common recent-traffic check can invalidate independence assumptions.
+Do not square alpha or claim narrower intervals. Prospective randomized
+confirmation still requires fresh data.
+
+## Approval evidence
+
+In the development version, the aggregate single-action interval accounts for
+two additional sources of uncertainty before checking either direction. The
+estimate and jackknife standard error stay the same. Wider intervals can turn
+an approval or a block into insufficient evidence.
+
+**Amount tails.** When one value is a strict majority, count it exactly on the
+second pass. Start with the observed range across the whole log. For a strict
+majority of zeroes and two or more nonzero amounts, also stress the ratio of
+the third moment to the second with exp(m + 2.5v). Here m and v are the
+sample mean and variance of log absolute nonzero amounts. This ratio follows
+from lognormal moments. Cap the extrapolation at the observed range divided
+by the allocated one-sided risk a. Use the larger of the observed range and
+the extrapolation. Pooling before candidate selection avoids estimating a
+tail from just the two or three bills on the changed action.
+
+Extend each exposed side of the existing score interval by this size times
+the directional exposure times −log(a), divided by the decision count. The
+factor −log(a) is the expected count for which a Poisson sample has probability
+a of observing zero events. For positive costs use max(0, max(w) − 1) on
+the lower gain bound. On the upper bound use max(0, 1 − min(w)) because an
+overlooked bill for an action losing traffic makes the candidate look worse.
+Reverse the roles for positive revenue or negative costs. With departures
+in both directions, use the larger exposure on both sides. Preflight assumes
+possible weights from zero to the reciprocal of the smallest propensity when
+forecasting the lower bound. It cannot know the actual candidate weights.
+Rescaled zero-or-constant rewards retain their binary treatment.
+
+**Traffic concentration.** Estimate the effective customer count h from
+all bucket sizes including empty buckets. For fewer than 400 effective
+customers, floor h at two and multiply the existing t critical value by
+sqrt(h / Q), where Q is the lower a/2 quantile of chi-squared with h − 1
+degrees of freedom. This stresses the variance using its upper endpoint
+relative to the maximum likelihood estimate for equally sized Gaussian units.
+The reference is approximate for uneven customers. Apply it consistently to
+preflight, the overall estimate and individual groups, using each group's
+own traffic and allocated risk.
+
+These are sensitivity calculations. The extrapolation cap and 400-customer
+cutoff are engineering choices. Neither supplies a distribution-free confidence
+guarantee. The reported confidence is the requested nominal level. A missing
+tail, a multimodal distribution without a majority, or incorrect propensities
+may defeat this protection. The amount adjustment applies only to overall
+single-action effects. Pairwise, list and numeric-choice intervals are unchanged.
+See [experiments](statistical-validation.md).
+
+The following support checks still prevent approval after interval assessment.
+For a new rollout the saved approval must carry the current screen version
+(`approval_screen = 2`). Earlier reports remain accessible for audit.
+
+1. For nonbinary single-action outcomes, count nonzero, non-usual amounts per
+   action on rows where the logged action gains probability. Let w be candidate
+   probability divided by logged propensity. Estimate traffic gained per action
+   by summing positive w − 1 contributions. If actions below
+   `evidence.min_events` (default 20) together account for more than 10% of that
+   estimated gain, withhold approval. Zero observed gains cannot establish
+   support. This is a diagnostic minimum, with no nominal error guarantee.
+2. For clustered observations, including lists and numeric choices, divide
+   the row count by the estimated number of rows belonging to a typical row's
+   customer. This approximates the reciprocal sum of squared customer traffic
+   shares. Below 30, withhold approval. The threshold follows the existing
+   minimum for occupied buckets. Bucket collisions make this estimate noisy.
+   Equal counts do not demonstrate independence.
+3. For an optional [bounded cost](GUIDE.md#check-exposure-to-large-costs),
+   assume independent decisions, honest probabilities, complete feedback,
+   full support, cost C in [0,B] and logged probabilities at least p everywhere.
+   Conditional on context, X = C(1 − w) has expectation equal to logged cost
+   minus candidate cost. Its range is [B(1 − 1/p), B]. With n decisions and
+   one-sided candidate budget a = alpha / candidate_budget, Hoeffding gives
+   a lower bound mean(X) − (B/p) sqrt(log(1/a)/(2n)). Require this to exceed
+   the policy limit as well as the ordinary doubly robust lower bound. Requiring
+   both cannot increase the bounded test's false approval probability. This
+   reasoning concerns the aggregate cost metric only. It does not validate
+   the other estimates or the probability of falsely blocking a good model.
+
+The first two checks are heuristics. The third depends on enforceable external
+guarantees. Do not apply any as evidence that unseen losses are impossible.
+
 ## Known limits
 
 - **Hidden groups under 0.5% of decisions.** If the old system never explored for a tiny group and
@@ -711,16 +818,17 @@ ssh-keygen -Y verify -f allowed -I hindsight -n hindsight-verdict -s signature <
   about 360 amounts were seen under the new action, and a model exactly at its limit was judged wrongly in 8% to 20% of
   5,000 logs instead of 5%: approved for costs, blocked for revenue. Log such an action more often before you judge it,
   or set a stricter limit for the metric.
-  The report warns if the actions that the new model prefers have fewer than 500 amounts each and get at least a tenth
+  The report warns if the actions that the new model prefers have fewer than 500 amounts each and get more than a tenth
   of the changed decisions together (`src/hindsight/amounts.py`). An amount is a result other than 0 and other than the
   metric's most frequent one. In 300 logs of each case, the warning appeared in 100% of the logs of the eight bad
-  cases, and also in 92.3% of the logs of 26 sound cases with costs, revenue or counts. So it is a reason to look, and
-  not a finding, and it changes no verdict: refusing instead would withhold nearly every sound approval in such cases.
+  cases, and also in 92.3% of the logs of 26 sound cases with costs, revenue or counts.
+  The 500-amount warning remains advisory. The separate approval checks above
+  address more severe gaps. These historical rates predate the checks.
   **Above 500 it is no all-clear.** With 1,000 and 2,000 amounts that differ this much, 6% to 10% of the verdicts were
   still wrong. A rule that looks at how uneven the amounts are was tried and dropped: the logs that mislead look even
   (`python benchmarks/rare_amounts.py --trials 300`).
 - **Three equally large customers with opposite tastes.** If each makes 16% of the decisions, and gains or loses 10 points
-  under the new model, a model exactly at its limit is approved in 10.6% of 3,000 logs and blocked in 10.5%, almost as
+  under the new model, a model near its limit was approved in 10.6% of 3,000 logs and blocked in 10.5%, almost as
   often as with 2.9.0. So few customers cannot show how much customers differ. Look at the largest ones by themselves,
   for example as named groups.
 - **Harm to every second decision of a small group.** If the log rarely shows it, a model exactly at its limit is blocked

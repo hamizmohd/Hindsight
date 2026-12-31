@@ -5,6 +5,7 @@
 - [PostgreSQL](#postgresql)
 - [Several servers](#several-servers)
 - [Backup and restore](#backup-and-restore)
+- [Deployment and recovery checklist](operational-readiness.md)
 - [Alerts](#alerts)
 
 ## Docker and access keys
@@ -27,6 +28,9 @@ hindsight keys create --name ci --role submitter
 Viewers read, submitters evaluate and run rollouts, admins manage projects and keys. **Only a person can approve a
 model**, with their own key or by signing in with a company account. Several people can use the key of a program, so
 nobody knows who submitted what it sends. Such a model needs one more approval.
+
+Projects group evaluations and policies. Roles apply across the database. For teams that must never read
+each other's reports, use separate deployments, databases and credentials.
 
 Nobody knows whose a key from before version 2.10 is, so it cannot approve either, its earlier approvals do not count,
 and a model submitted with it needs one more approval. An admin says it once for each key, under Settings or with
@@ -131,11 +135,27 @@ again too. So restore in this order:
 Results that were sent after the backup are missing, and so are the evaluations. Submit those again. Hindsight has also
 forgotten how many models were tried on each log since then, so count them yourself before you trust a close result.
 
-To make a backup of a file while the server runs, use SQLite itself. It includes what is not yet in the main file:
+To back up a file while the server runs, use SQLite itself. Run this Python snippet in the database
+directory, with a new destination name each time. It checks the source before reserving the destination.
 
+```python
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+source = Path("hindsight.db").resolve(strict=True)
+target = Path("backup.db")
+with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as live:
+    live.execute("SELECT logs_fingerprint, candidate_sha256 FROM evaluations LIMIT 0")
+    target.touch(exist_ok=False)
+    with closing(sqlite3.connect(target)) as backup:
+        live.backup(backup)
 ```
-python -c "import sqlite3; sqlite3.connect('hindsight.db').backup(sqlite3.connect('backup.db'))"
-```
+
+If any step fails, discard that attempt and check the paths before trying again under a fresh name.
+Keep the last verified copy until the replacement passes a restore drill. An empty file or an unrelated
+SQLite database is refused by `audit verify` and `copy` as a source. Use `audit verify` only on a
+disposable copy of a backup since older schemas can be upgraded.
 
 Do not just copy `hindsight.db` while the server runs: the newest changes are in the file `hindsight.db-wal` next to it.
 For PostgreSQL use `pg_dump` or the backups that you already have. Keep the signing key and the settings apart from the
