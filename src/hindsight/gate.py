@@ -21,7 +21,7 @@ from .segments import MIN_BUCKETS, MIN_EFFECTIVE_SAMPLE, OTHER, Group
 
 Z_LIMIT = 4.0
 MIN_EFFECTIVE_UNITS = 30
-APPROVAL_SCREEN = 2
+APPROVAL_SCREEN = 3
 SAMPLE_NOTE = " Aggregate estimates describe the sampled proportions only."
 
 
@@ -249,7 +249,27 @@ def _approval_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> 
                 f"{MIN_EFFECTIVE_SAMPLE:g} effective decisions under the candidate.",
             )
         )
-    for metric, result in zip(policy.metrics, est.metrics, strict=True):
+    for j, (metric, result) in enumerate(zip(policy.metrics, est.metrics, strict=True)):
+        if est.binary_allowance and (allowance := est.binary_allowance[j]):
+            lower = result.dr.low - allowance
+            if lower <= metric.min_improvement:
+                checks.append(
+                    Check(
+                        "Support for changed actions",
+                        False,
+                        f"Missed adverse outcomes could reduce the lower improvement for "
+                        f"{metric.name} by {allowance:.6g} to {lower:.6g}, at or below "
+                        f"{metric.min_improvement:g}. Check contexts with logging probability "
+                        f"near {est.exposed_propensity:.4g} for the action or alternatives "
+                        "gaining traffic. "
+                        + (
+                            f"About {est.assignment_size:.1f} decisions move together. "
+                            "Collect evidence from more independent customers."
+                            if clustered
+                            else "Collect fresh randomized observations in these contexts."
+                        ),
+                    )
+                )
         bound = metric.bounded_cost
         if bound is None:
             continue

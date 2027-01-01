@@ -269,7 +269,16 @@ def increment(rng: random.Random, key: str) -> dict[str, Any]:
     def arm(units: int, rate: float) -> dict[str, Any]:
         hits = sum(rng.random() < rate for _ in range(units))
         bad = sum(rng.random() < 0.05 for _ in range(units))
-        return {"count": units, "total": [hits, bad], "total_squares": [hits, bad]}
+        return {
+            "count": units,
+            "total": [hits, bad],
+            "total_squares": [hits, bad],
+            "assigned": units,
+            "decisions": units * 3,
+            "reported": units * 3,
+            "decision_squares": units * 9,
+            "decision_products": [3 * hits, 3 * bad],
+        }
 
     return {"key": key, "candidate": arm(10, 0.25), "control": arm(990, 0.2)}
 

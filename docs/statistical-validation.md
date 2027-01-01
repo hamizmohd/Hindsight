@@ -2,6 +2,75 @@
 
 **AI-simulated pilot using synthetic data. This is not a real customer deployment.**
 
+## Six failure scenarios
+
+The [paired study](../benchmarks/results/six-problems.json) compares the
+archived 2.10.2 package with the development code on identical synthetic
+draws. Both carry the same version until release. The JSON records distinct
+source fingerprints. This independent reconstruction uses explicit
+assumptions because the original six-case report did not include its scripts.
+
+### Offline approval
+
+At exact equality the candidate must not be treated as having established
+an improvement. Each row uses 256 logs, one candidate and one-sided alpha
+0.05. The first two experiments draw 50,000 decisions including 500 from
+the affected group. The third draws one action for each of 400 customers
+and observes 100 decisions per customer. Five customers carry all the harm.
+The logging chance of the proposed action is 25% for the customer study.
+
+| Population | Previous approvals | New approvals |
+|---|---:|---:|
+| Renewal at limit, 2% exploration in group | 61 | 0 |
+| Failures at limit, 0.2% exploration in group | 32 | 0 |
+| Five customers at limit | 56 | 0 |
+| Same three populations with no harm, respectively | 210, 26, 256 | 0, 0, 0 |
+| Ordinary benefit | 254 | 254 |
+| Customer benefit | 255 | 182 |
+
+All refusals in the sparse cases were inconclusive. The pointwise 95% Wilson
+upper endpoint for zero approvals in 256 trials is 1.48%. These observations
+cannot prove a universal error bound. The cost is substantial when there
+is little independent evidence. Preserve the refusal and plan a separate
+study before collecting new data.
+
+The [fresh power controls](../benchmarks/results/sparse-recovery.json)
+keep the same group proportions, logging probabilities, zero treatment
+effects and limits. All 16 renewal trials at 400,000 decisions and all 16
+customer trials with 4,000 independent customers passed. The 0.2% action
+remained inconclusive in 16 of 16 trials at one million decisions. A separate
+exploratory follow-up with two million fresh decisions per trial passed
+16 of 16. The follow-up size was chosen after seeing the first result.
+These are illustrations of power, not universal sample requirements.
+Run `python benchmarks/sparse_recovery.py --json recovery.json`.
+
+### Live decisions
+
+Each row uses 128 trials at one prespecified look with a 50/50 split.
+The busy-customer study has 200,000 users. The others have 40,000.
+These counts measure the decision at that look, not time to detection.
+
+| Situation | Archived package | Development code |
+|---|---|---|
+| Busy customers, 2.6 point loss, 1 point allowed | 26 rollback, 102 hold | 128 rollback |
+| Busy customers, benefit | 127 complete, 1 hold | 127 complete, 1 hold |
+| Equal activity, loss or gain | 128 correct each | 128 correct each |
+| Plan says ten decisions, live users have one | 128 complete | 128 hold |
+| Correct window and same harm | 128 rollback | 128 rollback |
+| 3% crashes missing from outcomes | 128 complete | 128 hold |
+| Crashes reported | 128 rollback | 128 rollback |
+| Correct window benefit and complete safe reports | 128 complete each | 128 complete each |
+
+Missing results are detectable only when assignments survive. These tests
+supply the new service with exposure counts from before the simulated
+crashes. The archived package receives only surviving reports. Regression
+tests also verify zero routing on pause, retries and audit reconstruction.
+
+Run the same [generator](../benchmarks/six_problems.py) first against the
+archived installation with `--legacy --json baseline.json`, then against
+the checkout with `--reference baseline.json --json six-problems.json`.
+Use the same NumPy version and keep the generator unchanged.
+
 ## Independent synthetic challenge
 
 An independently written generator tested 16 scenarios on 128 fresh logs

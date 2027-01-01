@@ -7,6 +7,14 @@ decisive answers. Fresh randomized samples confirmed all 196 previously
 withheld beneficial cases. Those historical logs alone remain insufficient.
 There is no company endorsement or external validation.
 
+The [six-scenario review](statistical-validation.md#six-failure-scenarios)
+found no false approvals in three new sets of 256 boundary logs. It also
+withheld all three corresponding sets of sparse safe controls. Repeated
+customer benefit passed in 182 of 256 trials. Rollout reporting now needs
+exposures and complete outcomes. Upgrade clients and reconcile durable
+assignments before relying on a rollout. Unrecorded assignments remain
+invisible.
+
 The initial optional replication check withheld all 39 false approvals and 26 false
 blocks on the selected boundary replays. On ten fresh boundary cases with
 256 logs each, one balanced-customer log still passed incorrectly. No false

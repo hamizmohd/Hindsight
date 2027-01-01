@@ -43,6 +43,10 @@ public final class RolloutReporter {
         final Arm arm;
         final double since;
         final Map<String, Double> totals = new HashMap<>();
+        long decisions = 1;
+        long reported;
+        boolean switched;
+        boolean incomplete;
 
         Unit(Arm arm, double since) {
             this.arm = arm;
@@ -155,7 +159,7 @@ public final class RolloutReporter {
         return ignored;
     }
 
-    /** Call for every routed unit, also those who then do nothing. They count as zero. */
+    /** Call before every routed decision, including repeated users. */
     public synchronized void expose(String unitId, Arm arm) {
         Check.text(unitId, "unitId");
         Objects.requireNonNull(arm, "arm");
@@ -164,14 +168,16 @@ public final class RolloutReporter {
             ignored++;
         } else if (unit == null) {
             pending.put(unitId, new Unit(arm, clock.getAsDouble()));
-        } else if (unit.arm != arm) { // saw both models, so it belongs to neither
-            pending.remove(unitId);
-            sent.add(unitId);
-            ignored++;
+        } else {
+            unit.decisions++;
+            if (unit.arm != arm) {
+                unit.switched = true;
+                ignored++;
+            }
         }
     }
 
-    /** Add numbers or booleans to an exposed unit's totals. */
+    /** Add every metric once for one exposed decision, including known zeros. */
     public synchronized void add(String unitId, Map<String, ?> outcomes) {
         if (!metrics.containsAll(outcomes.keySet())) {
             throw new ContractError("Unknown metrics in " + outcomes.keySet() + ". The rollout has " + metrics);
@@ -190,6 +196,11 @@ public final class RolloutReporter {
             throw new ContractError("A unit's total may be at most " + LARGEST);
         }
         unit.totals.putAll(sums);
+        if (sums.size() != metrics.size() || unit.reported >= unit.decisions) {
+            unit.incomplete = true;
+        } else {
+            unit.reported++;
+        }
     }
 
     private synchronized void discard() {
@@ -223,17 +234,21 @@ public final class RolloutReporter {
         return total + lost;
     }
 
-    private Batch take(List<String> order, long now) {
+    private Batch take(List<String> order, long now, boolean decisionCounts) {
         Map<Arm, List<Unit>> ready = Map.of(Arm.CANDIDATE, new ArrayList<>(), Arm.CONTROL, new ArrayList<>());
         synchronized (this) {
             double cutoff = clock.getAsDouble() - window;
             for (Iterator<Map.Entry<String, Unit>> all = pending.entrySet().iterator(); all.hasNext(); ) {
                 Map.Entry<String, Unit> one = all.next();
-                if (one.getValue().since <= cutoff) {
-                    ready.get(one.getValue().arm).add(one.getValue());
-                    sent.add(one.getKey());
-                    all.remove();
+                Unit unit = one.getValue();
+                if (decisionCounts || !unit.switched) {
+                    if (unit.since > cutoff) {
+                        continue;
+                    }
+                    ready.get(unit.arm).add(unit);
                 }
+                sent.add(one.getKey());
+                all.remove();
             }
         }
         int fresh = ready.get(Arm.CANDIDATE).size();
@@ -245,20 +260,37 @@ public final class RolloutReporter {
         payload.put("key", DecisionLogger.fresh());
         payload.put("stage", now);
         for (Arm arm : Arm.values()) {
+            List<Unit> units = ready.get(arm);
             List<Double> totals = new ArrayList<>();
             List<Double> squares = new ArrayList<>();
+            List<Double> products = new ArrayList<>();
             for (String metric : order) {
                 double[] values = ready.get(arm).stream()
                         .mapToDouble(u -> u.totals.getOrDefault(metric, 0.0))
                         .toArray();
                 totals.add(sum(values));
+                if (decisionCounts) {
+                    products.add(sum(units.stream().mapToDouble(
+                            u -> u.decisions * u.totals.getOrDefault(metric, 0.0)).toArray()));
+                }
                 for (int i = 0; i < values.length; i++) {
                     values[i] *= values[i];
                 }
                 squares.add(sum(values));
             }
-            payload.put(
-                    arm.word, Map.of("count", ready.get(arm).size(), "total", totals, "total_squares", squares));
+            Map<String, Object> part = new LinkedHashMap<>();
+            part.put("count", units.size());
+            part.put("total", totals);
+            part.put("total_squares", squares);
+            if (decisionCounts) {
+                part.put("assigned", units.size());
+                part.put("decisions", units.stream().mapToLong(u -> u.decisions).sum());
+                part.put("decision_squares", units.stream().mapToLong(u -> u.decisions * u.decisions).sum());
+                part.put("decision_products", products);
+                part.put("reported", units.stream().filter(u -> !u.switched && !u.incomplete)
+                        .mapToLong(u -> u.reported).sum());
+            }
+            payload.put(arm.word, part);
         }
         return new Batch(fresh, old, Json.write(payload));
     }
@@ -319,7 +351,7 @@ public final class RolloutReporter {
                         break;
                     }
                     fresh = true;
-                    outbox = take(order, now);
+                    outbox = take(order, now, Boolean.TRUE.equals(view.get("decision_counts")));
                     if (outbox == null) {
                         break;
                     }

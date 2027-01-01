@@ -37,9 +37,9 @@ func main() {
 	reporter := must(hindsight.NewRolloutReporter(url, id, metrics, 0, hindsight.ReporterOptions{Key: keys[1]}))
 	said := map[string]any{}
 	if os.Args[1] == "service" {
-		service(router, reporter, url+"/api/rollouts/"+id+"/abort", metrics[0], keys[1], said)
+		service(router, reporter, url+"/api/rollouts/"+id+"/abort", metrics, keys[1], said)
 	} else {
-		watch(router, reporter, said)
+		watch(router, reporter, metrics, said)
 	}
 	router.Close()
 	said["state"], said["share"], said["arm"] = router.State(), router.Share(), router.Route("u1").Arm
@@ -68,13 +68,13 @@ func expose(router *hindsight.Router, reporter *hindsight.RolloutReporter, unit 
 	done(reporter.Expose(unit, route.Arm))
 }
 
-func service(router *hindsight.Router, reporter *hindsight.RolloutReporter, abort, metric, key string, said map[string]any) {
+func service(router *hindsight.Router, reporter *hindsight.RolloutReporter, abort string, metrics []string, key string, said map[string]any) {
 	ctx := context.Background()
 	must(reporter.Flush(ctx))
 	for i := 0; i < 1000; i++ {
 		unit := fmt.Sprint("u", i)
 		expose(router, reporter, unit)
-		done(reporter.Add(unit, map[string]float64{metric: float64(i % 2)}))
+		done(reporter.Add(unit, map[string]float64{metrics[0]: float64(i % 2), metrics[1]: 0}))
 	}
 	sent := must(reporter.Flush(ctx))
 	said["candidate"], said["control"] = sent.SentCandidate, sent.SentControl
@@ -88,11 +88,13 @@ func service(router *hindsight.Router, reporter *hindsight.RolloutReporter, abor
 	router.Look()
 }
 
-func watch(router *hindsight.Router, reporter *hindsight.RolloutReporter, said map[string]any) {
+func watch(router *hindsight.Router, reporter *hindsight.RolloutReporter, metrics []string, said map[string]any) {
 	var sent [][]int
 	for visit := 0; visit < 3; visit++ {
 		for i := 0; i < 2500; i++ {
-			expose(router, reporter, fmt.Sprint("u", i))
+			unit := fmt.Sprint("u", i)
+			expose(router, reporter, unit)
+			done(reporter.Add(unit, map[string]float64{metrics[0]: 0, metrics[1]: 0}))
 		}
 		flushed := must(reporter.Flush(context.Background()))
 		sent = append(sent, []int{flushed.SentCandidate, flushed.SentControl, int(flushed.Stage)})

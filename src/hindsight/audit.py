@@ -10,7 +10,7 @@ import hashlib
 import json
 from typing import Any
 
-from . import aging
+from . import aging, exposure
 from .database import Database, Row, by_seq
 from .rollout import RolloutPlan
 
@@ -179,13 +179,7 @@ class _Rollout:
         if action == "rollout.observed":
             for name in ("candidate", "control"):
                 old, new = last[name], detail[name]
-                last[name] = {
-                    "count": old["count"] + new["count"],
-                    **{
-                        f: [a + b for a, b in zip(old[f], new[f], strict=True)]
-                        for f in ("total", "total_squares")
-                    },
-                }
+                last[name] = exposure.add(old, new)
         elif action == "rollout.advanced":
             self.stages.append({**last, "share": detail["share"]})
         elif action in ENDINGS:

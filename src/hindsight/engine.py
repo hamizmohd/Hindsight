@@ -27,6 +27,7 @@ from .sensitivity import OutcomeHistogram, Sensitivity, analyse
 from .skew import (
     ORDER,
     AmountStress,
+    BinaryExposure,
     Skew,
     Weights,
     busy,
@@ -107,6 +108,9 @@ class Estimates:
     sums: BucketSums | None = None  # internal; never part of a report
     sparse_amounts: tuple[int, ...] = ()
     nominal: tuple[Interval, ...] = ()  # before tail and concentration sensitivity
+    binary_allowance: tuple[float, ...] = ()
+    assignment_size: float = 1.0
+    exposed_propensity: float = 1.0
 
 
 class _RewardModel:
@@ -261,6 +265,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     outcomes = OutcomeHistogram(float(low[primary]), float(high[primary]))
     others = OpinionSums(g)
     preferred = Preferred(k, yes_no, majority.value)
+    exposure = BinaryExposure()
 
     count, weight, weight_sq = np.zeros(g), np.zeros(g), 0.0
     reward, ips_sum, dr_sum = np.zeros((g, m)), np.zeros((g, m)), np.zeros((g, m))
@@ -276,7 +281,9 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
 
     for batch in source.batches():
         rows = np.arange(len(batch.action))
-        w = batch.candidate[rows, batch.action] / batch.propensity
+        chosen = batch.candidate[rows, batch.action]
+        exposure.add(batch.propensity, chosen)
+        w = chosen / batch.propensity
         bucket = _bucket(batch, g)
         q = model.predict(batch, bucket % cfg.folds)
         # Certain decisions had no alternative, so any other choice there is unknowable.
@@ -390,6 +397,10 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
             )
         )
 
+    # Repeated choices by a customer can be one draw. Measure how strongly
+    # their importance weights move together, capped at full dependence.
+    assignment = min(busy_unit, float(skew.weights[0])) if source.clustered else 1.0
+    allowance = exposure.allowance(cfg.effective_alpha, assignment) / n
     mean_w = weight.sum() / n
     w_se = _jackknife(w_loo / n_loo)
     unsupported = np.flatnonzero((taken == 0) & (mass > 0))
@@ -410,6 +421,11 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
             j for j in preferred.sparse(policy.evidence.min_events) if j in amounts
         ),
         nominal=tuple(nominal),
+        binary_allowance=tuple(
+            0.0 if j in amounts else float(high[j] - low[j]) * allowance for j in range(m)
+        ),
+        assignment_size=assignment,
+        exposed_propensity=exposure.propensity,
         sums=BucketSums(count, dr_sum, cell_weight, skew, max_weight),
         segments=groups.results(skew, clustered=source.clustered),
         sensitivity=analyse(

@@ -510,6 +510,7 @@ public final class KitTest {
     }
 
     private static void reports() throws Exception {
+        decisionCounts();
         AtomicInteger fail = new AtomicInteger();
         double[] now = {0};
         Object[] view = {view(0, "b", "a")};
@@ -563,6 +564,28 @@ public final class KitTest {
             fails(ContractError.class, reporter::flush);
             view[0] = Map.of("state", "running");
             fails(ReportError.class, reporter::flush);
+        }
+    }
+
+    private static void decisionCounts() throws Exception {
+        Map<String, Object> view = new HashMap<>(view(0, "a"));
+        view.put("decision_counts", true);
+        try (Fake fake = new Fake(asked -> view)) {
+            RolloutReporter reporter = RolloutReporter.builder(fake.url, "r1", List.of("a"))
+                    .window(Duration.ZERO).build();
+            reporter.expose("x", Arm.CANDIDATE);
+            reporter.add("x", Map.of("a", 1));
+            reporter.expose("x", Arm.CANDIDATE);
+            reporter.add("x", Map.of("a", 2));
+            reporter.expose("y", Arm.CONTROL);
+            reporter.flush();
+            var body = fake.posts(0).get(0).body;
+            same(Map.of("count", 1L, "assigned", 1L, "total", List.of(3L), "total_squares", List.of(9L),
+                        "decisions", 2L, "decision_squares", 4L, "decision_products", List.of(6L), "reported", 2L),
+                    body.get("candidate"), "repeat decisions");
+            Map<?, ?> control = (Map<?, ?>) body.get("control");
+            same(1L, control.get("decisions"), "exposed");
+            same(0L, control.get("reported"), "missing");
         }
     }
 

@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from . import aging, approvals, following, rechecks, signing, slates
+from . import aging, approvals, exposure, following, rechecks, signing, slates
 from .audit import (
     decision_digest,
     finished_event,
@@ -311,6 +311,8 @@ def share_of(row: Row) -> float:
     """The share of users that should meet the new model now."""
     plan = json.loads(row["plan"])
     if row["state"] == "running":
+        if row["decision"] and json.loads(row["decision"]).get("paused"):
+            return 0.0
         return float(plan["stages"][row["stage"]])
     if row["state"] == "completed":
         return 1.0 - plan["holdback"] if row["watching"] else 1.0
@@ -339,6 +341,7 @@ def _view(db: Database, row: Row, history: bool = True) -> dict[str, Any]:
         "plan": plan,
         "metrics": json.loads(row["metrics"]),
         "decision": json.loads(row["decision"]) if row["decision"] else None,
+        "decision_counts": True,
         "traffic_share": share,
         "updated_at": row["updated_at"],
         "simulatable": row["origin"] == "demo" and bool(state == "running" or row["watching"]),
@@ -684,7 +687,7 @@ def _arm(value: Mapping[str, Any], metrics: int, name: str) -> dict[str, Any]:
                 f"{name}: impossible sums. total_squares is the sum of each unit's outcome "
                 "squared, so total squared cannot exceed count times total_squares"
             )
-    return {"count": count, **sums}
+    return {"count": count, **sums, **exposure.validate(value, sums, name)}
 
 
 def _possible(row: Row, increment: Mapping[str, Mapping[str, Any]]) -> None:
@@ -810,9 +813,33 @@ def _judge(
     plan = _parse_plan(json.loads(row["plan"]))
     seen = following.fallbacks(db, row["id"], len(stages) - 1)
     later = [Start(s["number"], s["stage"], *_both(s)) for s in starts]
-    decision = decide(plan, _live(row), [_totals(s) for s in stages], seen, later)
+    factor = json.loads(row["plan"]).get("decisions_per_unit")
+    metrics = _live(row)
+    history = [_totals(s) for s in stages]
+    decision = decide(plan, metrics, history, seen, later, dual=factor != 1)
+    limits = [
+        m.get("min_improvement_per_decision", m["min_improvement"] / (factor or 1))
+        for m in json.loads(row["metrics"])
+    ]
+    decision = exposure.guard(decision, plan, metrics, stages, factor, limits)
+    if factor != 1 and decision.action != Action.ROLLBACK and not decision.paused:
+        original = decide(plan, metrics, history, seen, later)
+        if original.action == Action.ROLLBACK:
+            # Even a signal between the single and joint test cutoffs must stop traffic.
+            decision = replace(
+                decision,
+                action=Action.HOLD,
+                paused=True,
+                reason="Paused: per-user harm signal. Investigate before restarting.",
+            )
     earlier = _last_decision(db, row)
-    if earlier.get("split_mismatch") and decision.action is not Action.ROLLBACK:
+    if earlier.get("paused") and decision.action != Action.ROLLBACK:
+        decision = replace(decision, action=Action.HOLD, paused=True, reason=earlier["reason"])
+    if (
+        earlier.get("split_mismatch")
+        and not decision.paused
+        and decision.action is not Action.ROLLBACK
+    ):
         # Clean data added later would hide the alarm, but the bad units stay in the totals.
         decision = replace(
             decision,
@@ -910,6 +937,13 @@ def _watch(
     totals = [_totals({"share": 0, **p}) for p in periods]
     judged = [aging.Period(t.candidate, t.control) for t in totals]
     health = aging.watch(plan, _live(row), judged, plan.holdback)
+    if health.word != "aged":
+        for name in ARMS:
+            if why := exposure.gap(periods[-1][name]):
+                health = replace(
+                    health, word="mismatch", reason=f"{name}: {why}. Check outcome reporting."
+                )
+                break
     text = canonical(health.to_dict())
     before = json.loads(row["health"])["word"] if row["health"] else None
     if source == "reported":
@@ -941,13 +975,7 @@ def _add_increment(
     current = stages[-1]
     for name in ARMS:
         old, new = current[name], increment[name]
-        current[name] = {
-            "count": old["count"] + new["count"],
-            **{
-                f: [a + b for a, b in zip(old[f], new[f], strict=True)]
-                for f in ("total", "total_squares")
-            },
-        }
+        current[name] = exposure.add(old, new)
     if source == "reported":
         _plausible(row, increment, current)
     detail = {"key": key, "stage": len(stages) - 1, "source": source, **increment}
@@ -1088,6 +1116,8 @@ def simulate_traffic(store: Store, rollout_id: str, effect: str, actor: str) -> 
             _running(row)
         plan = json.loads(row["plan"])
         share = share_of(row)
+        if not share:
+            raise Conflict("Paused rollouts need a new evaluation")
         report = json.loads(
             db.execute(
                 "SELECT report FROM evaluations WHERE id = ?", (row["evaluation_id"],)
@@ -1124,6 +1154,18 @@ def simulate_traffic(store: Store, rollout_id: str, effect: str, actor: str) -> 
                 hits = float(rng.binomial(n, min(max(rate, 0.001), 0.999)))
                 increment[name]["total"].append(hits)
                 increment[name]["total_squares"].append(hits)  # outcomes are 0 or 1
+        # The demo simulates fixed exposure per unit. Carry those counts through
+        # exactly the same reconciliation and audit path as real observations.
+        each = max(1, round(plan.get("decisions_per_unit") or 1))
+        for arm in increment.values():
+            n = arm["count"]
+            arm.update(
+                assigned=n,
+                decisions=n * each,
+                reported=n * each,
+                decision_squares=n * each**2,
+                decision_products=[each * v for v in arm["total"]],
+            )
         save = _watch if row["watching"] else _add_increment
         save(db, row, increment, f"simulated-{uuid.uuid4().hex}", actor, effect)
         return _view(db, _row(db, rollout_id))

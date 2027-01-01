@@ -103,6 +103,7 @@ export function advice(r) {
       ["neutral", "Completed, still being watched"];
   }
   if (r.state !== "running") return null;
+  if (r.decision?.paused) return ["bad", "Paused at zero traffic"];
   if (r.decision?.split_mismatch) return ["bad", "Traffic split is wrong"];
   if (r.fallbacks?.too_high) return ["bad", "The new model cannot be reached"];
   if (r.decision?.waiting) return ["info", "Good results, waiting for the routers"];

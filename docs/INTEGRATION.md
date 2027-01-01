@@ -93,9 +93,12 @@ You must say what you mean; there is no safe guess.
 | Same value reported twice (retries) | Counted once, except with `duplicates="sum"` |
 | Different values | `"error"`, `"first"`, `"last"`, `"max"` or `"sum"` (several purchases) |
 
-`missing="drop"` biases the result if some actions lead to silence more often than others. Outcomes
-must be recorded the same way whatever action was taken. `window=None` removes the time limit; use
-it only when every outcome is already final.
+Export with `missing="drop"` refuses unequal missing fractions across actions, both
+overall and for each metric. This strict completeness check can reject random
+imbalances. Equal fractions still produce a warning because they cannot rule out
+outcome-dependent loss. Prefer `missing="error"` and recover missing records.
+Use `window=None` only when every outcome is already final. Keep a separate
+assignment ledger. Rows deleted before ingestion cannot be reconstructed.
 
 Check `report.orphaned` (outcomes for ids never logged, usually a bug) and
 `report.incomplete_lines`. CSV cannot hold text such as `NA` or an empty string; export says so, and
@@ -218,9 +221,11 @@ server or use a self-hosted runner with a permanent database.
 An approval means "safe enough to start small". Start a rollout from the approved evaluation (web interface or
 `hindsight rollout start <id>`). If any limit is not 0, or the log has no column for users, add `--decisions-per-unit`:
 how many decisions one user will meet inside the reporter's `window`. Limits are per decision and live results are per
-user, so this number converts them. Measure it. Too high makes a tolerated loss larger; too low makes a required gain
-smaller. A project that asks for approvals does not let either happen. It must be from 1 to four times what the log
-shows. Far more yes/no results than it allows are refused. Then let the router send each user to a model. It reads the
+user, so this number converts them. Measure it over the live window. For example, ten decisions
+per month cannot stand in for one per day. The plan accepts 1 to four times the logged mean.
+Hindsight also checks live counts in each arm and stage, and checks per-decision effects
+with customer-level uncertainty when customers repeat. A mismatch or incomplete outcomes
+can pause the rollout at zero candidate share. Abort and restart after correcting the cause. Then let the router send each user to a model. It reads the
 share from Hindsight every 10 seconds, so a rollback reaches your traffic by itself. A user keeps their model, and a
 larger share only moves users from the current model (`control`) to the new one (`candidate`).
 
@@ -368,11 +373,16 @@ reporter = RolloutReporter(
 )
 reporter.flush()  # once at start
 
-reporter.expose(user.id, arm)  # EVERY routed user, also those who then do nothing
-reporter.add(user.id, {"converted": 1})  # zero or more times
+reporter.expose(user.id, arm)  # once per counted decision, before invoking the model
+reporter.add(user.id, {"converted": 1, "complained": 0})  # once when final
 reporter.flush()  # every few minutes; safe to repeat after errors
 ```
 
+- When `decision_counts` is true, send every metric together exactly once per
+  exposure, including explicit zeros for known non-events. Persist assignments
+  before executing the model. Reconcile them with final outcomes by decision ID
+  upstream. A lost result and a duplicate can cancel in counts. A crash must
+  be recorded by an independent observer, never inferred to be a success.
 - `flush` raises `ReportError` when the server is unreachable. Call it again: the
   same numbers go with the same key, so nothing is lost and nothing counts twice. Only when the
   rollout has ended or moved to its next step are those numbers dropped, which the result reports.
@@ -388,10 +398,21 @@ reporter.flush()  # every few minutes; safe to repeat after errors
 
 ```json
 {"key": "2026-12-28-14h", "stage": 0,
- "candidate": {"count": 210, "total": [44, 3], "total_squares": [44, 3]},
- "control": {"count": 1890, "total": [380, 41], "total_squares": [380, 41]}}
+ "candidate": {"count": 210, "total": [44, 3], "total_squares": [44, 3],
+   "assigned": 210, "decisions": 210, "reported": 210,
+   "decision_squares": 210, "decision_products": [44, 3]},
+ "control": {"count": 1890, "total": [380, 41], "total_squares": [380, 41],
+   "assigned": 1890, "decisions": 1890, "reported": 1890,
+   "decision_squares": 1890, "decision_products": [380, 41]}}
 ```
 
+- Count independently assigned users in `assigned` and represented users in
+  `count`. For each user let D be exposures and Y the user's metric total.
+  `decisions` sums D, `decision_squares` sums D squared and `decision_products`
+  sums D times Y for each metric. `reported` counts complete outcomes.
+  This example has one decision per person. Reports without these fields can
+  trigger a rollback but cannot authorize more traffic. Upgrade reporters
+  before starting a rollout and re-evaluate older approvals.
 - **`total` has no names.** Its numbers follow the order of `metrics` in `hindsight rollout status <id> --json`. If
   complaints stand where conversions belong, a harmful model can complete its rollout, and Hindsight cannot see it.
   Compare the rates on the rollout page with your own after the first report.

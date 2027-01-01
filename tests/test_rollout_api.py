@@ -39,7 +39,7 @@ def approved(
         }
         for n, role, direction, limit, mean in METRICS
     ]
-    report = {"verdict": verdict, "name": name, "metrics": metrics, "approval_screen": 2}
+    report = {"verdict": verdict, "name": name, "metrics": metrics, "approval_screen": 3}
     report["policy"] = {"columns": {"cluster": cluster}}
     report["diagnostics"] = {"decisions": 5000, "independent_units": 1000}
     # This run looks like one of a server, which would hold it. Otherwise a real one closes it.
@@ -61,9 +61,22 @@ def approved(
     return run
 
 
+def once(n, hits):
+    return {
+        "count": n,
+        "total": hits,
+        "total_squares": hits,
+        "assigned": n,
+        "decisions": n,
+        "reported": n,
+        "decision_squares": n,
+        "decision_products": hits,
+    }
+
+
 def arm(count, converted=0.2, complained=0.03):
     hits = [round(count * converted), round(count * complained)]
-    return {"count": count, "total": hits, "total_squares": hits}
+    return once(count, hits)
 
 
 def observation(key, candidate=None, control=None):
@@ -322,10 +335,7 @@ def test_decisions_match_decide_on_hand_computed_totals(app):
         return StageTotals(share, *arms)
 
     def post(key, candidate, control):
-        arms = [
-            {"count": n, "total": [a, b], "total_squares": [a, b]}
-            for n, a, b in (candidate, control)
-        ]
+        arms = [once(n, [a, b]) for n, a, b in (candidate, control)]
         body = observation(key, *arms)
         return client.post(f"{url}/observations", json=body).json()
 
@@ -421,9 +431,7 @@ def test_the_order_of_live_totals_is_explained(app, capsys):
     assert "order of the metrics" in " ".join(capsys.readouterr().out.split())
 
     def arm_of(count, converted, complained):  # the names are true, their order is not
-        return {"count": count, "total": [complained, converted]} | {
-            "total_squares": [complained, converted]
-        }
+        return once(count, [complained, converted])
 
     rollout = service.start_rollout(store, approved(store), PLAN, "cli")["id"]
     for step in range(2):  # fewer conversions and twice the complaints: 17% and 4%, not 20% and 2%

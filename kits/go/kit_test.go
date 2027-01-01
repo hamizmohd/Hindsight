@@ -517,6 +517,31 @@ func described(stage int, metrics ...string) map[string]any {
 	return map[string]any{"state": "running", "stage": stage, "traffic_share": 0.5, "metrics": names}
 }
 
+func TestReporterDecisionCounts(t *testing.T) {
+	view := described(0, "a")
+	view["decision_counts"] = true
+	f := serve(t, func(a asked) any { return view })
+	r := good(NewRolloutReporter(f.URL, "r1", []string{"a"}, 0, ReporterOptions{}))(t)
+	for _, err := range []error{
+		r.Expose("x", Candidate), r.Add("x", map[string]float64{"a": 1}),
+		r.Expose("x", Candidate), r.Add("x", map[string]float64{"a": 2}),
+		r.Expose("y", Control),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	good(r.Flush(context.Background()))(t)
+	body := f.posts()[0].body
+	same(t, map[string]any{
+		"count": 1.0, "assigned": 1.0, "total": []any{3.0}, "total_squares": []any{9.0},
+		"decisions": 2.0, "decision_squares": 4.0, "decision_products": []any{6.0}, "reported": 2.0,
+	}, body["candidate"], "repeat decisions")
+	control := body["control"].(map[string]any)
+	same(t, 1.0, control["decisions"], "exposed")
+	same(t, 0.0, control["reported"], "missing")
+}
+
 func TestReporterSendsEachUnitOnce(t *testing.T) {
 	ctx, at, view := context.Background(), 0.0, any(described(0, "b", "a"))
 	var fail atomic.Int64

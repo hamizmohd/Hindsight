@@ -412,6 +412,11 @@ Number = Annotated[float, Field(strict=True)]  # JSON numbers only, not "1" or t
 
 
 class Arm(_Body):
+    assigned: int | None = Field(None, strict=True)
+    decisions: int | None = Field(None, strict=True)
+    reported: int | None = Field(None, strict=True)
+    decision_squares: int | None = Field(None, strict=True)
+    decision_products: list[Number] | None = Field(None, max_length=20)
     count: int = Field(strict=True, ge=0, description="New units, such as users, since the last")
     total: list[Number] = Field(
         max_length=20,
