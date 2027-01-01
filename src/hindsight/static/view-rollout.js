@@ -150,6 +150,10 @@ function story(r, canConfirm) {
     return [plain(r.decision?.reason ?? "Every requirement held on live traffic."),
       el("p", {}, "Your router can send everyone to the new model.")];
   }
+  if (r.decision?.paused) {
+    return [r.decision.reason, el("p", {}, "Verify that your router sends no candidate traffic. Abort this rollout before starting a new evaluation.")];
+  }
+  if (r.decision?.reason?.includes("per-decision evidence")) return [r.decision.reason];
   if (r.fallbacks.too_high && !r.decision?.split_mismatch) {
     return [`${fallbacks(r)[1]} Live results cannot show how good the new model is, so the rollout does not go on.`,
       el("p", {}, el("strong", {}, "Next: "), `check that the new model runs and that your router can reach it. The rollout can go on once at most ${percent(r.fallbacks.limit)} ` +
@@ -322,7 +326,7 @@ function since(r) {
 }
 
 function simulation(ctx, r, controls) {
-  if (!r.simulatable || !(r.state === "running" || r.watching) || !ctx.can("submitter")) return null;
+  if (r.decision?.paused || !r.simulatable || !(r.state === "running" || r.watching) || !ctx.can("submitter")) return null;
   const simulate = (effect, label) =>
     control(`simulate-${effect}`, label, "small", (node) => controls.send(node, "simulate", { effect }));
   return section("Simulated traffic", "This rollout comes from a demo, so you can invent its live results.",

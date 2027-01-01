@@ -12,7 +12,7 @@ for (let i = 0; i < 1000; i++) {
   if (!counts) throw new Error("not counted");
   arms[arm]++;
   reporter.expose(`u${i}`, arm);
-  reporter.add(`u${i}`, { [metric]: i % 2 });
+  reporter.add(`u${i}`, { [metric]: i % 2, [other]: 0 });
 }
 const sent = await reporter.flush();
 await router.look();

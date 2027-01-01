@@ -24,9 +24,11 @@ type ReporterOptions struct {
 }
 
 type unit struct {
-	arm    Arm
-	since  float64
-	totals map[string]float64
+	arm                  Arm
+	since                float64
+	totals               map[string]float64
+	decisions, reported  int64
+	switched, incomplete bool
 }
 
 type batch struct {
@@ -107,7 +109,7 @@ func (r *RolloutReporter) Ignored() int64 {
 	return r.ignored
 }
 
-// Expose is for every routed unit, also those who then do nothing. They count as zero.
+// Expose registers every routed decision, including repeated users.
 func (r *RolloutReporter) Expose(unitID string, arm Arm) error {
 	if arm != Candidate && arm != Control {
 		return wrong("arm must be Candidate or Control")
@@ -122,16 +124,18 @@ func (r *RolloutReporter) Expose(unitID string, arm Arm) error {
 	case r.sent[unitID]:
 		r.ignored++
 	case u == nil:
-		r.pending[unitID] = &unit{arm, r.clock(), map[string]float64{}}
-	case u.arm != arm: // saw both models, so it belongs to neither
-		delete(r.pending, unitID)
-		r.sent[unitID] = true
-		r.ignored++
+		r.pending[unitID] = &unit{arm: arm, since: r.clock(), totals: map[string]float64{}, decisions: 1}
+	default:
+		u.decisions++
+		if u.arm != arm {
+			u.switched = true
+			r.ignored++
+		}
 	}
 	return nil
 }
 
-// Add adds to an exposed unit's totals.
+// Add supplies every metric once for one exposed decision, including known zeros.
 func (r *RolloutReporter) Add(unitID string, outcomes map[string]float64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -154,18 +158,24 @@ func (r *RolloutReporter) Add(unitID string, outcomes map[string]float64) error 
 	for name, value := range outcomes {
 		u.totals[name] += value
 	}
+	if len(outcomes) != len(r.metrics) || u.reported >= u.decisions {
+		u.incomplete = true
+	} else {
+		u.reported++
+	}
 	return nil
 }
 
 // view is what the server says about a rollout.
 type view struct {
-	State       State           `json:"state"`
-	Stage       *int64          `json:"stage"`
-	Share       *float64        `json:"traffic_share"`
-	ReportStage json.RawMessage `json:"report_stage"`
-	Watching    bool            `json:"watching"`
-	Period      *int64          `json:"period"`
-	Metrics     []struct {
+	DecisionCounts bool            `json:"decision_counts"`
+	State          State           `json:"state"`
+	Stage          *int64          `json:"stage"`
+	Share          *float64        `json:"traffic_share"`
+	ReportStage    json.RawMessage `json:"report_stage"`
+	Watching       bool            `json:"watching"`
+	Period         *int64          `json:"period"`
+	Metrics        []struct {
 		Name string `json:"name"`
 	} `json:"metrics"`
 	Decision *struct {
@@ -226,21 +236,33 @@ func (t *total) add(v float64) {
 }
 
 type part struct {
+	*coverage
 	Count   int       `json:"count"`
 	Total   []float64 `json:"total"`
 	Squares []float64 `json:"total_squares"`
 }
 
-func (r *RolloutReporter) take(order []string, stage int64) *batch {
+type coverage struct {
+	Assigned         int       `json:"assigned"`
+	Decisions        int64     `json:"decisions"`
+	Reported         int64     `json:"reported"`
+	DecisionSquares  int64     `json:"decision_squares"`
+	DecisionProducts []float64 `json:"decision_products"`
+}
+
+func (r *RolloutReporter) take(order []string, stage int64, decisionCounts bool) *batch {
 	ready := map[Arm][]*unit{}
 	r.mu.Lock()
 	cutoff := r.clock() - r.window
 	for unitID, u := range r.pending {
-		if u.since <= cutoff {
+		if decisionCounts || !u.switched {
+			if u.since > cutoff {
+				continue
+			}
 			ready[u.arm] = append(ready[u.arm], u)
-			delete(r.pending, unitID)
-			r.sent[unitID] = true
 		}
+		delete(r.pending, unitID)
+		r.sent[unitID] = true
 	}
 	r.mu.Unlock()
 	if len(ready) == 0 {
@@ -249,11 +271,27 @@ func (r *RolloutReporter) take(order []string, stage int64) *batch {
 	parts := map[Arm]part{}
 	for _, arm := range []Arm{Candidate, Control} {
 		p := part{Count: len(ready[arm])}
+		if decisionCounts {
+			p.coverage = &coverage{Assigned: p.Count}
+			for _, u := range ready[arm] {
+				p.Decisions += u.decisions
+				p.DecisionSquares += u.decisions * u.decisions
+				if !u.switched && !u.incomplete {
+					p.Reported += u.reported
+				}
+			}
+		}
 		for _, metric := range order {
-			var sum, squares total
+			var sum, squares, products total
 			for _, u := range ready[arm] {
 				sum.add(u.totals[metric])
 				squares.add(u.totals[metric] * u.totals[metric])
+				if decisionCounts {
+					products.add(float64(u.decisions) * u.totals[metric])
+				}
+			}
+			if decisionCounts {
+				p.DecisionProducts = append(p.DecisionProducts, products.sum+products.lost)
 			}
 			p.Total = append(p.Total, sum.sum+sum.lost)
 			p.Squares = append(p.Squares, squares.sum+squares.lost)
@@ -326,7 +364,7 @@ func (r *RolloutReporter) Flush(ctx context.Context) (Flushed, error) {
 				break
 			}
 			taken = true
-			if r.outbox = r.take(order, stage); r.outbox == nil {
+			if r.outbox = r.take(order, stage, v.DecisionCounts); r.outbox == nil {
 				break
 			}
 		}

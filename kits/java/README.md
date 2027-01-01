@@ -53,3 +53,9 @@ A user meets the same model in every kit. `kits/cases` holds the cases that each
 javac -encoding UTF-8 -d out $(find src -name "*.java")
 java -cp out io.github.hamizmohd.hindsight.KitTest ../cases
 ```
+
+For servers advertising `decision_counts`, record every counted exposure
+before executing the model. Send one complete result for each, including
+known zeros for every metric. Reconcile against durable assignments before
+flushing. Missing results can pause traffic. See the
+[reporting contract](../../docs/INTEGRATION.md#6-roll-out-gradually).

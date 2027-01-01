@@ -150,6 +150,25 @@ test("the reporter sends each unit once, also after a lost answer", async (t) =>
   await assert.rejects(reporter.flush(), ContractError);
 });
 
+test("decision counts keep missing outcomes visible", async (t) => {
+  const view = { decision_counts: true, state: "running", stage: 0, traffic_share: 0.5, metrics: [{ name: "a" }] };
+  const { url, asked } = await serve(t, () => view);
+  const reporter = new RolloutReporter(url, "r1", ["a"], { window: 0 });
+  reporter.expose("x", "candidate");
+  reporter.add("x", { a: 1 });
+  reporter.expose("x", "candidate");
+  reporter.add("x", { a: 2 });
+  reporter.expose("y", "control");
+  await reporter.flush();
+  const body = asked.find((a) => a.method === "POST").body;
+  assert.deepEqual(body.candidate, {
+    count: 1, assigned: 1, total: [3], total_squares: [9],
+    decisions: 2, decision_squares: 4, decision_products: [6], reported: 2,
+  });
+  assert.equal(body.control.decisions, 1);
+  assert.equal(body.control.reported, 0);
+});
+
 test("a refused report does not hold up the next one", async (t) => {
   const refused = [422];
   const view = { state: "running", stage: 0, traffic_share: 0.5, metrics: [{ name: "a" }] };

@@ -126,6 +126,51 @@ class AmountStress:
         return max(span, math.exp(log_size))
 
 
+class BinaryExposure:
+    """Stress rare failures or successes wherever the candidate changes action.
+
+    In a two-action log even rows where the new action was NOT taken tell us
+    its propensity. For more actions we only know the total for all alternatives.
+    A high ratio for that total implies at least one ratio that high.
+    """
+
+    def __init__(self) -> None:
+        # Group changes by powers of two of the excess propensity ratio.
+        self.mass = np.zeros(64)
+        self.peak = np.zeros(64)
+        self.propensity = 1.0
+
+    def add(self, logged: Float, candidate: Float) -> None:
+        gain = candidate - logged
+        chance = np.where(gain >= 0, logged, 1 - logged)
+        shifted = np.abs(gain)
+        # Certain actions are also checked by the ordinary unsupported-mass rule.
+        ratio = shifted / np.maximum(chance, 1e-18)
+        bins = np.maximum(np.frexp(ratio)[1], 0)
+        self.mass += np.bincount(bins, shifted, minlength=len(self.mass))
+        highest = int(np.argmax(ratio))
+        if ratio[highest] > self.peak.max():
+            self.propensity = float(chance[highest])
+        np.maximum.at(self.peak, bins, ratio)
+
+    def allowance(self, alpha: float, cluster_size: float) -> float:
+        """How much gain could a handful of missed adverse results remove?
+
+        Allocate -log(alpha) hypothetical observations to the highest ratios
+        first. No context can lose more than its entire shifted probability
+        mass. The peak within each bin errs on the conservative side.
+        """
+        remaining = missed(alpha) * cluster_size
+        total = 0.0
+        for j in np.flatnonzero(self.peak)[::-1]:
+            lost = min(float(self.mass[j]), remaining * float(self.peak[j]))
+            total += lost
+            remaining -= lost / float(self.peak[j])
+            if remaining <= 0:
+                break
+        return total
+
+
 def busy(count: Float) -> float:
     """How many decisions the user behind an average decision has, from the decisions per bucket.
 

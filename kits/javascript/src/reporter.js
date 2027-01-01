@@ -30,21 +30,23 @@ export class RolloutReporter {
     this.#clock = clock ?? (() => performance.now() / 1000);
   }
 
-  /** Call for every routed unit, also those who then do nothing. They count as zero. */
+  /** Call before every routed decision, including repeated users. */
   expose(unitId, arm) {
     if (arm !== "candidate" && arm !== "control") throw new ContractError("arm must be 'candidate' or 'control'");
     text(unitId, "unitId");
     const unit = this.#pending.get(unitId);
     if (this.#sent.has(unitId)) this.ignored++;
-    else if (!unit) this.#pending.set(unitId, { arm, since: this.#clock(), totals: new Map() });
-    else if (unit.arm !== arm) { // saw both models, so it belongs to neither
-      this.#pending.delete(unitId);
-      this.#sent.add(unitId);
-      this.ignored++;
+    else if (!unit) this.#pending.set(unitId, { arm, since: this.#clock(), totals: new Map(), decisions: 1, reported: 0 });
+    else {
+      unit.decisions++;
+      if (unit.arm !== arm) {
+        unit.switched = true;
+        this.ignored++;
+      }
     }
   }
 
-  /** Add to an exposed unit's totals. */
+  /** Add every metric once for one exposed decision, including known zeros. */
   add(unitId, outcomes) {
     const given = Object.entries(outcomes), unknown = given.map(([k]) => k).filter((k) => !this.metrics.includes(k));
     if (unknown.length) throw new ContractError(`Unknown metrics: ${unknown.join(", ")}`);
@@ -53,6 +55,8 @@ export class RolloutReporter {
     if (!unit) return void this.ignored++;
     if (sums.some(([, v]) => Math.abs(v) > LARGEST)) throw new ContractError(`A unit's total may be at most ${LARGEST}`);
     for (const [k, v] of sums) unit.totals.set(k, v);
+    if (given.length !== this.metrics.length || unit.reported >= unit.decisions) unit.incomplete = true;
+    else unit.reported++;
   }
 
   #discard() {
@@ -71,19 +75,30 @@ export class RolloutReporter {
     this.#period = view.period;
   }
 
-  #take(order, stage) {
-    const cutoff = this.#clock() - this.window, ready = [...this.#pending].filter(([, u]) => u.since <= cutoff);
-    if (!ready.length) return null;
-    for (const [unitId] of ready) {
+  #take(order, stage, decisionCounts) {
+    const cutoff = this.#clock() - this.window, ready = [];
+    for (const [unitId, unit] of this.#pending) {
+      if (decisionCounts || !unit.switched) {
+        if (unit.since > cutoff) continue;
+        ready.push(unit);
+      }
       this.#pending.delete(unitId);
       this.#sent.add(unitId);
     }
+    if (!ready.length) return null;
     const counts = {}, payload = { key: randomUUID().replaceAll("-", ""), stage };
     for (const arm of ["candidate", "control"]) {
-      const units = ready.filter(([, u]) => u.arm === arm).map(([, u]) => u);
+      const units = ready.filter((u) => u.arm === arm);
       const values = order.map((m) => units.map((u) => u.totals.get(m) ?? 0));
       counts[arm] = units.length;
       payload[arm] = { count: units.length, total: values.map(sum), total_squares: values.map((v) => sum(v.map((x) => x * x))) };
+      if (decisionCounts) Object.assign(payload[arm], {
+        assigned: units.length,
+        decisions: sum(units.map((u) => u.decisions)),
+        decision_squares: sum(units.map((u) => u.decisions ** 2)),
+        decision_products: values.map((v) => sum(v.map((x, i) => x * units[i].decisions))),
+        reported: sum(units.map((u) => u.incomplete || u.switched ? 0 : u.reported)),
+      });
     }
     return { ...counts, body: JSON.stringify(payload) }; // kept as text, so a retry can never count twice
   }
@@ -115,7 +130,7 @@ export class RolloutReporter {
       if (!this.#outbox) {
         if (fresh) break;
         fresh = true;
-        this.#outbox = this.#take(order, stage);
+        this.#outbox = this.#take(order, stage, view.decision_counts === true);
         if (!this.#outbox) break;
       }
       try {

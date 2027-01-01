@@ -137,7 +137,7 @@ v1 databases must open and migrate (`PRAGMA user_version`).
 | GET /api/evaluations/{id}/report.md, report.html | viewer | downloadable, self-contained, everything escaped |
 | POST /api/rollouts | submitter | `{"evaluation_id","plan":{...}?}`; only an approved evaluation, one rollout each; else 409. `plan.decisions_per_unit` is required when the policy has a limit other than 0, or a yes/no metric while the log has no column for users |
 | GET /api/rollouts?project=&limit=&offset= (without `history`), GET /api/rollouts/{id} | viewer | shape below |
-| POST /api/rollouts/{id}/observations | submitter | `{"key","stage"?,"candidate":{"count","total":[],"total_squares":[]},"control":{...}}`: an increment for the current stage. `key` makes retries safe; an optional `stage` refuses data gathered for a stage that has ended |
+| POST /api/rollouts/{id}/observations | submitter | `{"key","stage"?,"candidate":{"count","total":[],"total_squares":[],"assigned","decisions","reported","decision_squares","decision_products":[]},"control":{...}}`: an increment for the current stage. `key` makes retries safe; an optional `stage` refuses data gathered for a stage that has ended |
 | POST /api/rollouts/{id}/advance | submitter | 409 unless the latest decision is `advance` |
 | POST /api/rollouts/{id}/abort | submitter | `{"reason"}` |
 | GET /api/models/{project}?name= | viewer | every evaluation, rollout, change of rules and event of one model |

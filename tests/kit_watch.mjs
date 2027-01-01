@@ -10,6 +10,7 @@ for (let visit = 0; visit < 3; visit++) {
     const { arm, counts } = router.route(`u${i}`);
     if (!counts) throw new Error("not counted");
     reporter.expose(`u${i}`, arm);
+    reporter.add(`u${i}`, { [metric]: 0, [other]: 0 });
   }
   const { sentCandidate, sentControl, stage } = await reporter.flush();
   sent.push([sentCandidate, sentControl, stage]);

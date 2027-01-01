@@ -226,6 +226,7 @@ def test_a_python_service_counts_people_once_in_every_period(store, tmp_path):
                     route = router.route(p)
                     assert route.counts
                     reporter.expose(p, route.arm)
+                    reporter.add(p, dict.fromkeys(metrics, 0))
                 done = reporter.flush()
                 sent.append((done.sent_candidate, done.sent_control))
                 assert done.stage == 1

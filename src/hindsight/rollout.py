@@ -259,10 +259,12 @@ class Decision:
     stage: int  # index into plan.stages, from 0
     metrics: tuple[MetricStatus, ...]
     split_mismatch: bool = False
+    paused: bool = False
     waiting: str | None = None  # since when it holds only until the routers have reported
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **({"paused": True} if self.paused else {}),
             **({"waiting": self.waiting} if self.waiting else {}),
             "action": self.action.value,
             "reason": self.reason,
@@ -577,6 +579,8 @@ def decide(
     history: Sequence[StageTotals],
     fallbacks: Fallbacks | None = None,  # None: no router can tell
     starts: Sequence[Start] = (),
+    *,
+    dual: bool = False,
 ) -> Decision:
     """Judge the rollout from everything seen so far. Safe to call after every observation."""
     check_metrics(metrics)
@@ -593,7 +597,13 @@ def decide(
     counts, totals, squares = _per_stage(history, len(metrics))
     stage = len(history) - 1
     statuses = judge_metrics(
-        metrics, counts, totals, squares, _tuning(plan), plan.alpha, whole_alpha(plan.alpha)
+        metrics,
+        counts,
+        totals,
+        squares,
+        _tuning(plan),
+        plan.alpha,
+        whole_alpha(plan.alpha) / (2 if dual else 1),
     )
     windows = []
     for start in starts:

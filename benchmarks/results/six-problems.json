@@ -1,0 +1,298 @@
+{
+ "script": "six_problems.py",
+ "version": "2.10.2",
+ "code": "35332a7ad4c3",
+ "seed": 85319462,
+ "offline": 256,
+ "live": 128,
+ "numpy": "2.6.0",
+ "generator": "dc58bb8106f54e6da98165a9ae7b5ed128208903d426e570e12dca9370ffe943",
+ "legacy_version": "2.10.2",
+ "legacy_code": "265357ecc9e3",
+ "legacy": false,
+ "provenance": "Synthetic AI-assisted validation",
+ "results": {
+  "1 renewal": {
+   "effect": -0.001274,
+   "limit": -0.001274,
+   "counts": {
+    "insufficient_evidence": 256
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.01478
+   ],
+   "legacy_counts": {
+    "approve": 61,
+    "insufficient_evidence": 195
+   }
+  },
+  "2 rare action": {
+   "effect": -0.00297404,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 256
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.01478
+   ],
+   "legacy_counts": {
+    "insufficient_evidence": 224,
+    "approve": 32
+   }
+  },
+  "3 five customers": {
+   "effect": -0.00466875,
+   "limit": -0.00466875,
+   "counts": {
+    "insufficient_evidence": 256
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.01478
+   ],
+   "legacy_counts": {
+    "insufficient_evidence": 200,
+    "approve": 56
+   }
+  },
+  "1 sparse safe": {
+   "effect": 0.0,
+   "limit": -0.001274,
+   "counts": {
+    "insufficient_evidence": 256
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.01478
+   ],
+   "legacy_counts": {
+    "insufficient_evidence": 46,
+    "approve": 210
+   }
+  },
+  "2 sparse safe": {
+   "effect": 0.0,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 256
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.01478
+   ],
+   "legacy_counts": {
+    "insufficient_evidence": 230,
+    "approve": 26
+   }
+  },
+  "3 sparse safe": {
+   "effect": 0.0,
+   "limit": -0.00466875,
+   "counts": {
+    "insufficient_evidence": 256
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.01478
+   ],
+   "legacy_counts": {
+    "approve": 256
+   }
+  },
+  "ordinary benefit": {
+   "effect": 0.02,
+   "limit": 0.0,
+   "counts": {
+    "approve": 254,
+    "insufficient_evidence": 2
+   },
+   "target": "approve",
+   "wilson95": [
+    0.97197,
+    0.99785
+   ],
+   "legacy_counts": {
+    "approve": 254,
+    "insufficient_evidence": 2
+   }
+  },
+  "clustered benefit": {
+   "effect": 0.03,
+   "limit": 0.0,
+   "counts": {
+    "insufficient_evidence": 74,
+    "approve": 182
+   },
+   "target": "approve",
+   "wilson95": [
+    0.65261,
+    0.76303
+   ],
+   "legacy_counts": {
+    "approve": 255,
+    "insufficient_evidence": 1
+   }
+  },
+  "4 heavy harm": {
+   "effect": -0.026,
+   "limit": -0.01,
+   "counts": {
+    "rollback": 128
+   },
+   "target": "rollback",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "legacy_counts": {
+    "hold": 102,
+    "rollback": 26
+   }
+  },
+  "4 heavy benefit": {
+   "effect": 0.026,
+   "limit": -0.01,
+   "counts": {
+    "complete": 127,
+    "hold": 1
+   },
+   "target": "complete",
+   "wilson95": [
+    0.95707,
+    0.99862
+   ],
+   "legacy_counts": {
+    "complete": 127,
+    "hold": 1
+   }
+  },
+  "4 equal harm": {
+   "effect": -0.026,
+   "limit": -0.01,
+   "counts": {
+    "rollback": 128
+   },
+   "target": "rollback",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "legacy_counts": {
+    "rollback": 128
+   }
+  },
+  "4 equal benefit": {
+   "effect": 0.026,
+   "limit": -0.01,
+   "counts": {
+    "complete": 128
+   },
+   "target": "complete",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "legacy_counts": {
+    "complete": 128
+   }
+  },
+  "5 wrong factor": {
+   "effect": -0.05,
+   "limit": -0.01,
+   "counts": {
+    "hold": 128
+   },
+   "target": "rollback",
+   "wilson95": [
+    0.0,
+    0.02914
+   ],
+   "legacy_counts": {
+    "complete": 128
+   }
+  },
+  "5 correct factor": {
+   "effect": -0.05,
+   "limit": -0.01,
+   "counts": {
+    "rollback": 128
+   },
+   "target": "rollback",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "legacy_counts": {
+    "rollback": 128
+   }
+  },
+  "5 benefit": {
+   "effect": 0.05,
+   "limit": -0.01,
+   "counts": {
+    "complete": 128
+   },
+   "target": "complete",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "legacy_counts": {
+    "complete": 128
+   }
+  },
+  "6 missing": {
+   "effect": -0.03,
+   "limit": -0.01,
+   "counts": {
+    "hold": 128
+   },
+   "target": "rollback",
+   "wilson95": [
+    0.0,
+    0.02914
+   ],
+   "legacy_counts": {
+    "complete": 128
+   }
+  },
+  "6 reported": {
+   "effect": -0.03,
+   "limit": -0.01,
+   "counts": {
+    "rollback": 128
+   },
+   "target": "rollback",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "legacy_counts": {
+    "rollback": 128
+   }
+  },
+  "6 safe": {
+   "effect": -0.0,
+   "limit": -0.01,
+   "counts": {
+    "complete": 128
+   },
+   "target": "complete",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "legacy_counts": {
+    "complete": 128
+   }
+  }
+ }
+}

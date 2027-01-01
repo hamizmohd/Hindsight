@@ -63,7 +63,7 @@ public final class KitRuns {
                 throw new IllegalStateException("not counted");
             }
             reporter.expose("u" + i, route.arm());
-            reporter.add("u" + i, Map.of(metric, i % 2));
+            reporter.add("u" + i, Map.of(metric, i % 2, other, 0));
         }
         RolloutReporter.Flushed sent = reporter.flush();
         router.look();
@@ -100,6 +100,7 @@ public final class KitRuns {
                     throw new IllegalStateException("not counted");
                 }
                 reporter.expose("u" + i, route.arm());
+                reporter.add("u" + i, Map.of(metric, 0, other, 0));
             }
             RolloutReporter.Flushed done = reporter.flush();
             sent.append(visit == 0 ? "" : ", ")

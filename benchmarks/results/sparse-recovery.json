@@ -1,0 +1,42 @@
+{
+ "script": "sparse_recovery.py",
+ "version": "2.10.2",
+ "code": "35332a7ad4c3",
+ "trials": 16,
+ "alpha": 0.05,
+ "provenance": "Synthetic power controls",
+ "results": {
+  "renewal": {
+   "units": 400000,
+   "seed": 171000000,
+   "limit": -0.001274,
+   "counts": {
+    "approve": 16
+   }
+  },
+  "rare action": {
+   "units": 1000000,
+   "seed": 171001000,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 16
+   }
+  },
+  "customers": {
+   "units": 4000,
+   "seed": 171002000,
+   "limit": -0.00466875,
+   "counts": {
+    "approve": 16
+   }
+  },
+  "rare action follow-up": {
+   "units": 2000000,
+   "seed": 171003000,
+   "limit": -0.00297404,
+   "counts": {
+    "approve": 16
+   }
+  }
+ }
+}

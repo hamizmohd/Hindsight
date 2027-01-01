@@ -19,6 +19,8 @@ function urgent(rollouts, waiting, series, canConfirm) {
         canConfirm ? "Open and confirm" : "View rollout"]);
     } else if (r.state === "aborted" && open) {
       found.push([0, r, open[0], "Stop not confirmed", open[1], "Open"]);
+    } else if (r.state === "running" && r.decision?.paused) {
+      found.push([0, r, ...advice(r), r.decision.reason, "Review"]);
     } else if (r.state === "running" && r.decision?.split_mismatch) {
       found.push([1, r, "bad", "Traffic split is wrong", "The comparison cannot be trusted until this is fixed.", "Look into it"]);
     } else if (r.fallbacks?.too_high) {

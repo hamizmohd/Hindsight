@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Check binary outcomes for missed adverse results under sparse action
+  support and repeated customer assignments. Re-evaluate older approvals
+  before starting a new rollout.
+- Require assignment and decision counts to increase live traffic.
+  Reconcile outcomes, compare live and planned exposure, and check
+  per-decision harm with customer-level uncertainty alongside user totals.
+  Upgrade all reporters before starting a rollout. Incomplete reporting
+  pauses candidate traffic. See the [integration guide](docs/INTEGRATION.md).
+- Refuse differential missingness when dropping incomplete SDK records.
+
 - Reject blank customer columns and ambiguous segment labels. Check stored
   approvals for blank customer columns and ambiguous crossed groups before rollout.
 - Explain failed checks in each stratum and replication half. Check quota

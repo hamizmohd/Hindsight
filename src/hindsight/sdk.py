@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -388,9 +389,10 @@ class DecisionLogger:
         window: seconds an outcome has to arrive. Younger decisions are left out, even if they
             already have an outcome (keeping only the quick ones would flatter the result), and
             outcomes arriving later than this are ignored. None means no time limit.
-        missing: what to do when a mature decision lacks a metric. "error" refuses; "drop" leaves
-            the decision out (biased if silence is related to the action); a mapping such as
-            {"converted": 0} fills the value in (right when silence means it did not happen).
+        missing: "error" refuses a missing metric. "drop" omits incomplete mature decisions
+            only when every action has the same fraction missing, overall and by metric.
+            Equal rates can still hide selective losses. Fill with e.g. {"converted": 0}
+            only when silence means the event did not happen.
         duplicates: several values for one decision and metric. Identical values count once except
             with "sum"; "error" refuses conflicting ones.
         """
@@ -458,6 +460,7 @@ class DecisionLogger:
         rows: list[dict[str, Any]] = []
         outcomes: list[list[float]] = []
         filled = dict.fromkeys(names, 0)
+        absent: dict[str, Counter[str]] = {}
         dropped = extra = 0
         for decision in mature:
             values: list[float] = []
@@ -471,11 +474,11 @@ class DecisionLogger:
                     used_fill.append(metric)
                     values.append(fill[metric])
                 elif missing == "drop":
-                    break
+                    absent.setdefault(metric, Counter())[decision["action"]] += 1
                 else:
                     raise ContractError(
                         f"Decision {decision['id']!r} has no '{metric}' outcome. Wait for it, set "
-                        "a longer window, or choose missing='drop' or a fill value."
+                        "a longer window, or supply a fill value if silence has a known meaning."
                     )
             if len(values) < len(names):
                 dropped += 1
@@ -489,6 +492,23 @@ class DecisionLogger:
                 "No decisions left to export: all are younger than the window or lack outcomes"
             )
 
+        if dropped:
+            counts = Counter(d["action"] for d in mature)
+            lost = counts - Counter(d["action"] for d in rows)
+            for missing_by_action in (lost, *absent.values()):
+                total = missing_by_action.total()
+                for action, n in counts.items():
+                    if missing_by_action[action] * len(mature) != total * n:
+                        raise ContractError(
+                            "Missing outcome rates differ by action. Dropping decisions can bias "
+                            "the result. Recover missing outcomes before exporting."
+                        )
+            log.warning(
+                "Dropped %d of %d mature decisions. Equal missing outcome rates by action "
+                "can still hide selective losses.",
+                dropped,
+                len(mature),
+            )
         if ignored:  # a misspelt name would otherwise be replaced by the fill value unnoticed
             log.warning("Outcomes logged but not exported: %s", ", ".join(sorted(ignored)))
         _write(target, _log_table(rows, outcomes, names, unit_column, suffix == ".csv"))
@@ -757,6 +777,10 @@ class _Unit:
     arm: Arm
     since: float
     totals: dict[str, float] = field(default_factory=dict)
+    decisions: int = 1
+    reported: int = 0
+    incomplete: bool = False
+    switched: bool = False
 
 
 @dataclass(frozen=True)
@@ -859,6 +883,11 @@ class RolloutReporter:
     old share. State is held in memory; after a restart, pending units are lost.
 
     It goes on after a rollout that keeps a holdback. Then each unit counts once per period.
+
+    On servers advertising decision_counts, call expose once per decision and add once
+    per result with every metric, including known zeros. A missing result, a partial or
+    excess report, or a change of arm leaves a gap in coverage. Counts cannot distinguish
+    a duplicate result from a different missing one, so deduplicate upstream.
     """
 
     def __init__(
@@ -903,10 +932,7 @@ class RolloutReporter:
         return f"RolloutReporter({self._url!r}, metrics={self.metrics})"
 
     def expose(self, unit_id: str, arm: Arm) -> None:
-        """Call for every unit that was routed, whether or not anything happens later.
-
-        Units with no outcome count as zero; leaving them out would inflate the averages.
-        """
+        """Register each routed decision before its outcome, including repeated users."""
         if arm not in ("candidate", "control"):
             raise ContractError("arm must be 'candidate' or 'control'")
         _text(unit_id, "unit_id")
@@ -917,13 +943,14 @@ class RolloutReporter:
             unit = self._pending.get(unit_id)
             if unit is None:
                 self._pending[unit_id] = _Unit(arm, time.monotonic())
-            elif unit.arm != arm:  # saw both experiences, so it belongs to neither
-                del self._pending[unit_id]
-                self._sent.add(unit_id)
-                self.ignored += 1
+            else:
+                unit.decisions += 1
+                if unit.arm != arm:
+                    unit.switched = True
+                    self.ignored += 1
 
     def add(self, unit_id: str, outcomes: Mapping[str, float]) -> None:
-        """Add to an exposed unit's totals."""
+        """Supply all metrics for one exposed decision. Older servers use totals alone."""
         unknown = set(outcomes) - set(self.metrics)
         if unknown:
             raise ContractError(f"Unknown metrics: {sorted(unknown)}")
@@ -938,6 +965,10 @@ class RolloutReporter:
             if any(abs(v) > LARGEST_TOTAL for v in sums.values()):
                 raise ContractError(f"A unit's total may be at most {LARGEST_TOTAL:g}")
             unit.totals.update(sums)
+            if len(values) != len(self.metrics) or unit.reported >= unit.decisions:
+                unit.incomplete = True
+            else:
+                unit.reported += 1
 
     def _discard(self) -> int:
         with self._lock:
@@ -957,13 +988,19 @@ class RolloutReporter:
                 self._sent.clear()
             self._period = period
 
-    def _take(self, order: list[str], stage: int) -> _Increment | None:
+    def _take(self, order: list[str], stage: int, decision_counts: bool) -> _Increment | None:
         cutoff = time.monotonic() - self.window
         with self._lock:
-            ready = {k: u for k, u in self._pending.items() if u.since <= cutoff}
+            ready = {
+                k: u
+                for k, u in self._pending.items()
+                if u.since <= cutoff or (u.switched and not decision_counts)
+            }
             for unit_id in ready:
                 del self._pending[unit_id]
             self._sent.update(ready)
+        if not decision_counts:
+            ready = {k: u for k, u in ready.items() if not u.switched}
         if not ready:
             return None
         # `stage` lets the server refuse data gathered before an advance it has not told us about.
@@ -978,6 +1015,17 @@ class RolloutReporter:
                 "total": [math.fsum(v) for v in values],
                 "total_squares": [math.fsum(x * x for x in v) for v in values],
             }
+            if decision_counts:
+                payload[arm].update(
+                    assigned=len(units),
+                    decisions=sum(u.decisions for u in units),
+                    decision_squares=sum(u.decisions**2 for u in units),
+                    decision_products=[
+                        math.fsum(u.decisions * x for u, x in zip(units, v, strict=True))
+                        for v in values
+                    ],
+                    reported=sum(u.reported for u in units if not u.incomplete and not u.switched),
+                )
         body = json.dumps(payload, allow_nan=False).encode()
         return _Increment(body, counts["candidate"], counts["control"])
 
@@ -1006,7 +1054,8 @@ class RolloutReporter:
                 if self._outbox is None:
                     if fresh:
                         break
-                    self._outbox, fresh = self._take(order, stage), True
+                    self._outbox = self._take(order, stage, view.get("decision_counts") is True)
+                    fresh = True
                     if self._outbox is None:
                         break
                 try:

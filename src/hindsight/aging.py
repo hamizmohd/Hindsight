@@ -33,6 +33,7 @@ from typing import Any
 
 import numpy as np
 
+from . import exposure
 from .errors import ContractError
 from .rollout import (
     MIN_ARM_UNITS,
@@ -160,16 +161,7 @@ def add(
     done = list(periods)
     if not done or min(done[-1][name]["count"] for name in ARMS) >= units:
         done.append(dict.fromkeys(ARMS, empty))
-    done[-1] = {
-        name: {
-            "count": done[-1][name]["count"] + increment[name]["count"],
-            **{
-                f: [a + b for a, b in zip(done[-1][name][f], increment[name][f], strict=True)]
-                for f in ("total", "total_squares")
-            },
-        }
-        for name in ARMS
-    }
+    done[-1] = {name: exposure.add(done[-1][name], increment[name]) for name in ARMS}
     return done
 
 

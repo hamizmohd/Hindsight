@@ -50,6 +50,7 @@ def _flag(row: Any, unit: str) -> dict[str, Any]:
     state = row["state"]
     compared = state == "running" or bool(row["watching"])
     share = share_of(row)
+    compared = compared and share > 0
     try:
         arm = assign(unit, row["id"], share)
     except ContractError as exc:  # pragma: no cover - unit_of has checked it
@@ -68,7 +69,8 @@ def one(store: Store, key: str, request: Any) -> dict[str, Any]:
     unit = unit_of(request)
     with store.read() as db:
         row = db.execute(
-            "SELECT id, name, state, stage, plan, watching FROM rollouts WHERE id = ?", (key,)
+            "SELECT id, name, state, stage, plan, watching, decision FROM rollouts WHERE id = ?",
+            (key,),
         ).fetchone()
     if row is None:
         raise Refused(404, "FLAG_NOT_FOUND", "No rollout has this id")
@@ -80,7 +82,8 @@ def every(store: Store, request: Any) -> tuple[dict[str, Any], str]:
     unit = unit_of(request)
     with store.read() as db:
         rows = db.execute(
-            "SELECT id, name, state, stage, plan, watching FROM rollouts ORDER BY seq DESC LIMIT ?",
+            "SELECT id, name, state, stage, plan, watching, decision FROM rollouts "
+            "ORDER BY seq DESC LIMIT ?",
             (MOST,),
         ).fetchall()
     found = {"flags": [_flag(r, unit) for r in rows]}

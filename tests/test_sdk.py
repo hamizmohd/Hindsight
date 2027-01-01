@@ -311,6 +311,41 @@ def test_window_late_and_missing_rules(tmp_path):
     logger.close()
 
 
+@pytest.mark.parametrize("suffix", ["csv", "parquet"])
+@pytest.mark.parametrize("other", [None, "b", "a"])
+def test_drop_cannot_hide_differential_missing_outcomes(tmp_path, suffix, other):
+    logger = DecisionLogger(tmp_path)
+    for action in ("a", "b"):
+        first = logger.log_decision(action, 0.5, at=0)
+        logger.log_outcome(first, {"gain": 1, "loss": 0}, at=2)
+        second = logger.log_decision(action, 0.5, at=0)
+        if action == other:
+            logger.log_outcome(second, {"loss": 1}, at=1)
+        else:
+            logger.log_outcome(second, {"gain": 1}, at=1)
+            logger.log_outcome(second, {"loss": 1}, at=11 if action == "a" else 2)
+    path = tmp_path / f"result.{suffix}"
+    path.write_bytes(b"previous export")
+    with pytest.raises(ContractError, match="differ by action"):
+        logger.export(path, metrics=["gain", "loss"], window=10, now=20, missing="drop")
+    assert path.read_bytes() == b"previous export"
+    logger.close()
+
+
+def test_drop_compares_rates_only_for_mature_decisions(tmp_path, caplog):
+    logger = DecisionLogger(tmp_path)
+    for action, n in (("a", 2), ("b", 4)):
+        for i in range(n):
+            key = logger.log_decision(action, 0.5, at=0)
+            if i % 2:
+                logger.log_outcome(key, {"gain": 1}, at=1)
+    logger.log_decision("b", 0.5, at=19)
+    result = logger.export(tmp_path / "r.csv", metrics=["gain"], window=10, now=20, missing="drop")
+    assert (result.immature, result.dropped_missing, result.rows) == (1, 3, 3)
+    assert "selective losses" in caplog.text
+    logger.close()
+
+
 @pytest.mark.parametrize(("rule", "expected"), [("first", 2), ("last", 1), ("max", 5), ("sum", 8)])
 def test_duplicate_rules(tmp_path, rule, expected):
     logger = DecisionLogger(tmp_path)
@@ -440,6 +475,7 @@ KEY = "hsk_abc123_SuperSecretValue"
 
 class Server:
     def __init__(self) -> None:
+        self.decision_counts = False
         self.stage, self.state = 0, "running"
         self.metrics = ["converted", "complained"]
         self.posts: list[bytes] = []
@@ -463,6 +499,7 @@ class Server:
 
             def _view(self) -> dict[str, object]:
                 return {
+                    **({"decision_counts": True} if owner.decision_counts else {}),
                     "state": owner.state,
                     "stage": owner.stage,
                     "traffic_share": 0.01,
@@ -513,6 +550,53 @@ def server():
 def _reporter(server, **kw):
     options = {"window": 0, "key": KEY, "backoff": 0, "timeout": 2}
     return RolloutReporter(server.url, "r1", ["complained", "converted"], **{**options, **kw})
+
+
+def test_live_decisions_and_missing_outcomes_survive_retries(server):
+    server.decision_counts = True
+    server.faults = ["drop"]
+    reporter = _reporter(server)
+    for u in ("x", "x", "y"):
+        reporter.expose(u, "candidate")
+    reporter.add("x", {"converted": 2, "complained": 1})
+    reporter.add("x", {"converted": 1, "complained": 0})
+    reporter.add("y", {"converted": 1, "complained": 2})
+    reporter.expose("z", "control")
+    reporter.flush()
+    assert server.posts[0] == server.posts[1]
+    data = json.loads(server.posts[0])
+    assert data["candidate"] == {
+        "assigned": 2,
+        "count": 2,
+        "decisions": 3,
+        "decision_squares": 5,
+        "decision_products": [7, 4],
+        "reported": 3,
+        "total": [4, 3],
+        "total_squares": [10, 5],
+    }
+    assert data["control"]["reported"] == 0
+    assert data["control"]["assigned"] == data["control"]["decisions"] == 1
+
+
+@pytest.mark.parametrize("problem", ["partial", "overcount", "switched"])
+def test_ambiguous_units_still_report_harm_without_claiming_coverage(server, problem):
+    server.decision_counts = True
+    reporter = _reporter(server)
+    reporter.expose("x", "candidate")
+    if problem == "switched":
+        reporter.expose("x", "control")
+    if problem != "partial":
+        reporter.add("x", {"converted": 0, "complained": 0})
+    reporter.add(
+        "x", {"complained": 1} if problem == "partial" else {"converted": 0, "complained": 1}
+    )
+    reporter.flush()
+    data = json.loads(server.posts[0])
+    assert data["candidate"]["total"] == [0, 1]
+    assert data["candidate"]["reported"] == 0
+    assert data["candidate"]["assigned"] == 1
+    assert data["control"]["decision_products"] == [0, 0]
 
 
 def test_reporter_totals_are_per_unit_and_in_server_order(server):

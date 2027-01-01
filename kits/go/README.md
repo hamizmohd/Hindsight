@@ -42,3 +42,9 @@ router.Close()                      // when the service ends
 `hindsight.sdk.DecisionLogger("decisions").export(...)`.
 
 A user meets the same model in every kit. `kits/cases` holds the cases that each kit must pass: `go test` runs them here.
+
+For servers advertising `decision_counts`, record every counted exposure
+before executing the model. Send one complete result for each, including
+known zeros for every metric. Reconcile against durable assignments before
+flushing. Missing results can pause traffic. See the
+[reporting contract](../../docs/INTEGRATION.md#6-roll-out-gradually).

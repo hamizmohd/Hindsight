@@ -761,7 +761,72 @@ This can add two streaming passes per stratum, or more with replication.
 The configuration and sampling assumptions are described in the
 [guide](GUIDE.md#confirm-a-rare-group-on-fresh-data).
 
+## Decision counts and rollout stops
+
+The service reconciles assignments and observed users, then exposures and
+complete results, in each arm. Reports must cover every user and decision
+in a closed observation window. Incomplete evidence prevents progression.
+A pause sets the candidate share to zero, including for flag clients, and
+persists across retries. Abort and restart after repair. An existing rollback
+continues to take precedence. Previously completed rollouts keep their state.
+Holdback monitoring labels reporting gaps as a mismatch unless harm is
+already apparent.
+
+Each arm and stage with at least 100 users also gets a diagnostic for
+a mistaken observation window. Compare mean decisions per user to the
+declared value. Pause when the absolute difference exceeds both one quarter
+of the plan and four empirical standard errors. This operational tolerance
+is separate from statistical proof. Even within tolerance, repeated
+decisions require a per-decision check against the original policy limit.
+
+For each stage and arm let D be the number of decisions and Y the metric
+total for one independent user. The rate R is sum(Y) / sum(D). Use the
+linearized user value R + (Y - R D) / mean(D). It has mean R and centered
+sum of squares
+
+    (sum(Y^2) - 2 R sum(Y D) + R^2 sum(D^2)) / mean(D)^2.
+
+This removes the variation in totals caused purely by differences in use.
+The additional check uses the original stage weighting, pooled variance
+floor and asymptotic confidence sequence. It requires independent users,
+representative complete windows and stable positive exposure means. Huge
+individual leverage and very small samples remain limitations. Both the
+original user test and this check must support completion. A completely
+silent binary metric can reuse its conservative user-level lower bound only
+if that bound clears the per-decision limit too.
+
+For plans permitting repeated use, split the whole-history rollback error
+budget equally between the two tests, retaining the existing late-harm
+allocation. If only the original unsplit test detects harm, pause traffic.
+For a plan declaring exactly one decision, the original test retains its
+budget. Unexpected repeated-use evidence of harm pauses traffic. Pauses
+are operational stops and do not assert statistically proven harm.
+The low-level `rollout.decide` primitive consumes per-unit totals only.
+Use the service and the [reporting contract](INTEGRATION.md#6-roll-out-gradually)
+for the additional checks. No component can discover assignments absent from
+all input records or reliably reconcile duplicates without upstream IDs.
+
 ## Approval evidence
+
+**Sparse binary outcomes.** Before approving, stress the lower bound for
+adverse observations that may be absent. In a two-action log, the probability
+of the alternative is one minus the recorded probability. For the gaining
+side, bin the probability shift by powers of two of shift divided by logging
+probability. Allocate minus log of the one-sided risk in hypothetical missed
+events to the highest ratios first. Cap each bin's effect by its total
+shift. Scale the allowance by outcome range and divide by log size. For
+clustered logs inflate the number of missed events by observed weight
+dependence, capped by the estimated busy customer's size. A lower bound
+that no longer clears the limit withholds approval. No block is inferred
+from this sensitivity check. Screen 3 requires fresh evaluation of older
+approvals before a new rollout.
+
+This stress case is a sensitivity diagnostic, with no universal coverage
+guarantee. With more than two actions the unchosen probability is known
+only in aggregate. A hidden reallocation among those alternatives may
+remain undetectable. Preserve explicit group checks and collect fresh
+randomized data where support is low.
+
 
 In the development version, the aggregate single-action interval accounts for
 two additional sources of uncertainty before checking either direction. The
