@@ -2,6 +2,40 @@
 
 **AI-simulated pilot using synthetic data. This is not a real customer deployment.**
 
+## Four follow-up checks
+
+The [paired results](../benchmarks/results/four-problems.json) compare main
+at `912e081` with the revised guards. The [generator](../benchmarks/four_problems.py)
+uses identical draws for each comparison. Run once on the baseline with
+`--json baseline.json` and again on the revised package with
+`--reference baseline.json --json validation.json`.
+
+Each cell shows approvals out of 128 synthetic logs before and after the
+change. The rare group has 500 of 50,000 rows and only one expected example
+of the target action in the sparse cases.
+
+| Scenario | Three actions | Five actions |
+| --- | --- | --- |
+| Harm, binary feature | 19 → 0 | 33 → 0 |
+| Harm, three feature values | 44 → 0 | 50 → 0 |
+| At the policy limit, binary feature | 25 → 0 | 35 → 0 |
+| Safe but sparse, binary feature | 24 → 0 | 29 → 0 |
+| Well-supported benefit, each encoding | 128 → 128 | 128 → 128 |
+
+All withheld cases returned insufficient evidence. This costs approvals
+even when the sparse action is safe. Collect more observations in that
+group before retrying. Encodings reuse draws and should be read separately.
+Zero approvals in 128 trials still has a 95% Wilson upper bound of 2.91%.
+The screen covers declared groups and numeric features with 2–50 levels.
+Unrecorded groups and arbitrary interactions can escape this check.
+
+With a synthetic prior approval and one subsequent batch, all 48 harmful
+late stages changed from completion to rollback. All 48 harmful holdbacks
+changed from good to aged. The corresponding beneficial cases retained
+48 completions and 48 good ratings. For 100 users and 150 decisions,
+squared counts of 226 and 248 now fail validation. Both versions accept
+250 and 252. The integer checks can still miss gaps for large totals.
+
 ## Six failure scenarios
 
 The [paired study](../benchmarks/results/six-problems.json) compares the

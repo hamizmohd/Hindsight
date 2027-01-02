@@ -801,6 +801,31 @@ allocation. If only the original unsplit test detects harm, pause traffic.
 For a plan declaring exactly one decision, the original test retains its
 budget. Unexpected repeated-use evidence of harm pauses traffic. Pauses
 are operational stops and do not assert statistically proven harm.
+For repeated use, half of the existing late-harm allocation stays with
+user totals. The other half is divided equally between per-decision tests
+starting at stage boundaries and at the existing observation checkpoints.
+Within each family, start k spends 1 / (k (k + 1)) of its share, divided
+across metrics. Pruning checkpoints never renumbers them. The last stage
+must also establish its own per-decision improvement before completion.
+A recent failure cannot be offset by an earlier gain.
+
+After completion each holdback period keeps its own error allocation.
+The service divides the harm budget equally between user totals and
+per-decision rates. A signal that meets only the original unsplit threshold
+triggers a monitoring warning. An earlier good period cannot override
+inconclusive repeated-use rates in the latest period. Monitoring alerts
+operators without automatically changing the share of a completed rollout.
+
+For n users and d exposures the smallest possible squared sum occurs when
+the users have either floor(d/n) or ceil(d/n) decisions. The largest occurs
+when all but one have one decision. Both bounds and parity are checked
+with integers. Two-user reports have an exact discriminant check. After
+subtracting a guaranteed common lower bound, up to 32 excess decisions
+are checked by enumerating reachable squared sums with cached bitsets.
+Larger inputs receive an additional bound from the maximum feasible
+individual count. These necessary checks cannot establish the existence
+of underlying records for every large aggregate.
+
 The low-level `rollout.decide` primitive consumes per-unit totals only.
 Use the service and the [reporting contract](INTEGRATION.md#6-roll-out-gradually)
 for the additional checks. No component can discover assignments absent from
@@ -818,7 +843,7 @@ shift. Scale the allowance by outcome range and divide by log size. For
 clustered logs inflate the number of missed events by observed weight
 dependence, capped by the estimated busy customer's size. A lower bound
 that no longer clears the limit withholds approval. No block is inferred
-from this sensitivity check. Screen 3 requires fresh evaluation of older
+from this sensitivity check. Screen 4 requires fresh evaluation of older
 approvals before a new rollout.
 
 This stress case is a sensitivity diagnostic, with no universal coverage
@@ -827,6 +852,19 @@ only in aggregate. A hidden reallocation among those alternatives may
 remain undetectable. Preserve explicit group checks and collect fresh
 randomized data where support is low.
 
+**Local action support.** With three or more actions the gate also measures
+each action within individual numeric features with 2 to 50 distinct
+levels and within the existing segment partitions, including configured
+crosses. For candidate mass M in a cell, observed overlap sums the smaller
+of 1 and the importance weight over matching rows. A cell with zero
+overlap or a shortfall above sqrt(2 M log(20)) needs effective support
+of at least `min_events`, adjusted for repeated assignments. The fixed
+diagnostic does not change with the candidate budget. If these sparse
+cells account for more than `max_unsupported_mass` of candidate traffic
+in any one partition, approval is withheld. Overlapping partitions are
+never added together. This cannot identify latent groups, arbitrary
+interactions or every continuous context. Declare important groups and
+collect fresh randomized data before judging their safety.
 
 In the development version, the aggregate single-action interval accounts for
 two additional sources of uncertainty before checking either direction. The

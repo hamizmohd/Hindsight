@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Check action support in individual groups for policies with three or
+  more actions. Screen 4 requires re-evaluation of older approvals before
+  starting a rollout.
+- Check recent per-decision harm during rollout and in post-rollout
+  holdback periods. CLI status returns 1 for monitoring mismatches too.
+- Reject impossible sums of squared decision counts using integer bounds
+  and bounded exact checks before accepting an observation.
+
 - Check binary outcomes for missed adverse results under sparse action
   support and repeated customer assignments. Re-evaluate older approvals
   before starting a new rollout.

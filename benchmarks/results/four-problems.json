@@ -1,0 +1,277 @@
+{
+ "script": "four_problems.py",
+ "version": "2.10.2",
+ "code": "ccdb475a8b91",
+ "seed": 814528103,
+ "offline": 128,
+ "live": 48,
+ "numpy": "2.6.0",
+ "generator": "303d962e36cf426f76d34deeb4d4dff6bdcdf2b44bfe17a739a47a60f27b2113",
+ "reference_code": "35332a7ad4c3",
+ "reference_version": "2.10.2",
+ "provenance": "Synthetic AI-assisted validation",
+ "results": {
+  "integer exposure": {
+   "observed": {
+    "226": "rejected",
+    "248": "rejected",
+    "250": "accepted",
+    "252": "accepted"
+   },
+   "reference": {
+    "226": "accepted",
+    "248": "accepted",
+    "250": "accepted",
+    "252": "accepted"
+   }
+  },
+  "3 harm": {
+   "effect": -0.00397204,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.02914
+   ],
+   "reference": {
+    "insufficient_evidence": 109,
+    "approve": 19
+   }
+  },
+  "3 boundary": {
+   "effect": -0.00297404,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.02914
+   ],
+   "reference": {
+    "insufficient_evidence": 103,
+    "approve": 25
+   }
+  },
+  "3 safe": {
+   "effect": -0.0,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.02914
+   ],
+   "reference": {
+    "insufficient_evidence": 104,
+    "approve": 24
+   }
+  },
+  "3 benefit": {
+   "effect": 0.0333333333,
+   "limit": 0.0,
+   "counts": {
+    "approve": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "reference": {
+    "approve": 128
+   }
+  },
+  "5 harm": {
+   "effect": -0.00397204,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.02914
+   ],
+   "reference": {
+    "approve": 33,
+    "insufficient_evidence": 95
+   }
+  },
+  "5 boundary": {
+   "effect": -0.00297404,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.02914
+   ],
+   "reference": {
+    "insufficient_evidence": 93,
+    "approve": 35
+   }
+  },
+  "5 safe": {
+   "effect": -0.0,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.02914
+   ],
+   "reference": {
+    "insufficient_evidence": 99,
+    "approve": 29
+   }
+  },
+  "5 benefit": {
+   "effect": 0.04,
+   "limit": 0.0,
+   "counts": {
+    "approve": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "reference": {
+    "approve": 128
+   }
+  },
+  "3 ternary harm": {
+   "effect": -0.00397204,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.02914
+   ],
+   "reference": {
+    "insufficient_evidence": 84,
+    "approve": 44
+   }
+  },
+  "3 ternary benefit": {
+   "effect": 0.0333333333,
+   "limit": 0.0,
+   "counts": {
+    "approve": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "reference": {
+    "approve": 128
+   }
+  },
+  "5 ternary harm": {
+   "effect": -0.00397204,
+   "limit": -0.00297404,
+   "counts": {
+    "insufficient_evidence": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.0,
+    0.02914
+   ],
+   "reference": {
+    "approve": 50,
+    "insufficient_evidence": 78
+   }
+  },
+  "5 ternary benefit": {
+   "effect": 0.04,
+   "limit": 0.0,
+   "counts": {
+    "approve": 128
+   },
+   "target": "approve",
+   "wilson95": [
+    0.97086,
+    1.0
+   ],
+   "reference": {
+    "approve": 128
+   }
+  },
+  "late harm": {
+   "effect": -0.1,
+   "limit": 0.0,
+   "counts": {
+    "rollback": 48
+   },
+   "target": "rollback",
+   "wilson95": [
+    0.9259,
+    1.0
+   ],
+   "reference": {
+    "complete": 48
+   }
+  },
+  "late benefit": {
+   "effect": 0.1,
+   "limit": 0.0,
+   "counts": {
+    "complete": 48
+   },
+   "target": "complete",
+   "wilson95": [
+    0.9259,
+    1.0
+   ],
+   "reference": {
+    "complete": 48
+   }
+  },
+  "watch harm": {
+   "effect": -0.1,
+   "limit": 0.0,
+   "counts": {
+    "aged": 48
+   },
+   "target": "aged",
+   "wilson95": [
+    0.9259,
+    1.0
+   ],
+   "reference": {
+    "good": 48
+   }
+  },
+  "watch benefit": {
+   "effect": 0.1,
+   "limit": 0.0,
+   "counts": {
+    "good": 48
+   },
+   "target": "good",
+   "wilson95": [
+    0.9259,
+    1.0
+   ],
+   "reference": {
+    "good": 48
+   }
+  }
+ }
+}

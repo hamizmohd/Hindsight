@@ -306,7 +306,7 @@ function watchButtons(r, controls) {
   return el("div", { class: "actions" }, stop, end);
 }
 
-const WORDS = { good: ["good", "Still better"], aged: ["bad", "Aged"], mismatch: ["bad", "Wrong split"], unclear: ["neutral", "Not clear"] };
+const WORDS = { good: ["good", "Still better"], aged: ["bad", "Aged"], mismatch: ["bad", "Check monitoring"], unclear: ["neutral", "Not clear"] };
 
 /** After the rollout: every period on its own, newest first, so that a late decline is not averaged away. */
 function since(r) {
@@ -315,7 +315,11 @@ function since(r) {
   const one = people(r), rows = seen.map((p, i) => [`Period ${i + 1}${p.full ? "" : ", open"}`, status(...WORDS[p.word]),
     ...r.metrics.map((m) => {
       const at = metricOf(p, m.name), read = reads(r, m, [at.estimate, at.low, at.high]);
-      return isNum(at.estimate) ? el("div", {}, read.effect(at.estimate), el("div", { class: "sub" }, read.range(at.low, at.high))) : "–";
+      const rate = p.per_decision?.find((v) => v.name === m.name);
+      const unitValue = isNum(at.estimate) ? el("div", {}, read.effect(at.estimate), el("div", { class: "sub" }, read.range(at.low, at.high))) : "Unavailable";
+      if (!rate) return unitValue;
+      const detail = isNum(rate.estimate) ? read.effect(rate.estimate) + " " + read.range(rate.low, rate.high) : "Inconclusive";
+      return el("div", {}, unitValue, el("div", { class: "sub" }, "Per decision ", detail));
     }), `${count(r.periods[i].candidate)} / ${count(r.periods[i].control)}`]).reverse();
   const show = (some, caption) => table(caption, [{ label: "Period", row: true }, { label: "Result" }, ...r.metrics.map((m) => ({ label: m.name, num: true })),
     { label: `New / old, ${plural(one)}`, num: true }], some, { stack: true });

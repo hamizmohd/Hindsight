@@ -99,7 +99,7 @@ export const unproven = (r) => (r.decision?.metrics ?? []).filter((m) => m.outco
 /** What one rollout needs from a person now, as [tone, words]. */
 export function advice(r) {
   if (r.watching) {
-    return { aged: ["bad", "The new model has aged"], mismatch: ["bad", "Traffic split is wrong"], good: ["good", "Completed, and still better"] }[r.health?.word] ??
+    return { aged: ["bad", "The new model has aged"], mismatch: ["bad", "Check monitoring"], good: ["good", "Completed, and still better"] }[r.health?.word] ??
       ["neutral", "Completed, still being watched"];
   }
   if (r.state !== "running") return null;

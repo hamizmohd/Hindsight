@@ -176,7 +176,7 @@ def test_unscreened_approvals_need_a_new_evaluation_if_evidence_is_at_risk():
     with pytest.raises(Conflict, match="concentrated"):
         _check_prior_approval(report)
     report["diagnostics"]["busy_unit"] = 10
-    for stamp in (None, 1, True, 2, 4):
+    for stamp in (None, 1, True, 2, 3, 5):
         with pytest.raises(Conflict, match="fresh data"):
             _check_prior_approval(dict(report, approval_screen=stamp))
     report["warnings"] = [{"metric": "cost"}]
@@ -184,4 +184,4 @@ def test_unscreened_approvals_need_a_new_evaluation_if_evidence_is_at_risk():
         _check_prior_approval(report)
     with pytest.raises(Conflict, match="rarely logged"):
         _check_prior_approval(dict(report, approval_screen=1))
-    _check_prior_approval(dict(report, approval_screen=3))
+    _check_prior_approval(dict(report, approval_screen=4))

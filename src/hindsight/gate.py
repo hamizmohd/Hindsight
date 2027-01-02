@@ -21,7 +21,7 @@ from .segments import MIN_BUCKETS, MIN_EFFECTIVE_SAMPLE, OTHER, Group
 
 Z_LIMIT = 4.0
 MIN_EFFECTIVE_UNITS = 30
-APPROVAL_SCREEN = 3
+APPROVAL_SCREEN = 4
 SAMPLE_NOTE = " Aggregate estimates describe the sampled proportions only."
 
 
@@ -229,6 +229,8 @@ def _support_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> l
 
 def _approval_checks(est: Estimates, policy: ReleasePolicy, clustered: bool) -> list[Check]:
     checks = _support_checks(est, policy, clustered)
+    if est.local_gap:
+        checks.append(Check("Local action support", False, est.local_gap))
     # A declared limit needs at least a measurable group. A point estimate
     # from a handful of units cannot rule out harm, even when it looks good.
     gaps = [

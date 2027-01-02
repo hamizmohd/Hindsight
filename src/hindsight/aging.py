@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -67,6 +67,8 @@ class PeriodStatus:
     word: str  # "good", "aged", "unclear" or "mismatch"
     full: bool
     metrics: tuple[MetricStatus, ...]
+    per_decision: tuple[MetricStatus, ...] = ()
+    warning: str = ""
 
 
 @dataclass(frozen=True)
@@ -105,13 +107,25 @@ def _tuning(plan: RolloutPlan, holdback: float, alpha: float) -> float:
 
 
 def judge_period(
-    plan: RolloutPlan, metrics: Sequence[LiveMetric], period: Period, index: int, holdback: float
+    plan: RolloutPlan,
+    metrics: Sequence[LiveMetric],
+    period: Period,
+    index: int,
+    holdback: float,
+    *,
+    dual: bool = False,
 ) -> PeriodStatus:
     history = [StageTotals(1 - holdback, period.candidate, period.control)]
     counts, totals, squares = _per_stage(history, len(metrics))
     alpha = spend(plan.alpha, index)
     statuses = judge_metrics(
-        metrics, counts, totals, squares, _tuning(plan, holdback, alpha), alpha
+        metrics,
+        counts,
+        totals,
+        squares,
+        _tuning(plan, holdback, alpha),
+        alpha,
+        alpha / 2 if dual else alpha,
     )
     evidence = _split_log_evidence(counts, np.array([1 - holdback]))
     if evidence >= -math.log(spend(plan.max_split_imbalance_p, index)):
@@ -128,12 +142,15 @@ def judge_period(
 def _reason(word: str, status: PeriodStatus) -> str:
     if word == "aged":
         names = [s.name for s in status.metrics if s.outcome == "fail"]
+        names.extend(f"{s.name} per decision" for s in status.per_decision if s.outcome == "fail")
         verb = "is" if len(names) == 1 else "are"
         return (
             f"The new model has aged: {' and '.join(names)} {verb} now clearly worse than allowed."
         )
     if word == "good":
         return "Still better than its limits, against the users who kept the old model."
+    if status.warning:
+        return status.warning
     if word == "mismatch":
         return (
             "The split between the two models is wrong, so they cannot be compared. "
@@ -165,8 +182,74 @@ def add(
     return done
 
 
+def _observed_period(
+    plan: RolloutPlan,
+    metrics: Sequence[LiveMetric],
+    period: Period,
+    index: int,
+    holdback: float,
+    observed: Mapping[str, Any],
+    factor: float | None,
+    limits: Sequence[float],
+) -> PeriodStatus:
+    """Do not let higher use per customer hide a lower success rate."""
+    original = judge_period(plan, metrics, period, index, holdback)
+    if original.word == "mismatch":
+        return original
+    for name in ARMS:
+        if why := exposure.gap(observed[name]):
+            if original.word == "aged":
+                return original
+            return replace(
+                original, word="mismatch", warning=f"{name}: {why}. Check outcome reporting."
+            )
+    repeated = any(observed[a].get("decisions", 0) > observed[a]["count"] for a in ARMS)
+    user = judge_period(plan, metrics, period, index, holdback, dual=True)
+    warning = "Per-user harm signal. Investigate before continuing."
+    if not repeated and factor in (None, 1):
+        if original.word == "aged" and user.word != "aged":
+            return replace(user, word="mismatch", warning=warning)
+        return user
+    counts, totals, squares, mismatch = exposure.rates([observed], factor, len(metrics))
+    alpha = spend(plan.alpha, index)
+    checks = tuple(
+        exposure.ratio_status(
+            m,
+            limits[j],
+            counts,
+            totals[j],
+            squares[j],
+            _tuning(plan, holdback, alpha),
+            alpha,
+            alpha / (2 * len(metrics)),
+        )
+        for j, m in enumerate(metrics)
+    )
+    user = replace(user, per_decision=checks)
+    if user.word == "aged" or (
+        counts.min() >= MIN_ARM_UNITS and any(c.outcome == "fail" for c in checks)
+    ):
+        return replace(user, word="aged")
+    if original.word == "aged":
+        return replace(user, word="mismatch", warning=warning)
+    if mismatch:
+        return replace(user, word="mismatch", warning=f"{mismatch}. Check the observation window.")
+    if any(c.outcome != "pass" for c in checks):
+        return replace(
+            user, word="unclear", warning="The latest per-decision results are inconclusive."
+        )
+    return user
+
+
 def watch(
-    plan: RolloutPlan, metrics: Sequence[LiveMetric], periods: Sequence[Period], holdback: float
+    plan: RolloutPlan,
+    metrics: Sequence[LiveMetric],
+    periods: Sequence[Period],
+    holdback: float,
+    *,
+    observed: Sequence[Mapping[str, Any]] | None = None,
+    factor: float | None = None,
+    limits: Sequence[float] | None = None,
 ) -> Health:
     """Judge a finished rollout from all its periods, oldest first. The last one may be open.
 
@@ -178,12 +261,24 @@ def watch(
     check_holdback(holdback)
     if not periods:
         raise ContractError("There is no period to judge yet")
-    seen = tuple(judge_period(plan, metrics, p, k, holdback) for k, p in enumerate(periods))
+    if observed is None:
+        seen = tuple(judge_period(plan, metrics, p, k, holdback) for k, p in enumerate(periods))
+    else:
+        if limits is None or len(limits) != len(metrics) or len(observed) != len(periods):
+            raise ContractError("Holdback periods need matching exposure totals and policy limits")
+        seen = tuple(
+            _observed_period(plan, metrics, p, k, holdback, observed[k], factor, limits)
+            for k, p in enumerate(periods)
+        )
     said = next((p for p in reversed(seen[-2:]) if p.word != "unclear"), seen[-1])
+    if said.word == "good" and seen[-1].warning:
+        return Health("unclear", seen[-1].warning, seen)
     if said.word == "good" and _looks_weak(metrics, periods[-1], seen[-1]):
         return Health("unclear", WEAKER, seen)
     reason = _reason(said.word, said)
-    harmed = [m.name for p in seen[-2:] for m in p.metrics if m.outcome == "fail"]
+    harmed = [
+        m.name for p in seen[-2:] for m in (*p.metrics, *p.per_decision) if m.outcome == "fail"
+    ]
     if said.word == "mismatch" and harmed:
         # Not proof while the split is wrong, but nobody may read this as a router problem only.
         names = " and ".join(dict.fromkeys(harmed))

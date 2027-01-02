@@ -431,7 +431,10 @@ hindsight rollout start <evaluation id> --holdback 0.05
 
 After the rollout your router gets a share of 95% instead of 100%, and your reporter goes on. Nothing else changes in
 your code. Hindsight cuts the traffic into periods and says after each report whether the model is still better, has
-aged, or cannot be told. `hindsight rollout status` then also exits with 1 for an aged model, and an alert goes out.
+aged, or cannot be told. Higher user totals can conceal fewer successes per decision.
+Hindsight compares both measures for repeated use. The dashboard shows per-decision
+results in each monitored period. `hindsight rollout status` exits with 1 for an aged model
+or a monitoring mismatch. Review the alert and the counts behind it.
 It never stops a finished model by itself. You choose: `rollout abort` returns to the old model, `rollout end-watch`
 gives the new one to everyone.
 
