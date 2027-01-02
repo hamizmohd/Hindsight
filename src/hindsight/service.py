@@ -797,6 +797,13 @@ def _live(row: Row) -> list[LiveMetric]:
     ]
 
 
+def _limits(row: Row, factor: float | None) -> list[float]:
+    return [
+        m.get("min_improvement_per_decision", m["min_improvement"] / (factor or 1))
+        for m in json.loads(row["metrics"])
+    ]
+
+
 def _judge(
     db: Database,
     row: Row,
@@ -817,11 +824,8 @@ def _judge(
     metrics = _live(row)
     history = [_totals(s) for s in stages]
     decision = decide(plan, metrics, history, seen, later, dual=factor != 1)
-    limits = [
-        m.get("min_improvement_per_decision", m["min_improvement"] / (factor or 1))
-        for m in json.loads(row["metrics"])
-    ]
-    decision = exposure.guard(decision, plan, metrics, stages, factor, limits)
+    limits = _limits(row, factor)
+    decision = exposure.guard(decision, plan, metrics, stages, factor, limits, starts)
     if factor != 1 and decision.action != Action.ROLLBACK and not decision.paused:
         original = decide(plan, metrics, history, seen, later)
         if original.action == Action.ROLLBACK:
@@ -936,14 +940,16 @@ def _watch(
     periods = aging.add(json.loads(row["periods"]), increment, aging.period_units(plan))
     totals = [_totals({"share": 0, **p}) for p in periods]
     judged = [aging.Period(t.candidate, t.control) for t in totals]
-    health = aging.watch(plan, _live(row), judged, plan.holdback)
-    if health.word != "aged":
-        for name in ARMS:
-            if why := exposure.gap(periods[-1][name]):
-                health = replace(
-                    health, word="mismatch", reason=f"{name}: {why}. Check outcome reporting."
-                )
-                break
+    factor = json.loads(row["plan"]).get("decisions_per_unit")
+    health = aging.watch(
+        plan,
+        _live(row),
+        judged,
+        plan.holdback,
+        observed=periods,
+        factor=factor,
+        limits=_limits(row, factor),
+    )
     text = canonical(health.to_dict())
     before = json.loads(row["health"])["word"] if row["health"] else None
     if source == "reported":

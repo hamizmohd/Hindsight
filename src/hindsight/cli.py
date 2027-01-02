@@ -326,7 +326,7 @@ def _parser() -> argparse.ArgumentParser:
         help="JSON with key, candidate, control; - for stdin. The totals follow the order of the "
         "metrics that 'rollout status --json' names",
     )
-    r = leaf(rollouts, "status", "exit 0 if all is well, 1 if stopped or aged")
+    r = leaf(rollouts, "status", "exit 1 if stopped, aged or monitoring mismatched")
     r.add_argument("id")
     r.add_argument("--json", action="store_true")
     leaf(rollouts, "advance").add_argument("id")
@@ -392,7 +392,7 @@ def _rollout(args: argparse.Namespace, store: Store) -> int:
             print(json.dumps(result, indent=2))
         else:
             _print_rollout(result)
-        aged = result["watching"] and (result["health"] or {}).get("word") == "aged"
+        aged = result["watching"] and (result["health"] or {}).get("word") in ("aged", "mismatch")
         return 1 if aged or result["state"] in ("rolled_back", "aborted") else 0
     _print_rollout(result)
     return 0

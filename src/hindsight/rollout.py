@@ -614,7 +614,7 @@ def decide(
     statuses = tuple(
         s
         if s.outcome == "fail"
-        else _late_harm(plan, m, windows, j, plan.alpha / len(metrics)) or s
+        else _late_harm(plan, m, windows, j, plan.alpha / ((2 if dual else 1) * len(metrics))) or s
         for j, (m, s) in enumerate(zip(metrics, statuses, strict=True))
     )
     failed = [s.name for s in statuses if s.outcome == "fail"]

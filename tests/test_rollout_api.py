@@ -39,7 +39,7 @@ def approved(
         }
         for n, role, direction, limit, mean in METRICS
     ]
-    report = {"verdict": verdict, "name": name, "metrics": metrics, "approval_screen": 3}
+    report = {"verdict": verdict, "name": name, "metrics": metrics, "approval_screen": 4}
     report["policy"] = {"columns": {"cluster": cluster}}
     report["diagnostics"] = {"decisions": 5000, "independent_units": 1000}
     # This run looks like one of a server, which would hold it. Otherwise a real one closes it.

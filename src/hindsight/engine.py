@@ -22,7 +22,7 @@ from .errors import ContractError, InsufficientUnits
 from .majority import Majority
 from .opinions import Opinions, OpinionSums
 from .quantiles import t_ppf
-from .segments import Group, SegmentStats
+from .segments import MAX_VALUES, OTHER, Group, SegmentStats
 from .sensitivity import OutcomeHistogram, Sensitivity, analyse
 from .skew import (
     ORDER,
@@ -111,6 +111,7 @@ class Estimates:
     binary_allowance: tuple[float, ...] = ()
     assignment_size: float = 1.0
     exposed_propensity: float = 1.0
+    local_gap: str = ""
 
 
 class _RewardModel:
@@ -194,6 +195,97 @@ def _add(target: Float, bucket: np.ndarray, values: Float) -> None:
             target[:, j] += np.bincount(bucket, values[:, j], size)
 
 
+class _LocalSupport:
+    """Check each action separately where the other actions hide its propensity.
+
+    Use marginal partitions, never their product. A row contributes once per
+    partition, so overlapping gaps must not be summed across columns.
+    """
+
+    def __init__(self, source: Source, policy: ReleasePolicy):
+        self.actions = source.actions
+        self.policy = policy
+        self.levels: dict[int, set[float]] | None = None
+        self.features: list[tuple[int, Float]] = []
+        self.segments: list[tuple[int, dict[str, int]]] = []
+        self.labels: list[list[str]] = []
+        self.sums: list[Float] = []
+
+    def discover(self, batch: Batch) -> None:
+        if self.levels is None:
+            self.levels = {j: set() for j in range(batch.features.shape[1])}
+        for j in list(self.levels):
+            values = batch.features[:, j]
+            # Inspect a small prefix first to skip continuous features cheaply.
+            if len(np.unique(values[: MAX_VALUES + 1])) > MAX_VALUES:
+                del self.levels[j]
+                continue
+            levels = np.unique(values)
+            if len(levels) <= MAX_VALUES:
+                self.levels[j].update(levels.tolist())
+            if len(levels) > MAX_VALUES or len(self.levels[j]) > MAX_VALUES:
+                del self.levels[j]
+
+    def seal(self, groups: SegmentStats) -> None:
+        names = self.policy.columns.features
+        for j, levels in (self.levels or {}).items():
+            if len(levels) >= 2:
+                name = names[j] if j < len(names) else f"feature {j + 1}"
+                self.features.append((j, np.array(sorted(levels))))
+                self.labels.append([f"{name}={v:g}" for v in sorted(levels)])
+        for j, name in enumerate(groups.columns):
+            labels = [value for column, value in groups.groups if column == name]
+            self.segments.append((j, {label: i for i, label in enumerate(labels)}))
+            self.labels.append([f"{name}={v}" for v in labels])
+        self.sums = [np.zeros((4, len(labels), len(self.actions))) for labels in self.labels]
+
+    def add(self, batch: Batch, w: Float) -> None:
+        def accumulate(index: int, group: Int) -> None:
+            mass, overlap, total, square = self.sums[index]
+            _add(mass, group, batch.candidate)
+            cell = group * len(self.actions) + batch.action
+            for result, values in ((overlap, np.minimum(w, 1)), (total, w), (square, w * w)):
+                result += np.bincount(cell, values, result.size).reshape(result.shape)
+
+        for i, (j, levels) in enumerate(self.features):
+            codes = np.searchsorted(levels, batch.features[:, j])
+            if np.any(codes >= len(levels)) or np.any(levels[codes] != batch.features[:, j]):
+                raise ContractError("The decision log changed while it was being read")
+            accumulate(i, codes.astype(np.int64))
+        if batch.segments is not None:
+            for j, mapping in self.segments:
+                codes = batch.segments[:, j]
+                lookup = np.array(
+                    [mapping.get(v, mapping.get(OTHER, -1)) for v in batch.segment_values[j]],
+                    dtype=np.int64,
+                )
+                accumulate(len(self.features) + j, lookup[codes])
+
+    def gap(self, n: float, assignment: float) -> str:
+        evidence = self.policy.evidence
+        for labels, sums in zip(self.labels, self.sums, strict=True):
+            mass, overlap, total, square = sums
+            effective = np.divide(total**2, square, out=np.zeros_like(total), where=square > 0)
+            # E[min(w,1) 1{A=a}] = min(candidate_a, logger_a). Avoid
+            # interpreting ordinary count fluctuations as increased reliance.
+            # Use a fixed 5% reference for this diagnostic. A tighter alpha
+            # or larger candidate budget must never relax a support requirement.
+            noise = np.sqrt(2 * mass * np.log(20.0))
+            gained = (overlap == 0) | (mass - overlap > noise)
+            sparse = gained & (effective / assignment < evidence.min_events)
+            exposed = np.where(sparse, mass, 0.0)
+            if exposed.sum() > evidence.max_unsupported_mass * n:
+                g, a = np.unravel_index(exposed.argmax(), exposed.shape)
+                return (
+                    f"Thin action support covers {exposed.sum() / n:.2%} of candidate traffic. "
+                    f"In {labels[g]}, action '{self.actions[a]}' has "
+                    f"{effective[g, a] / assignment:.1f} effective observations for "
+                    f"{mass[g, a]:,.1f} expected candidate choices. Collect fresh randomized "
+                    "evidence for this action in the affected contexts."
+                )
+        return ""
+
+
 def _cell(batch: Batch) -> Int:
     out: Int = ((batch.unit >> np.uint64(20)) % np.uint64(CELLS)).astype(np.int64)
     return out
@@ -221,6 +313,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
 
     model: _RewardModel | None = None
     groups = SegmentStats(policy)
+    local = _LocalSupport(source, policy) if k > 2 else None
     temporal = TemporalDrift.for_policy(policy, policy.drift.blocks) if policy.drift else None
     primary = next(j for j, x in enumerate(policy.metrics) if x.role == "primary")
     majority = Majority(m)
@@ -250,6 +343,8 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
             model = _RewardModel(cfg.folds, k, batch.features.shape[1], m, cfg.prior_strength)
         model.update(batch, _bucket(batch, g) % cfg.folds)
         groups.discover(batch)
+        if local:
+            local.discover(batch)
         majority.add(batch.outcomes)
         stress.add(batch.outcomes)
         low = np.minimum(low, batch.outcomes.min(axis=0))
@@ -262,6 +357,8 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
     model.fit()
     center = total_outcome / rows_read  # powers of large numbers would lose their digits
     groups.seal(g, m)
+    if local:
+        local.seal(groups)
     outcomes = OutcomeHistogram(float(low[primary]), float(high[primary]))
     others = OpinionSums(g)
     preferred = Preferred(k, yes_no, majority.value)
@@ -303,6 +400,8 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         _add(dr_sum, bucket, dr)
         gain, centered = dr - batch.outcomes, batch.outcomes - center
         groups.add(batch, bucket, w, gain, centered, (low, high, majority.value))
+        if local:
+            local.add(batch, w)
         table += powers(w, centered)
         gain_sq += (gain**2).sum(axis=0)
         cell_weight += np.bincount(_cell(batch), w, CELLS)
@@ -426,6 +525,7 @@ def estimate(source: Source, policy: ReleasePolicy) -> Estimates:
         ),
         assignment_size=assignment,
         exposed_propensity=exposure.propensity,
+        local_gap=local.gap(n, assignment) if local else "",
         sums=BucketSums(count, dr_sum, cell_weight, skew, max_weight),
         segments=groups.results(skew, clustered=source.clustered),
         sensitivity=analyse(

@@ -14,14 +14,21 @@ from typing import Any
 import numpy as np
 
 from .errors import ContractError
+from .moments import feasible
 from .rollout import (
+    _QUIET,
     MIN_ARM_UNITS,
     Action,
     Decision,
+    Float,
     LiveMetric,
+    MetricStatus,
     RolloutPlan,
+    _quiet_low,
     _sequence,
     _tuning,
+    late_alpha,
+    late_units,
     whole_alpha,
 )
 
@@ -42,16 +49,7 @@ def validate(value: Mapping[str, Any], sums: Mapping[str, Any], name: str) -> di
         extra[field] = v
     n = value["count"]
     d, q = extra["decisions"], extra["decision_squares"]
-    if (
-        extra["assigned"] < n
-        or d < n
-        or extra["reported"] > d
-        or (n == 0 and d != 0)
-        or q < d
-        or q * n < d * d
-        or q > (d - n + 1) ** 2 + n - 1
-        or (q - d) % 2
-    ):
+    if extra["assigned"] < n or extra["reported"] > d or not feasible(n, d, q):
         raise ContractError(f"{name}: impossible assignment or decision counts")
     products = value.get(PRODUCTS)
     if not isinstance(products, (list, tuple)) or len(products) != len(sums["total"]):
@@ -104,34 +102,23 @@ def _pause(decision: Decision, why: str) -> Decision:
     )
 
 
-def guard(
-    decision: Decision,
-    plan: RolloutPlan,
-    metrics: Sequence[LiveMetric],
+def rates(
     stages: Sequence[Mapping[str, Any]],
     factor: float | None,
-    limits: Sequence[float] | None = None,
-) -> Decision:
-    """Require complete reporting and corroborate deployment with a ratio of totals."""
-    if decision.action == Action.ROLLBACK:
-        return decision
-    for name in ARMS:
-        if why := gap(stages[-1][name]):
-            return _pause(decision, f"{name}: {why}")
-    if not any(
-        stages[-1][a].get("decisions", 0) > stages[-1][a]["count"] for a in ARMS
-    ) and factor in (1, None):
-        return decision
+    metric_count: int,
+    before: Mapping[str, Any] | None = None,
+) -> tuple[Float, Float, Float, str]:
+    """Customer-linearized rates in disjoint stages, optionally after a saved cut."""
     # Convert cumulative snapshots to stage increments. Never compare different stages.
     shape = (2, len(stages))
     counts = np.zeros(shape)
-    totals = np.zeros((len(metrics), *shape))
+    totals = np.zeros((metric_count, *shape))
     squares = np.zeros_like(totals)
     mismatch = ""
     for i, stage in enumerate(stages):
         for a, name in enumerate(ARMS):
             now = stage[name]
-            old = stages[i - 1][name] if i else {}
+            old = stages[i - 1][name] if i else (before[name] if before else {})
             n = now["count"] - old.get("count", 0)
             if n == 0:
                 continue
@@ -146,7 +133,7 @@ def guard(
                         f"{name} stage {i + 1} averaged {avg:.4g} "
                         f"decisions_per_unit, planned {factor:g}"
                     )
-            for j in range(len(metrics)):
+            for j in range(metric_count):
                 y, yy, xy = (
                     now[k][j] - (old[k][j] if k in old else 0)
                     for k in ("total", "total_squares", PRODUCTS)
@@ -156,12 +143,106 @@ def guard(
                 residual = max(0, yy - 2 * rate * xy + rate * rate * q)
                 totals[j, a, i] = n * rate
                 squares[j, a, i] = residual / avg**2 + n * rate * rate
+    return counts, totals, squares, mismatch
+
+
+def ratio_status(
+    metric: LiveMetric,
+    limit: float,
+    counts: Float,
+    totals: Float,
+    squares: Float,
+    tuning: float,
+    pass_alpha: float,
+    harm_alpha: float,
+) -> MetricStatus:
+    enough = counts[:, (counts > 0).all(axis=0)].sum(axis=1).min() >= MIN_ARM_UNITS
+    # An all-zero rate cannot supply a variance. Reuse the conservative
+    # per-user quiet bound only for wholly silent binary counts. Each
+    # recorded user has at least one exposure.
+    if metric.events_per_unit is not None:
+        if enough and not np.any(squares):
+            bound = _quiet_low(
+                counts, totals, metric.sign, metric.events_per_unit, _QUIET * pass_alpha
+            )
+            return MetricStatus(
+                metric.name, None, bound, None, "pass" if bound > limit else "uncertain"
+            )
+        pass_alpha *= 1 - _QUIET
+    estimate, low, high, ready = _sequence(
+        counts, metric.sign * totals, squares, tuning, (pass_alpha, harm_alpha)
+    )
+    outcome = "uncertain"
+    if enough and high < limit:
+        outcome = "fail"
+    elif ready and low > limit:
+        outcome = "pass"
+    point, lower, upper = (float(x) if np.isfinite(x) else None for x in (estimate, low, high))
+    return MetricStatus(metric.name, point, lower, upper, outcome)
+
+
+def _recent(
+    plan: RolloutPlan,
+    metrics: Sequence[LiveMetric],
+    stages: Sequence[Mapping[str, Any]],
+    starts: Sequence[Mapping[str, Any]],
+    factor: float | None,
+    limits: Sequence[float],
+) -> str:
+    # Half the late budget stays with per-user tests. Divide the other
+    # half between stage boundaries and the existing predictable cuts.
+    # Use the original cut number even after pruning old snapshots.
+    cuts = [(i, stages[i - 1], i) for i in range(1, len(stages))]
+    cuts.extend((s["stage"], s, s["number"]) for s in starts)
+    for i, cut, number in cuts:
+        if min(stages[-1][a]["count"] - cut[a]["count"] for a in ARMS) < late_units(plan):
+            continue
+        counts, totals, squares, _ = rates(stages[i:], factor, len(metrics), cut)
+        used = (counts > 0).all(axis=0)
+        if counts[:, used].sum(axis=1).min() < late_units(plan):
+            continue
+        alpha = late_alpha(plan.alpha / (4 * len(metrics)), number)
+        for j, m in enumerate(metrics):
+            status = ratio_status(
+                m, limits[j], counts, totals[j], squares[j], _tuning(plan, alpha), alpha, alpha
+            )
+            if status.outcome == "fail":
+                return (
+                    f"{m.name} per-decision improvement in the newest "
+                    f"{int(counts[:, used].sum()):,} users has upper bound "
+                    f"{float(status.high or 0):.5g} below {limits[j]:g}"
+                )
+    return ""
+
+
+def guard(
+    decision: Decision,
+    plan: RolloutPlan,
+    metrics: Sequence[LiveMetric],
+    stages: Sequence[Mapping[str, Any]],
+    factor: float | None,
+    limits: Sequence[float] | None = None,
+    starts: Sequence[Mapping[str, Any]] = (),
+) -> Decision:
+    """Require complete reporting and corroborate deployment with a ratio of totals."""
+    if decision.action == Action.ROLLBACK:
+        return decision
+    for name in ARMS:
+        if why := gap(stages[-1][name]):
+            return _pause(decision, f"{name}: {why}")
+    if not any(
+        stages[-1][a].get("decisions", 0) > stages[-1][a]["count"] for a in ARMS
+    ) and factor in (1, None):
+        return decision
+    if limits is None:
+        limits = [m.min_improvement / (factor or 1) for m in metrics]
+    counts, totals, squares, mismatch = rates(stages, factor, len(metrics))
     if mismatch:
         return _pause(decision, mismatch)
     enough = counts[:, (counts > 0).all(axis=0)].sum(axis=1).min() >= MIN_ARM_UNITS
     unresolved = []
     for j, m in enumerate(metrics):
-        limit = limits[j] if limits is not None else m.min_improvement / (factor or 1)
+        limit = limits[j]
         estimate, low, high, ready = _sequence(
             counts,
             m.sign * totals[j],
@@ -190,6 +271,26 @@ def guard(
             ):
                 continue
             unresolved.append(m.name)
+    if why := _recent(plan, metrics, stages, starts, factor, limits):
+        if factor == 1:
+            return _pause(decision, why)
+        return replace(decision, action=Action.ROLLBACK, reason="Roll back: " + why + ".")
+    # Early gains cannot certify the last stage. Require fresh confirmation
+    # there, without using a later cut to rescue a failed pooled test.
+    if len(stages) > 1 and not unresolved and decision.action == Action.COMPLETE:
+        for j, m in enumerate(metrics):
+            last = ratio_status(
+                m,
+                limits[j],
+                counts[:, -1:],
+                totals[j, :, -1:],
+                squares[j, :, -1:],
+                _tuning(plan),
+                plan.alpha,
+                plan.alpha,
+            )
+            if last.outcome != "pass":
+                unresolved.append(m.name)
     if unresolved and decision.action == Action.COMPLETE:
         return replace(
             decision,
