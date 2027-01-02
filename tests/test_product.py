@@ -4,12 +4,14 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
+from hindsight import api
 from hindsight.api import create_app
 from hindsight.cli import main
 from hindsight.demo import write_demo
@@ -189,13 +191,28 @@ def test_queue_limit_and_shutdown_cleanup(tmp_path, monkeypatch):
     temp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(temp))
     db = tmp_path / "q.db"
+    # Measure admission independently of how quickly a worker finishes. Keep
+    # real concurrent preparation and writes without generating 240k demo rows.
+    resume = Event()
+    execute = api.execute
+
+    def paused(store, job):
+        if not resume.wait(60):
+            raise TimeoutError("Queue admission did not finish")
+        return execute(store, job)
+
+    monkeypatch.setattr(api, "execute", paused)
+    monkeypatch.setattr(api, "write_demo", lambda name, folder: write_demo(name, folder, 3000))
     with (
         TestClient(create_app(db), base_url=BASE) as client,
         ThreadPoolExecutor(12) as pool,
     ):
-        codes = list(pool.map(lambda _: client.post("/api/demo/better").status_code, range(12)))
-        assert codes.count(202) >= 8
-        assert 429 in codes
+        try:
+            codes = list(pool.map(lambda _: client.post("/api/demo/better").status_code, range(12)))
+            assert sorted(codes) == [202] * 8 + [429] * 4
+            assert len(Store(db).recent()) == 8
+        finally:
+            resume.set()
     assert not list(temp.glob("hindsight-*"))
     assert all(r["status"] != "running" for r in Store(db).recent())
 

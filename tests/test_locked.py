@@ -47,6 +47,23 @@ def test_a_change_is_answered_with_503(held):
     assert client.post("/api/projects", json=body).status_code == 201
 
 
+def test_locked_submissions_return_their_queue_slots(held, monkeypatch):
+    from hindsight import api
+
+    client, other, _, path = held
+    monkeypatch.setattr(api, "write_demo", lambda name, folder: write_demo(name, folder, 3000))
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        for _ in range(api.MAX_PENDING):
+            response = client.post("/api/demo/better")
+            assert response.status_code == 503
+            assert "locked" in response.json()["detail"]
+    finally:
+        other.execute("ROLLBACK")
+    assert not Store(path).recent()
+    assert client.post("/api/demo/better").status_code == 202
+
+
 def test_so_is_a_request_whose_key_cannot_be_checked(held):
     client, other, secret, _ = held
     other.execute("PRAGMA locking_mode = EXCLUSIVE")
